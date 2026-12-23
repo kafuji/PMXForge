@@ -159,9 +159,9 @@ class Viewport {
 
 新しい版を出す手順:
 
-1. `npm version 1.2.3` で、`package.json` の版を上げてタグを付ける。`git push --follow-tags` で送る。
-2. タグが届くと、GitHub Actions（`release.yml`）が確認と組み立てをして、リリースの下書きを作る。確認では、Windowsで実際に入れ、更新し、アンインストールする（`tools/smoke-windows.mjs`）。
-3. 下書きに変更点を書いて公開する。この文は更新のお知らせにも出る。公開した時から、利用者のアプリに届く。
+1. `package.json` の版（`npm version 1.2.3 --no-git-tag-version`）と `CHANGELOG.md` を書き換えて、`main` に入れる。
+2. GitHub の Actions →「リリース」→「Run workflow」を押す。`release.yml` が確認と組み立てをして、リリースの下書きを作る。確認では、Windowsで実際に入れ、更新し、アンインストールする（`tools/smoke-windows.mjs`）。
+3. 下書きを見て公開する。説明は `CHANGELOG.md` から入り、更新のお知らせにも出る。公開した時にタグが付き、利用者のアプリに届く。
 4. 問題が見つかったら、消したり戻したりせず、直してさらに上の版を出す。アプリは古い版へは戻らない。
 
 ## server
