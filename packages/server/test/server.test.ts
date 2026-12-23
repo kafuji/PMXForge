@@ -245,9 +245,16 @@ test("使えないポートでは、指定がなければ空いている番号�
   busy.close();
 });
 
-test("アプリが終わると、動いているAIも子プロセスごと止まる", { skip: process.platform === "win32" }, async () => {
-  const claude = join(dir, "claude"), log = join(dir, "claude.log");
-  await writeFile(claude, `#!/bin/sh\nsleep 60 &\necho "$! $*" > "${log}"\nwait\n`, { mode: 0o755 });
+test("アプリが終わると、動いているAIも子プロセスごと止まる", async () => {
+  const windows = process.platform === "win32", claude = join(dir, windows ? "claude.cmd" : "claude"), work = join(dir, "claude-work.mjs"), log = join(dir, "claude.log");
+  await writeFile(work, `
+    import { renameSync, writeFileSync } from "node:fs";
+    const log = ${JSON.stringify(log)};
+    writeFileSync(log + ".part", [process.pid, ...process.argv.slice(2)].join(" "));
+    renameSync(log + ".part", log);
+    setTimeout(() => {}, 60_000);
+  `);
+  await writeFile(claude, windows ? `@"${process.execPath}" "${work}" %*\r\n` : `#!/bin/sh\n"${process.execPath}" "${work}" "$@" &\nwait\n`, { mode: 0o755 });
   const app = spawn(process.execPath, ["--input-type=module", "-e", `
     import { existsSync } from "node:fs";
     import { startServer } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)};
