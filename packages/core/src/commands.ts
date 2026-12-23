@@ -5,6 +5,7 @@
 import { BoneFlag } from "./model.ts";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, Vec3 } from "./model.ts";
 import { compactVertices, faceRanges, remapReferences, reorderMaterials } from "./references.ts";
+import { replaceParts } from "./script.ts";
 import { collections, getCollection, infoFields, itemDefaults, itemFields, itemName, readOnlyPaths } from "./schema.ts";
 import type { Collection, Field } from "./schema.ts";
 
@@ -41,7 +42,7 @@ export type Command =
   | { readonly op: "move"; readonly target: Collection; readonly where: Selector; readonly to: number }
   | { readonly op: "mergeMaterials"; readonly where: Selector }
   | {
-      /** 頂点ごとの輪郭の倍率。頂点で変えられるのはこれだけ（形、法線、UVは編集しない） */
+      /** 頂点ごとの輪郭の倍率。頂点のほかの値は、スクリプト（script.ts）で変える */
       readonly op: "updateEdgeScale";
       /** 対象の頂点番号。省略時は materials で選んだ材質が使う頂点、どちらも省略なら全頂点 */
       readonly indices?: readonly number[];
@@ -49,12 +50,14 @@ export type Command =
       readonly action?: "set" | "add" | "mul";
       readonly value: number;
     }
-  | { readonly op: "cleanup"; readonly remove: readonly ("vertices" | "textures")[] };
+  | { readonly op: "cleanup"; readonly remove: readonly ("vertices" | "textures")[] }
+  /** スクリプトの結果。JSONでは書けず、script.ts の replaceWith だけが作る */
+  | { readonly op: "replace"; readonly from: PmxModel; readonly to: PmxModel };
 
 export class CommandError extends Error {
   override name = "CommandError";
 }
-const fail = (message: string): never => { throw new CommandError(message); };
+export const fail = (message: string): never => { throw new CommandError(message); };
 
 export function applyCommands(model: PmxModel, commands: readonly Command[]): PmxModel {
   if (!Array.isArray(commands)) fail("コマンドは配列で渡してください");
@@ -105,6 +108,7 @@ function applyCommand(model: PmxModel, c: Command): PmxModel {
     }
     case "mergeMaterials": return mergeMaterials(model, select(model, "materials", c.where));
     case "updateEdgeScale": return updateEdgeScale(model, c);
+    case "replace": return replaceParts(model, c);
     case "cleanup": {
       let m = model;
       if (c.remove.includes("vertices")) m = compactVertices(m);
@@ -164,7 +168,7 @@ function matches(target: Collection, item: unknown, q: Condition): boolean {
 
 // ---- 値の読み書き ----
 
-type Fields = Readonly<Record<string, Field>>;
+export type Fields = Readonly<Record<string, Field>>;
 
 function resolveField(fields: Fields, path: string): { key: string; field: Field; sub: string | null } {
   if (typeof path !== "string") return fail("path は文字列で指定してください");
@@ -228,7 +232,7 @@ function number(value: unknown, path: string, min = -Infinity, max = Infinity): 
   return v < min || v > max ? outOfRange(value, path, min, max) : v;
 }
 
-function integer(value: unknown, path: string, min: number, max: number): number {
+export function integer(value: unknown, path: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isInteger(value)) return fail(`「${path}」には整数を指定してください: ${JSON.stringify(value)}`);
   return value < min || value > max ? outOfRange(value, path, min, max) : value;
 }
@@ -384,7 +388,7 @@ function checkOffsets(
   }
 }
 
-function applyChanges<T extends object>(model: PmxModel, item: T, fields: Fields, readOnly: readonly string[], changes: readonly Change[]): T {
+export function applyChanges<T extends object>(model: PmxModel, item: T, fields: Fields, readOnly: readonly string[], changes: readonly Change[]): T {
   if (!Array.isArray(changes) || changes.length === 0) fail("changes に変更内容を指定してください");
   return withLabels(fields, () => changes.reduce((next, change) => {
     const root = String(change?.path).split(".")[0];
@@ -394,7 +398,7 @@ function applyChanges<T extends object>(model: PmxModel, item: T, fields: Fields
   }, item));
 }
 
-function updateItem(model: PmxModel, target: Exclude<Collection, "textures">, item: unknown, changes: readonly Change[]): unknown {
+export function updateItem(model: PmxModel, target: Exclude<Collection, "textures">, item: unknown, changes: readonly Change[]): unknown {
   const next = applyChanges(model, item as object, itemFields[target], readOnlyPaths[target] ?? [], changes);
   if (target === "bones") return syncBoneFlags(item as PmxBone, next as PmxBone);
   if (target === "materials") return withLabels(itemFields.materials, () => checkToon(model, item as PmxMaterial, next as PmxMaterial));
@@ -463,7 +467,7 @@ function insertItems(model: PmxModel, target: Collection, at: number | undefined
   return rearrange(appended, target, order);
 }
 
-function createItem(model: PmxModel, target: Collection, source: unknown): unknown {
+export function createItem(model: PmxModel, target: Collection, source: unknown): unknown {
   if (target === "textures") {
     if (typeof source !== "string" || source === "") fail("テクスチャはパスの文字列で指定してください");
     return source;
@@ -484,7 +488,7 @@ function createItem(model: PmxModel, target: Collection, source: unknown): unkno
 }
 
 /** フラグは付随データより先に適用し、データの有無を最終的な正とする。 */
-function orderChanges(changes: Change[]): Change[] {
+export function orderChanges(changes: Change[]): Change[] {
   return changes.sort((a, b) => Number(b.path === "flags") - Number(a.path === "flags"));
 }
 

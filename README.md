@@ -2,7 +2,7 @@
 
 MMDモデル（PMX）のセットアップを、人とAIが同じ画面で一緒に進める Windows 用のアプリです。材質、ボーン、剛体、ジョイント、モーフ、表示枠を、動きを見ながら調整できます。
 
-形（頂点と面）は編集しない、セットアップ専用の道具です。モデリングは Blender などで行ってください。
+画面に、形（頂点と面）を編集する機能はありません。セットアップ専用の道具なので、モデリングは Blender などで行ってください。
 
 ![PMX Forge の画面。サンプルモデルの剛体を選んだところ](docs/images/main.png)
 
@@ -64,7 +64,7 @@ PMX Editor と同じ CSV を使うので、片方でコピーして、もう片�
 
 ## まだできないこと
 
-1. 形の編集（頂点、面、ウェイト、UV）。頂点モーフとUVモーフは、強さを変えて見ることと、名前や並び順の変更、複製、削除だけできます。今後も、形の編集は加えない方針です。
+1. 画面での、形の編集（頂点、面、ウェイト、UV）。頂点モーフとUVモーフは、強さを変えて見ることと、名前や並び順の変更、複製、削除だけできます。今後も、画面には加えない方針です。AI に頼めば、形も変えられます。
 2. 材質を新しく作って、面を割り当てること。結合、並べ替え、削除はできます。
 3. ソフトボディの編集。モデルに入っていれば、そのまま残します。
 4. PMD ファイル。PMX Editor などで PMX に変えてから開いてください。
@@ -77,15 +77,19 @@ PMX Editor と同じ CSV を使うので、片方でコピーして、もう片�
 2. AI はモデルを調べて、変更案を出します。画面で変更前と変更後を見比べて、承認か却下を選びます。
 3. 「すぐ適用」をオンにすると、確認なしで適用します。どちらの場合も `Ctrl+Z` で戻せます。
 
+AI は、用意された操作のほかに、必要な処理をその場でスクリプトに書いて、モデル全体（頂点、面、ウェイト、UV、モーフの中身も）を調べたり変えたりできます。例: 「スカートの裾を少し広げて」「この2つの材質の境目の法線をそろえて」
+
+スクリプトは、通信もファイルの読み書きもできない場所で、モデルの写しに対して動きます。結果は、ほかの変更と同じように変更案になります。書かれたスクリプトは、変更案の「AIが書いたスクリプト」で読めます。
+
 AI が使えるのは、このアプリの編集画面の操作だけです。ほかのファイルを読んだり、コマンドを動かしたりはできません。
 
 ### 送られる情報
 
 1. AI に頼んだときは、次のものが、このPCの Claude Code を通して Anthropic に送られます。
    - a. 書いた依頼と、選んでいるものの名前
-   - b. AI が読んだ、モデルの値（名前、コメント、材質、ボーン、物理など）と、検証や物理テストの結果
+   - b. AI が読んだ、モデルの値（名前、コメント、材質、ボーン、物理、頂点など）と、検証や物理テストの結果
    - c. モデルのファイルの場所。`C:\Users\名前\…` のように、フォルダーの名前も含みます
-   - d. AI が撮った、モデルの表示の画像
+   - d. AI が撮った、モデルの表示の画像と、AI が見たテクスチャ
 2. Claude Code 自身の通信（使用状況の送信や、あなたが書いた CLAUDE.md の読み込みなど）は、Claude Code の設定に従います。
 3. AI に頼まなければ、モデルの情報はどこにも送りません。
 4. それ以外の通信は、新しい版があるかを GitHub に確かめることだけです。利用状況の収集はしていません。
@@ -124,7 +128,7 @@ PMX Forge は個人が作っているもので、MikuMikuDance と PMX Editor �
 
 PMX Forge is a Windows app for setting up MMD models (PMX). You and an AI work on the same model in the same window: materials, bones, rigid bodies, joints, morphs and display frames, with live physics.
 
-It is a pure setup tool. It does not edit geometry (vertices and faces); do your modelling in Blender or a similar app. The interface is in Japanese only for now.
+It is a pure setup tool. The window has no geometry editing (vertices and faces), so do your modelling in Blender or a similar app. The AI can write small sandboxed scripts that read and change the whole model, geometry included; every change is shown for approval. The interface is in Japanese only for now.
 
 1. Requirements: Windows 10 or 11, 64-bit. The AI panel also needs [Claude Code](https://claude.com/claude-code), installed and signed in. Everything else works without it.
 2. Install: download the installer from [Releases](https://github.com/kafuji/PMXForge/releases). The app is not code-signed yet, so Windows SmartScreen warns you: choose "More info", then "Run anyway". Later versions install automatically.

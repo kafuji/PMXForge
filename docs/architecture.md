@@ -1,6 +1,6 @@
 # 構成
 
-PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は扱わない。
+PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は、画面では扱わず、AIのスクリプトだけができる。
 
 | パッケージ | 役割 | 依存 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
 
 ## 約束ごと
 
-1. `PmxModel` は不変。編集は必ず `applyCommands` を通す。変わっていない要素は同じ参照のままなので、`===` で変更を検出する。
+1. `PmxModel` は不変。編集は必ず `applyCommands` を通す。AIのスクリプトの結果も、`replaceWith`（core/src/script.ts）が形を確かめて1つのコマンドにする。変わっていない要素は同じ参照のままなので、`===` で変更を検出する。
 2. 値はPMXの単位・座標系（左手系、Y上、モデルは -Z 向き、1単位 = 約8cm、角度はラジアン）のまま持つ。`runtime` もこの座標系で計算し、`render` だけがルートを Z 反転して three.js の右手系に合わせる。
 3. 無編集で保存したファイルは元とバイト単位で一致する。
 4. 実在するモデルには、親の循環、範囲外の番号、NaN、重複した名前がある。読み込みと表示は止まらず、`validateModel` で知らせる。材質の面数も壊れていることがあるので、面の範囲は必ず `faceRanges` で求める。
@@ -202,5 +202,14 @@ class Viewport {
 | `select` | `{ target, indices }` → 画面の選択を変える |
 | `screenshot` | `{ view?, width?, height? }` → `{ mimeType, base64 }` |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
+| `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
+| `texture` | `{ index, maxSize? }` → `{ path, width, height, mimeType, base64 }` |
 | `waitForRequest` | `{ timeoutMs }` → `{ request: { id, text, selection } \| null }` |
 | `replyRequest` | `{ id, text, done }` → `{}` |
+
+### AIのスクリプト
+
+1. `app/src/script.ts` が、1回ごとに新しいワーカー（`sandbox.ts`）を作り、モデルの写しを渡して動かし、終わるか時間切れで捨てる。
+2. 囲いは、`server.ts` がワーカーのファイルにだけ付ける CSP（`default-src 'none'; script-src 'unsafe-eval'`）。画面の CSP はゆるめない。ワーカーは始めに通信が止まることを確かめ、止まらなければ動かない（`npm run dev` では、このため使えない）。
+3. ワーカーの中の JavaScript は信用しない。戻ってきたモデルは `sealModel` が、項目、長さ、数値、番号の範囲まで確かめ、変わっていない要素を元の参照に戻す。新しいエラーが増えるものは断る。
+4. 承認を待つ間に人が編集したときは、重ならなければ両方を残し、重なるか番号がずれるときは断って、もう一度動かしてもらう。

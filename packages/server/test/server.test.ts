@@ -269,3 +269,16 @@ test("アプリが終わると、動いているAIも子プロセスごと止ま
   for (let i = 0; i < 60 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(alive(), false);
 });
+
+test("スクリプトのワーカーだけに、通信を止めるCSPを付ける", async () => {
+  const appDir = join(dir, "page"), files = ["index.html", "assets/main-a1.js", "assets/sandbox-Ab_1-2.js"];
+  await mkdir(join(appDir, "assets"), { recursive: true });
+  for (const file of files) await writeFile(join(appDir, file), "");
+  const page = await startServer({ appDir });
+  try {
+    const [html, main, sandbox] = await Promise.all(files.map(async (file) =>
+      (await fetch(`http://127.0.0.1:${page.port}/${file}`)).headers.get("content-security-policy") ?? ""));
+    for (const policy of [html, main]) assert.match(policy, /script-src 'self' 'wasm-unsafe-eval';/);
+    assert.equal(sandbox, "default-src 'none'; script-src 'unsafe-eval'");
+  } finally { await page.close(); }
+});

@@ -6,6 +6,7 @@ export { writePmx } from "./write.ts";
 export * from "./schema.ts";
 export { applyCommands, CommandError, readPath, select, verticesOfMaterials } from "./commands.ts";
 export type { Change, Command, Condition, Selector } from "./commands.ts";
+export { newProblems, replaceWith, sealModel } from "./script.ts";
 export * from "./diff.ts";
 export * from "./document.ts";
 export * from "./validate.ts";

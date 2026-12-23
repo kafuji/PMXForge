@@ -1,7 +1,7 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
   PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, getCollection, isMirrorTarget, itemName, leadsPair, mirrorEdit, PmxDocument, queryItems, readPath, readPmx,
-  itemFields, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
+  itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
 import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Overlay, PickResult, PickTarget, TransformKind, ViewName, ViewState } from "@pmxforge/render";
@@ -16,6 +16,7 @@ import type { Keymap } from "./keymap.ts";
 import type { ModelSource, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
 import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
 import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
 import type { Editor, Part } from "./layout.ts";
@@ -46,6 +47,8 @@ export interface Proposal {
   /** 受け取ったときにミラー編集がオンだったか */
   readonly mirror: boolean;
   readonly diff: readonly string[];
+  /** 変更を作ったスクリプト */
+  readonly code: string | null;
   /** 今のモデルに当てられなくなったときの理由 */
   readonly broken: string | null;
 }
@@ -989,7 +992,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", test_physics: "物理を試しています", validate_model: "検証しています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", view_texture: "テクスチャを見ています", test_physics: "物理を試しています", validate_model: "検証しています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1046,12 +1049,11 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "screenshot": {
       needModel();
       const blob = await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view });
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return { mimeType: blob.type, base64: btoa(binary) };
+      return toBase64(blob);
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
+    case "runScript": return remoteScript(p, signal);
+    case "texture": return remoteTexture(p);
     case "waitForRequest": {
       set({ aiBusy: null, outsideAi: true });
       const queued = requests.shift();
@@ -1070,6 +1072,38 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
   }
 }
 
+async function toBase64(blob: Blob): Promise<{ mimeType: string; base64: string }> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { mimeType: blob.type, base64: btoa(binary) };
+}
+
+/** スクリプトをモデルの写しに対して動かし、変わった所があれば提案にする。 */
+async function remoteScript(p: { code: string; label?: string; reason?: string; dryRun?: boolean; timeoutMs?: number }, signal: AbortSignal): Promise<unknown> {
+  const model = needModel(), { source } = state;
+  const { draft, result, logs } = await runScript({ code: String(p.code), model, selection: selectionContext().selection }, (path) => source!.load(path), Math.min(p.timeoutMs ?? 60_000, 110_000), signal);
+  const output = { result, ...(logs ? { logs } : {}) }, command = replaceWith(model, draft);
+  if (!command) return { ...output, status: "unchanged" };
+  const problems = newProblems(model, command.to).filter((x) => x.severity !== "info").slice(0, 20).map((x) => `${x.target} ${x.index}: ${x.message}`);
+  const checked = { ...output, ...(problems.length > 0 ? { newWarnings: problems } : {}) };
+  if (p.dryRun) return { ...checked, status: "dryRun", diff: summarizeDiff(diffModels(model, command.to)) };
+  if (state.source !== source) throw new Error("その間に別のモデルが開かれました");
+  return { ...checked, ...propose({ commands: [command], label: p.label || "スクリプトで変更", reason: p.reason, code: p.code }) };
+}
+
+async function remoteTexture(p: { index: number; maxSize?: number }): Promise<unknown> {
+  const path = needModel().textures[p.index];
+  if (path === undefined) throw new Error(`テクスチャ ${p.index} はありません`);
+  const image = await state.source!.load(path);
+  if (!image) throw new Error(`テクスチャ「${path}」が見つからないか、読めません`);
+  const { width, height } = image, scale = Math.min(1, (p.maxSize ?? 1024) / Math.max(width, height));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  return { path, width, height, ...await toBase64(await canvas.convertToBlob({ type: "image/png" })) };
+}
+
 function remoteState(): unknown {
   const { model, source, dirty, revision, selection, proposal } = state;
   return {
@@ -1085,15 +1119,17 @@ function remoteState(): unknown {
   };
 }
 
-function propose(p: { commands: Command[]; label: string; reason?: string; expectedRevision?: number }): unknown {
+interface NewProposal { commands: Command[]; label: string; reason?: string; expectedRevision?: number; code?: string }
+function propose(p: NewProposal): { status: "applied" | "pending"; proposalId: string; diff: string[] } {
   const model = needModel();
   if (p.expectedRevision !== undefined && p.expectedRevision !== state.revision) throw new Error("その間にモデルが変更されました。get_state からやり直してください");
   if (state.proposal) throw new Error(`提案「${state.proposal.label}」が承認待ちです。結果を待ってください`);
-  const mirror = state.mirror, commands = mirror ? mirrorEdit(model, p.commands, "keep") : p.commands;
+  // スクリプトは左右の両方を自分で書けるので、反対側を足さない
+  const mirror = state.mirror && p.code === undefined, commands = mirror ? mirrorEdit(model, p.commands, "keep") : p.commands;
   const diff: DiffEntry[] = diffModels(model, applyCommands(model, commands));
   if (diff.length === 0) throw new Error("この提案では何も変わりません");
   const proposal: Proposal = {
-    id: crypto.randomUUID(), label: p.label, reason: p.reason ?? "", commands: p.commands, mirror, broken: null, diff: summarizeDiff(diff, 200),
+    id: crypto.randomUUID(), label: p.label, reason: p.reason ?? "", commands: p.commands, mirror, broken: null, code: p.code ?? null, diff: summarizeDiff(diff, 200),
   };
   if (state.autoApply) {
     apply(commands, p.label, undefined, "ai");
