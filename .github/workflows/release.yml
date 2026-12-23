@@ -1,11 +1,11 @@
-# タグ v1.2.3 を送ると、確認と組み立てをして、GitHub Releases に下書きを作る。公開は人が行う。
+# 「Run workflow」を押すと、確認と組み立てをして、GitHub Releases に下書きを作る。公開は人が行い、その時にタグが付く。
 name: リリース
-on:
-  push: { tags: ["v[0-9]+.[0-9]+.[0-9]+"] }
+on: workflow_dispatch
 permissions: { contents: read }
 
 jobs:
   build:
+    if: github.ref_name == github.event.repository.default_branch
     uses: ./.github/workflows/ci.yml
 
   draft:
@@ -13,10 +13,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: release, path: release }
-      - name: タグと package.json の版が同じことを確かめる
+      - name: 下書きを作る（説明は CHANGELOG.md の、この版の所）
         run: |
-          grep -qx "version: ${GITHUB_REF_NAME#v}" release/latest.yml
-      - run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+          version=$(jq -r .version package.json)
+          grep -qx "version: $version" release/latest.yml
+          awk -v v="$version" '/^## /{ on = $2 == v; next } on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          gh release create "v$version" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$version" --notes-file notes.md --draft
         env: { GH_TOKEN: "${{ github.token }}" }
