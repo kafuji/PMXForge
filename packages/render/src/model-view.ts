@@ -1,0 +1,525 @@
+import * as THREE from "three";
+import { faceRanges } from "@pmxforge/core";
+import type { PmxModel, PmxVertices } from "@pmxforge/core";
+import {
+  MaterialSlot, edgeFragment, edgeVertex, flatFragment, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, wireVertex,
+} from "./shaders.ts";
+import type { Theme } from "./theme.ts";
+import { TextureStore, createSharedToons } from "./textures.ts";
+import type { EvaluatedMaterialView, RuntimeView, TextureSource } from "./types.ts";
+
+interface MaterialSet {
+  /** main・edge・pick が共有する値。書き換えるだけで表示に反映される */
+  readonly values: Float32Array;
+  readonly main: THREE.RawShaderMaterial;
+  readonly edge: THREE.RawShaderMaterial;
+  readonly pick: THREE.RawShaderMaterial;
+}
+
+const boneTextureWidth = 1024;
+const highlightHold = 0.6;
+const highlightFade = 0.35;
+
+/** モデル本体の表示。1つの頂点バッファを、材質ごとの範囲に分けて描く。 */
+export class ModelView {
+  readonly root = new THREE.Group();
+  readonly pickRoot = new THREE.Group();
+  private runtime: RuntimeView | null = null;
+  private model: PmxModel | null = null;
+
+  private geometry = new THREE.BufferGeometry();
+  private sets: MaterialSet[] = [];
+  private readonly main: THREE.Mesh;
+  private readonly edge: THREE.Mesh;
+  private readonly pick: THREE.Mesh;
+  private readonly wire: THREE.Mesh;
+  private readonly normals: THREE.LineSegments;
+  private readonly hidden = new Set<number>();
+
+  private positionsVersion = -1;
+  private uvsVersion = -1;
+  private materialsVersion = -1;
+  private materialValues: readonly EvaluatedMaterialView[] | null = null;
+  private morphRanges: { position: Ranges; uv: Ranges } | null = null;
+  private texturesDirty = false;
+
+  private selected: ReadonlySet<number> = new Set();
+  private highlightStart = -Infinity;
+
+  private readonly textures: TextureStore;
+  private readonly sharedToons = createSharedToons();
+  private readonly white: THREE.DataTexture;
+  private readonly boneTexture: { value: THREE.DataTexture };
+  private readonly shared;
+  private readonly wireMaterial: THREE.RawShaderMaterial;
+  private readonly hiddenMaterial = new THREE.RawShaderMaterial({ visible: false });
+  private readonly normalMaterial: THREE.RawShaderMaterial;
+
+  constructor(anisotropy: number, invalidate: () => void) {
+    this.textures = new TextureStore(anisotropy, () => { this.texturesDirty = true; invalidate(); });
+    this.white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    this.white.needsUpdate = true;
+    this.boneTexture = { value: createBoneTexture(0) };
+    this.shared = {
+      bones: this.boneTexture,
+      lightDirection: { value: new THREE.Vector3(-0.5, -1, 0.5).normalize() },
+      lightColor: { value: new THREE.Vector3(1, 1, 1).multiplyScalar(154 / 255) },
+      accent: { value: new THREE.Vector3() },
+      highlightGain: { value: 0 },
+      resolution: { value: new THREE.Vector2(1, 1) },
+    };
+    const lineMaterial = (vertexShader: string, wireframe: boolean) => new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader, fragmentShader: flatFragment, wireframe, transparent: true, depthWrite: false,
+      side: THREE.DoubleSide, uniforms: { bones: this.boneTexture, resolution: this.shared.resolution, color: { value: new THREE.Vector4() } },
+    });
+    this.wireMaterial = lineMaterial(wireVertex, true);
+    this.normalMaterial = lineMaterial(normalVertex, false);
+
+    this.main = new THREE.Mesh(this.geometry, []);
+    this.edge = new THREE.Mesh(this.geometry, []);
+    this.wire = new THREE.Mesh(this.geometry, []);
+    this.pick = new THREE.Mesh(this.geometry, []);
+    this.normals = new THREE.LineSegments(new THREE.BufferGeometry(), this.normalMaterial);
+    [this.main, this.edge, this.wire, this.normals].forEach((object, i) => { object.renderOrder = i; });
+    for (const object of [this.main, this.edge, this.wire, this.normals, this.pick]) object.frustumCulled = false;
+    this.wire.visible = this.normals.visible = false;
+    // PMXは左手系なので、ここだけでZを反転する
+    this.root.scale.z = this.pickRoot.scale.z = -1;
+    this.root.add(this.main, this.edge, this.wire, this.normals);
+    this.pickRoot.add(this.pick);
+    this.root.visible = this.pickRoot.visible = false;
+  }
+
+  setTheme(theme: Theme): void {
+    this.shared.accent.value.set(...theme.selected);
+    this.wireMaterial.uniforms.color.value.set(...theme.wire, theme.wireAlpha);
+    this.normalMaterial.uniforms.color.value.set(...theme.normal, 0.7);
+  }
+
+  setTarget(width: number, height: number): void {
+    this.shared.resolution.value.set(width, height);
+  }
+
+  setRuntime(runtime: RuntimeView | null, source: TextureSource | null): Promise<void> {
+    this.runtime = runtime;
+    this.textures.setSource(source);
+    this.selected = new Set();
+    this.hidden.clear();
+    this.replaceGeometry(runtime?.model ?? null);
+    this.root.visible = this.pickRoot.visible = runtime !== null;
+    return this.textures.idle();
+  }
+
+  contextLost(): void {
+    this.textures.forget();
+    this.texturesDirty = true;
+  }
+
+  reloadTextures(paths?: readonly string[]): Promise<void> {
+    this.textures.reload(paths);
+    return this.textures.idle();
+  }
+
+  modelChanged(before: PmxModel, after: PmxModel): void {
+    if (!this.runtime) return;
+    const previous = this.model;
+    // 渡された before と手元の状態がずれていたら、安全側に倒して作り直す
+    if (!previous || previous !== before && previous !== after || before.vertices !== after.vertices) {
+      this.replaceGeometry(after);
+      return;
+    }
+    this.model = after;
+    if (before.indices !== after.indices) {
+      const old = this.geometry.index!;
+      if (old.count === after.indices.length) {
+        old.array = after.indices;
+        old.needsUpdate = true;
+      } else {
+        const index = new THREE.BufferAttribute(after.indices, 1);
+        index.version = old.version + 1; // ワイヤーフレーム用の番号を作り直させる
+        this.geometry.setIndex(index);
+      }
+    }
+    if (before.materials !== after.materials) {
+      const countsChanged = before.materials.length !== after.materials.length
+        || before.materials.some((m, i) => m.indexCount !== after.materials[i].indexCount);
+      if (countsChanged) this.updateGroups();
+      this.syncMaterialCount();
+    }
+    if (before.materials !== after.materials || before.textures !== after.textures) this.updateTextures();
+    if (before.morphs !== after.morphs) {
+      this.morphRanges = null;
+      this.positionsVersion = this.uvsVersion = -1;
+    }
+    this.materialsVersion = -1;
+  }
+
+  setSelection(indices: readonly number[] | null, now: number): void {
+    const next = new Set(indices ?? []);
+    if (next.size === this.selected.size && [...next].every((i) => this.selected.has(i))) return;
+    this.selected = next;
+    this.sets.forEach((set, i) => { set.values[MaterialSlot.Highlight] = next.has(i) ? 1 : 0; });
+    this.highlightStart = next.size ? now : -Infinity;
+  }
+
+  setHidden(indices: ReadonlySet<number>): void {
+    this.hidden.clear();
+    for (const i of indices) this.hidden.add(i);
+    this.applyVisibility();
+  }
+
+  setOverlay(name: "wireframe" | "normals", visible: boolean): void {
+    if (name === "wireframe") this.wire.visible = visible;
+    else {
+      this.normals.visible = visible;
+      if (visible) this.buildNormals();
+      else { this.normals.geometry.dispose(); this.normals.geometry = new THREE.BufferGeometry(); }
+    }
+  }
+
+  /** 画面写真のあいだだけ選択の強調を消す */
+  withoutHighlight(draw: () => void): void {
+    const gain = this.shared.highlightGain.value;
+    this.shared.highlightGain.value = 0;
+    draw();
+    this.shared.highlightGain.value = gain;
+  }
+
+  /** 線の補助表示の有無を一時的に変えて描く */
+  withLines(visible: boolean, draw: () => void): void {
+    const before = [this.wire.visible, this.normals.visible];
+    if (!visible) this.wire.visible = this.normals.visible = false;
+    draw();
+    [this.wire.visible, this.normals.visible] = before;
+  }
+
+  /** 描画の直前に呼ぶ。runtime の変化を取り込む。強調の途中なら true */
+  sync(now: number): boolean {
+    const runtime = this.runtime;
+    if (!runtime || !this.model) return false;
+    if (runtime.materialsVersion !== this.materialsVersion || runtime.materials !== this.materialValues) {
+      this.materialsVersion = runtime.materialsVersion;
+      this.materialValues = runtime.materials;
+      this.updateMaterialValues();
+    }
+    if (this.texturesDirty) {
+      this.texturesDirty = false;
+      this.bindTextures();
+    }
+    this.syncArrays(runtime);
+    this.syncBones(runtime);
+    const elapsed = now - this.highlightStart;
+    const gain = Math.min(1, Math.max(0, 1 - (elapsed - highlightHold) / highlightFade));
+    this.shared.highlightGain.value = gain;
+    return gain > 0;
+  }
+
+  /** PMX座標での範囲。indices を渡せばその材質だけ、なければ見えている材質すべて */
+  bounds(indices: readonly number[] | null, box: THREE.Box3): THREE.Box3 {
+    box.makeEmpty();
+    const { runtime, model } = this;
+    if (!runtime || !model) return box;
+    const wanted = indices ? new Set(indices) : null;
+    const { boneIndices, boneWeights, count } = model.vertices;
+    const { skinMatrices, morphedPositions } = runtime;
+    const boneCount = skinMatrices.length / 16;
+    const point = new THREE.Vector3();
+    faceRanges(model).forEach(([start, end], i) => {
+      if (wanted ? !wanted.has(i) : !this.isDrawn(i)) return;
+      for (let k = start; k < end; k++) {
+        const v = model.indices[k];
+        if (v >= count) continue;
+        const px = morphedPositions[v * 3], py = morphedPositions[v * 3 + 1], pz = morphedPositions[v * 3 + 2];
+        let x = 0, y = 0, z = 0, total = 0;
+        for (let b = v * 4; b < v * 4 + 4; b++) {
+          const w = boneWeights[b];
+          if (!w) continue;
+          total += w;
+          const bone = boneIndices[b];
+          if (bone < 0 || bone >= boneCount) { x += px * w; y += py * w; z += pz * w; continue; }
+          const m = bone * 16;
+          x += w * (skinMatrices[m] * px + skinMatrices[m + 4] * py + skinMatrices[m + 8] * pz + skinMatrices[m + 12]);
+          y += w * (skinMatrices[m + 1] * px + skinMatrices[m + 5] * py + skinMatrices[m + 9] * pz + skinMatrices[m + 13]);
+          z += w * (skinMatrices[m + 2] * px + skinMatrices[m + 6] * py + skinMatrices[m + 10] * pz + skinMatrices[m + 14]);
+        }
+        if (total && Number.isFinite(x + y + z)) box.expandByPoint(point.set(x, y, z));
+      }
+    });
+    if (box.isEmpty() && !wanted && model.materials.length && this.hidden.size) {
+      return this.bounds(model.materials.map((_, i) => i), box);
+    }
+    return box;
+  }
+
+  dispose(): void {
+    this.textures.clear();
+    this.geometry.dispose();
+    this.normals.geometry.dispose();
+    for (const set of this.sets) disposeSet(set);
+    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.wireMaterial, this.normalMaterial]) item.dispose();
+  }
+
+  private isDrawn(index: number): boolean {
+    return !this.hidden.has(index) && (this.sets[index]?.values[MaterialSlot.Diffuse + 3] ?? 0) > 0;
+  }
+
+  private replaceGeometry(model: PmxModel | null): void {
+    this.model = model;
+    this.geometry.dispose();
+    this.geometry = new THREE.BufferGeometry();
+    for (const mesh of [this.main, this.edge, this.pick, this.wire]) mesh.geometry = this.geometry;
+    this.morphRanges = null;
+    this.positionsVersion = this.uvsVersion = this.materialsVersion = -1;
+    if (model && this.runtime) {
+      for (const [name, attribute] of createAttributes(model.vertices, this.runtime, false)) this.geometry.setAttribute(name, attribute);
+      this.geometry.setIndex(new THREE.BufferAttribute(model.indices, 1));
+      this.updateGroups();
+    }
+    this.syncMaterialCount();
+    this.updateTextures();
+    if (model && this.runtime) this.updateMaterialValues();
+    if (this.normals.visible) this.buildNormals();
+  }
+
+  private updateGroups(): void {
+    this.geometry.clearGroups();
+    faceRanges(this.model!).forEach(([start, end], i) => this.geometry.addGroup(start, end - start, i));
+  }
+
+  private syncMaterialCount(): void {
+    const count = this.model?.materials.length ?? 0;
+    while (this.sets.length > count) disposeSet(this.sets.pop()!);
+    while (this.sets.length < count) this.sets.push(this.createSet(this.sets.length));
+    this.main.material = this.sets.map((set) => set.main);
+    this.edge.material = this.sets.map((set) => set.edge);
+    this.pick.material = this.sets.map((set) => set.pick);
+    this.sets.forEach((set, i) => { set.values[MaterialSlot.Highlight] = this.selected.has(i) ? 1 : 0; });
+  }
+
+  private createSet(index: number): MaterialSet {
+    const values = new Float32Array(MaterialSlot.Length);
+    const m = { value: values };
+    const map = { value: this.white as THREE.Texture };
+    const common = { glslVersion: THREE.GLSL3, transparent: true, depthWrite: true } as const;
+    return {
+      values,
+      main: new THREE.RawShaderMaterial({
+        ...common, vertexShader: meshVertex, fragmentShader: meshFragment,
+        uniforms: { ...this.shared, m, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
+      }),
+      edge: new THREE.RawShaderMaterial({
+        ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
+        uniforms: { bones: this.boneTexture, m },
+      }),
+      pick: new THREE.RawShaderMaterial({
+        ...common, transparent: false, vertexShader: pickVertex, fragmentShader: pickFragment,
+        uniforms: { bones: this.boneTexture, m, map, id: { value: index + 1 } },
+      }),
+    };
+  }
+
+  private updateMaterialValues(): void {
+    const { model, runtime } = this;
+    if (!model || !runtime) return;
+    model.materials.forEach((material, i) => {
+      const v = this.sets[i].values;
+      const e = runtime.materials[i];
+      const source = e ?? material;
+      v.set(source.diffuse, MaterialSlot.Diffuse);
+      v.set(source.specular, MaterialSlot.Specular);
+      v[MaterialSlot.Specular + 3] = source.specularPower;
+      v.set(source.ambient, MaterialSlot.Ambient);
+      v[MaterialSlot.EdgeSize] = source.edgeSize;
+      v.set(source.edgeColor, MaterialSlot.EdgeColor);
+      v.set(e?.textureTint ?? ones, MaterialSlot.TextureTint);
+      v.set(e?.textureAdd ?? zeros, MaterialSlot.TextureAdd);
+      v.set(e?.sphereTint ?? ones, MaterialSlot.SphereTint);
+      v.set(e?.sphereAdd ?? zeros, MaterialSlot.SphereAdd);
+      v.set(e?.toonTint ?? ones, MaterialSlot.ToonTint);
+      v.set(e?.toonAdd ?? zeros, MaterialSlot.ToonAdd);
+      for (let k = 0; k < MaterialSlot.HasTexture; k++) if (!Number.isFinite(v[k])) v[k] = 0;
+    });
+    this.applyVisibility();
+  }
+
+  private applyVisibility(): void {
+    const materials = this.model?.materials ?? [];
+    const wires: THREE.Material[] = [];
+    this.sets.forEach((set, i) => {
+      const drawn = this.isDrawn(i) && materials[i].indexCount > 0;
+      const side = materials[i].flags & 1 ? THREE.DoubleSide : THREE.FrontSide;
+      set.main.visible = set.pick.visible = drawn;
+      // MMDと同じく、不透明度0でも輪郭は描く（輪郭だけを線として見せる材質がある）
+      set.edge.visible = !this.hidden.has(i) && materials[i].indexCount > 0 && (materials[i].flags & 0x10) !== 0
+        && set.values[MaterialSlot.EdgeSize] > 0 && set.values[MaterialSlot.EdgeColor + 3] > 0;
+      set.main.side = set.pick.side = side;
+      wires.push(drawn ? this.wireMaterial : this.hiddenMaterial);
+    });
+    this.wire.material = wires;
+  }
+
+  private updateTextures(): void {
+    const wanted: { path: string; clamp: boolean }[] = [];
+    const textures = this.model?.textures ?? [];
+    for (const m of this.model?.materials ?? []) {
+      if (textures[m.texture]) wanted.push({ path: textures[m.texture], clamp: false });
+      if (m.sphereMode && textures[m.sphereTexture]) wanted.push({ path: textures[m.sphereTexture], clamp: false });
+      if (!m.sharedToon && textures[m.toon]) wanted.push({ path: textures[m.toon], clamp: true });
+    }
+    this.textures.use(wanted);
+    this.bindTextures();
+  }
+
+  private bindTextures(): void {
+    const { model } = this;
+    if (!model) return;
+    const get = (index: number, clamp: boolean) => model.textures[index] ? this.textures.get(model.textures[index], clamp) : null;
+    model.materials.forEach((m, i) => {
+      const { main, values } = this.sets[i];
+      const map = get(m.texture, false);
+      const sphere = m.sphereMode ? get(m.sphereTexture, false) : null;
+      const toon = m.sharedToon ? this.sharedToons[m.toon] ?? null : get(m.toon, true);
+      main.uniforms.map.value = map ?? this.white;
+      main.uniforms.sphereMap.value = sphere ?? this.white;
+      main.uniforms.toonMap.value = toon ?? this.white;
+      values[MaterialSlot.HasTexture] = map ? 1 : 0;
+      values[MaterialSlot.SphereMode] = sphere ? m.sphereMode : 0;
+      values[MaterialSlot.HasToon] = toon ? 1 : 0;
+    });
+  }
+
+  private syncArrays(runtime: RuntimeView): void {
+    const targets = this.normals.visible ? [this.geometry, this.normals.geometry] : [this.geometry];
+    if (runtime.positionsVersion !== this.positionsVersion) {
+      const full = this.positionsVersion < 0;
+      this.positionsVersion = runtime.positionsVersion;
+      for (const g of targets) upload(g.getAttribute("position"), runtime.morphedPositions, full ? null : this.ranges().position);
+    }
+    if (runtime.uvsVersion !== this.uvsVersion) {
+      const full = this.uvsVersion < 0;
+      this.uvsVersion = runtime.uvsVersion;
+      upload(this.geometry.getAttribute("uv"), runtime.morphedUvs, full ? null : this.ranges().uv);
+    }
+  }
+
+  private ranges(): { position: Ranges; uv: Ranges } {
+    return this.morphRanges ??= {
+      position: morphedRanges(this.model!, 1, 3),
+      uv: morphedRanges(this.model!, 3, 2),
+    };
+  }
+
+  private syncBones(runtime: RuntimeView): void {
+    const count = runtime.skinMatrices.length / 16;
+    let texture = this.boneTexture.value;
+    if (texture.image.width * texture.image.height < (count + 1) * 4) {
+      texture.dispose();
+      texture = this.boneTexture.value = createBoneTexture(count);
+    }
+    const data = texture.image.data as Float32Array;
+    data.set(runtime.skinMatrices, 16);
+    texture.needsUpdate = true;
+  }
+
+  private buildNormals(): void {
+    this.normals.geometry.dispose();
+    const geometry = new THREE.InstancedBufferGeometry();
+    this.normals.geometry = geometry;
+    if (!this.model || !this.runtime) return;
+    for (const [name, attribute] of createAttributes(this.model.vertices, this.runtime, true)) geometry.setAttribute(name, attribute);
+    geometry.setAttribute("end", new THREE.BufferAttribute(new Float32Array([0, 1]), 1));
+    geometry.instanceCount = this.model.vertices.count;
+    // three.js は position の個数を描画数とみなすので、明示する
+    geometry.setDrawRange(0, 2);
+  }
+}
+
+const ones = [1, 1, 1, 1];
+const zeros = [0, 0, 0, 0];
+
+function disposeSet(set: MaterialSet): void {
+  set.main.dispose();
+  set.edge.dispose();
+  set.pick.dispose();
+}
+
+/** 先頭の1本は単位行列。番号 -1 のボーンが使う */
+function createBoneTexture(count: number): THREE.DataTexture {
+  const height = Math.max(1, Math.ceil((count + 1) * 4 / boneTextureWidth));
+  const data = new Float32Array(boneTextureWidth * height * 4);
+  data[0] = data[5] = data[10] = data[15] = 1;
+  return new THREE.DataTexture(data, boneTextureWidth, height, THREE.RGBAFormat, THREE.FloatType);
+}
+
+function createAttributes(vertices: PmxVertices, runtime: RuntimeView, instanced: boolean): [string, THREE.BufferAttribute][] {
+  const create = (array: THREE.TypedArray, size: number) =>
+    instanced ? new THREE.InstancedBufferAttribute(array, size) : new THREE.BufferAttribute(array, size);
+  const { count } = vertices;
+  const boneCount = runtime.skinMatrices.length / 16;
+  const skinIndex = boneCount < 65535 ? new Uint16Array(count * 4) : new Uint32Array(count * 4);
+  for (let i = 0; i < skinIndex.length; i++) {
+    const bone = vertices.boneIndices[i];
+    skinIndex[i] = bone >= 0 && bone < boneCount ? bone + 1 : 0;
+  }
+  const extra = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    extra[i * 2] = vertices.edgeScales[i];
+    extra[i * 2 + 1] = vertices.weightTypes[i];
+  }
+  const position = create(runtime.morphedPositions, 3);
+  position.setUsage(THREE.DynamicDrawUsage);
+  const indexAttribute = create(skinIndex, 4);
+  indexAttribute.gpuType = THREE.IntType;
+  const list: [string, THREE.BufferAttribute][] = [
+    ["position", position], ["normal", create(vertices.normals, 3)], ["skinIndex", indexAttribute],
+    ["skinWeight", create(vertices.boneWeights, 4)], ["extra", create(extra, 2)],
+  ];
+  if (!instanced) {
+    list.push(["uv", create(runtime.morphedUvs, 2)]);
+    const uvSize = vertices.count ? vertices.additionalUvs.length / vertices.count : 0;
+    if (uvSize >= 4) {
+      const uv1 = new Float32Array(count * 4);
+      for (let i = 0; i < count; i++) for (let c = 0; c < 4; c++) uv1[i * 4 + c] = vertices.additionalUvs[i * uvSize + c];
+      list.push(["uv1", create(uv1, 4)]);
+    }
+  }
+  if (vertices.sdef) {
+    const source = vertices.sdef;
+    ["sdefC", "sdefR0", "sdefR1"].forEach((name, part) => {
+      const array = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) for (let c = 0; c < 3; c++) array[i * 3 + c] = source[i * 9 + part * 3 + c];
+      list.push([name, create(array, 3)]);
+    });
+  }
+  return list;
+}
+
+type Ranges = readonly { start: number; count: number }[];
+
+/** モーフで動きうる頂点の範囲。口や目だけのモーフで全頂点を送らずに済む。 */
+function morphedRanges(model: PmxModel, type: number, size: number): Ranges {
+  const touched = new Uint8Array(model.vertices.count);
+  for (const morph of model.morphs) {
+    if (morph.type !== type) continue;
+    for (const i of (morph.offsets as { indices: Int32Array }).indices) if (i >= 0 && i < touched.length) touched[i] = 1;
+  }
+  const ranges: { start: number; count: number }[] = [];
+  const gap = 512;
+  for (let i = 0; i < touched.length; i++) {
+    if (!touched[i]) continue;
+    const last = ranges.at(-1);
+    if (last && i - (last.start + last.count) < gap) last.count = i + 1 - last.start;
+    else ranges.push({ start: i, count: 1 });
+  }
+  return ranges.map((r) => ({ start: r.start * size, count: r.count * size }));
+}
+
+function upload(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined, array: Float32Array, ranges: Ranges | null): void {
+  if (!(attribute instanceof THREE.BufferAttribute)) return;
+  const partial = ranges !== null && attribute.array === array;
+  attribute.array = array;
+  // まだ送っていない全体更新を、部分更新で上書きしない
+  if (partial) for (const { start, count } of ranges) attribute.addUpdateRange(start, count);
+  else attribute.clearUpdateRanges();
+  if (!partial || ranges.length) attribute.needsUpdate = true;
+}

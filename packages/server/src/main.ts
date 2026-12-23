@@ -1,0 +1,216 @@
+import { readFileSync } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  CommandError, applyCommands, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, queryItems, readPmx, severities, severityLabels, summarizeDiff, validateModel, writePmx,
+} from "@pmxforge/core";
+import type { Collection, Command, Issue, PmxModel, QueryTarget, Selector } from "@pmxforge/core";
+import { UserError, toUserError } from "./errors.ts";
+import { checkReadable, saveFile } from "./files.ts";
+import { openEditor, serve } from "./launch.ts";
+import { runMcp } from "./mcp.ts";
+import { formatReport, testPhysics } from "./physics.ts";
+import { editorUrl } from "./server.ts";
+import { callSession, findRunning, requestJson } from "./session.ts";
+
+const help = `${name} - PMXモデルエディタ
+
+画面を使う:
+  ${name} open [model.pmx] [--port N] [--no-browser]   編集画面を開く（起動済みならその画面で開く）
+  ${name} status                                       エディタの状態
+  ${name} stop [--force]                               裏で動いているサーバーを止める
+  ${name} mcp                                          AIエージェント用のMCPサーバー（標準入出力）
+
+ファイルを直接扱う（画面は不要）:
+  ${name} inspect <file>                               概要
+  ${name} list <file> <target> [--match 正規表現] [--where JSON] [--fields a,b] [--offset n] [--limit n]
+  ${name} schema [target]                              編集できる項目とコマンドの書き方
+  ${name} validate <file>                              問題点を調べる
+  ${name} diff <a> <b>                                 2つのモデルの違い
+  ${name} apply <file> --commands <commands.json または -> (-o <out> | --dry-run) [--force]
+                                                   編集コマンドを適用する。-o に同じファイルを指定すると .bak を残して上書き
+  ${name} physics <file> [--seconds n] [--motion a.vmd] [--preset mmd|revivr]
+                                                   物理の揺れを数値で確かめる。既定は MMD に近い動き
+
+target: ${collections.join(", ")}, info, summary
+共通: --json で結果をJSONで出力
+
+終了コード: 0 成功 / 1 失敗（validate はエラーあり） / 2 使い方の誤り`;
+
+class UsageError extends Error {}
+const usage = (message: string): never => { throw new UsageError(message); };
+const print = (text: string) => { process.stdout.write(`${text}\n`); };
+
+async function loadModel(path: string): Promise<PmxModel> {
+  const bytes = await readFile(path).catch((e) => { throw toUserError(e, path); });
+  return readPmx(bytes);
+}
+
+function int(value: string | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) usage(`--${name} には0以上の整数を指定してください`);
+  return Number(value);
+}
+
+function parseJson(text: string, what: string): unknown {
+  try { return JSON.parse(text.replace(/^\uFEFF/, "")); } catch (e) { throw new UserError(1, "json", `${what}のJSONが不正です: ${(e as Error).message}`); }
+}
+
+const cell = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ") : JSON.stringify(v));
+const place = (x: Issue) => (x.target === "geometry" ? "形状" : `${collectionLabels[x.target]} ${x.index}`);
+const issueLine = (x: Issue) => `${severityLabels[x.severity]}\t${place(x)}\t${x.message}`;
+
+async function run(argv: string[]): Promise<number> {
+  const { values: opt, positionals } = parseArgs({
+    args: argv, allowPositionals: true, allowNegative: true,
+    options: {
+      help: { type: "boolean", short: "h" }, json: { type: "boolean" }, port: { type: "string" }, browser: { type: "boolean" },
+      match: { type: "string" }, where: { type: "string" }, fields: { type: "string" }, limit: { type: "string" }, offset: { type: "string" },
+      commands: { type: "string" }, out: { type: "string", short: "o" }, "dry-run": { type: "boolean" }, force: { type: "boolean" },
+      seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" },
+    },
+  });
+  const [command, ...args] = positionals;
+  if (opt.help || command === undefined || command === "help") { print(help); return command === undefined && !opt.help ? 2 : 0; }
+  const need = (n: number, names: string) => {
+    if (args.length < n) usage(`${names} を指定してください`);
+    return args;
+  };
+  const show = (value: unknown, text: () => string) => print(opt.json ? JSON.stringify(value) : text());
+  const port = int(opt.port, "port");
+  if (port !== undefined && port > 65535) usage("--port は 0〜65535 です");
+
+  switch (command) {
+    case "open": {
+      const file = args[0] === undefined ? undefined : await checkReadable(resolve(args[0]));
+      if (file) await access(file).catch((e) => { throw toUserError(e, file); });
+      const r = await openEditor(file, { port, browser: opt.browser });
+      show({ url: r.url, how: r.how }, () => (r.how === "reused" ? `開いている画面${file ? "で開きました" : "があります"}: ${file ?? r.url}`
+        : r.how === "launched" ? `編集画面を開きました。開かない場合は、次のURLをブラウザで開いてください: ${r.url}` : `次のURLをブラウザで開いてください: ${r.url}`));
+      return 0;
+    }
+    case "serve": {
+      let stop = () => {};
+      const stopped = new Promise<void>((ok) => { stop = ok; });
+      const server = await serve(port, () => stop());
+      if (!server) { print("すでに起動しています"); return 0; }
+      process.once("SIGINT", () => stop());
+      process.once("SIGTERM", () => stop());
+      print(`起動しました: ${editorUrl(server.port, server.token)}`);
+      await stopped;
+      await server.close();
+      return 0;
+    }
+    case "status": {
+      const running = await findRunning();
+      if (!running) { show({ running: false }, () => "起動していません"); return 1; }
+      const state = running.status.editorConnected ? await callSession(running.session, "getState", {}) : null;
+      show({ running: true, port: running.session.port, pid: running.session.pid, state }, () =>
+        `起動中（ポート ${running.session.port}）\n${state ? `${state.path ?? "モデルなし"}${state.dirty ? "（未保存の変更あり）" : ""}` : "画面は開かれていません"}`);
+      return 0;
+    }
+    case "stop": {
+      const running = await findRunning();
+      if (!running) { print("起動していません"); return 0; }
+      if (running.status.editorConnected && !opt.force) {
+        const state = await callSession(running.session, "getState", {}).catch(() => null);
+        if (!state || state.dirty) throw new UserError(1, "dirty", "未保存の変更があるか、確認できません。画面で保存するか、--force を付けてください");
+      }
+      await requestJson(running.session, "POST", "/api/stop", {}, { timeoutMs: 5000 });
+      print("停止しました");
+      return 0;
+    }
+    case "mcp": await runMcp(); return 0;
+    case "inspect": {
+      const [file] = need(1, "ファイル");
+      const model = await loadModel(file);
+      const issues = validateModel(model);
+      const [infos, warnings, errors] = severities.map((s) => countOf(issues, s));
+      const { index: _, ...summary } = queryItems(model, { target: "summary" }).items[0];
+      show({ ...summary, errors, warnings, infos }, () => [
+        `${model.info.name}（PMX ${model.header.version}）`,
+        `頂点 ${model.vertices.count}、面 ${Math.floor(model.indices.length / 3)}`,
+        ...collections.map((c) => `${collectionLabels[c]} ${model[c].length}`),
+        `問題: エラー ${errors}、警告 ${warnings}、お知らせ ${infos}`,
+      ].join("\n"));
+      return 0;
+    }
+    case "list": {
+      const [file, target] = need(2, "ファイルと対象");
+      const given = opt.where === undefined ? undefined : parseJson(opt.where, "--where") as Selector;
+      const where = opt.match === undefined ? given : { ...given, match: opt.match };
+      const r = queryItems(await loadModel(file), {
+        target: target as QueryTarget, where, limit: int(opt.limit, "limit"), offset: int(opt.offset, "offset"),
+        fields: opt.fields?.split(",").map((x) => x.trim()).filter((x) => x !== ""),
+      });
+      show(r, () => [
+        ...r.items.map(({ index, ...rest }) => `${index}\t${Object.entries(rest).map(([k, v]) => `${k}=${cell(v)}`).join("\t")}`),
+        ...(r.offset + r.items.length < r.matched ? [`（${r.matched}件中 ${r.items.length}件。続きは --offset ${r.offset + r.items.length}）`] : []),
+      ].join("\n"));
+      return 0;
+    }
+    case "schema": print(describeSchema(args[0] as Collection | undefined)); return 0;
+    case "validate": {
+      const [file] = need(1, "ファイル");
+      const issues = validateModel(await loadModel(file));
+      show(issues, () => (issues.length === 0 ? "問題はありません" : issues.map(issueLine).join("\n")));
+      return issues.some((x) => x.severity === "error") ? 1 : 0;
+    }
+    case "diff": {
+      const [a, b] = need(2, "2つのファイル");
+      const lines = summarizeDiff(diffModels(await loadModel(a), await loadModel(b)), int(opt.limit, "limit") ?? 200);
+      show(lines, () => (lines.length === 0 ? "違いはありません" : lines.join("\n")));
+      return 0;
+    }
+    case "apply": {
+      const [file] = need(1, "ファイル");
+      if (opt.commands === undefined) usage("--commands を指定してください");
+      if (opt.out === undefined && !opt["dry-run"]) usage("-o で出力先を指定するか、--dry-run を付けてください");
+      const source = resolve(file), out = opt.out === undefined ? null : resolve(opt.out);
+      const text = opt.commands === "-" ? readFileSync(0, "utf8")
+        : await readFile(opt.commands!, "utf8").catch((e) => { throw toUserError(e, opt.commands); });
+      const json = parseJson(text, "コマンド") as { commands?: unknown };
+      const commands = (Array.isArray(json) ? json : json?.commands) as Command[];
+      const before = await loadModel(source);
+      const after = applyCommands(before, commands);
+      const diff = summarizeDiff(diffModels(before, after), 200);
+      const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
+      const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
+      let saved = null;
+      if (out && !opt["dry-run"]) {
+        const overwrite = out === source || opt.force === true;
+        saved = await saveFile(out, writePmx(after), overwrite ? {} : { expectedMtime: 0 }).catch((e) => {
+          throw e instanceof UserError && e.code === "conflict" ? new UserError(1, "exists", `${out} はすでにあります。上書きするなら --force を付けてください`) : e;
+        });
+      }
+      show({ diff, newIssues, saved }, () => [
+        ...(diff.length === 0 ? ["変更はありません"] : diff),
+        ...newIssues.map((x) => `新しい問題: ${issueLine(x)}`),
+        ...(saved ? [`保存しました: ${saved.path}${saved.backup ? `（元のファイル: ${saved.backup}）` : ""}`] : ["保存していません（--dry-run）"]),
+        ...(saved && dirname(saved.path) !== dirname(source) ? ["注意: 別のフォルダーに保存したため、テクスチャも同じ配置でコピーしてください"] : []),
+      ].join("\n"));
+      return 0;
+    }
+    case "physics": {
+      const [file] = need(1, "ファイル");
+      const seconds = opt.seconds === undefined ? undefined : Number(opt.seconds);
+      if (seconds !== undefined && !(seconds >= 0.1 && seconds <= 600)) usage("--seconds は 0.1〜600 です");
+      const { preset } = opt;
+      if (preset !== undefined && preset !== "revivr" && preset !== "mmd") return usage("--preset は mmd か revivr です");
+      const report = await testPhysics(await loadModel(file), { seconds, motion: opt.motion, preset });
+      show(report, () => formatReport(report));
+      return 0;
+    }
+    default: return usage(`不明なコマンドです: ${command}`);
+  }
+}
+
+try {
+  process.exitCode = await run(process.argv.slice(2));
+} catch (e) {
+  const wrongUsage = e instanceof UsageError || String((e as { code?: unknown }).code).startsWith("ERR_PARSE_ARGS");
+  const known = wrongUsage || e instanceof UserError || e instanceof CommandError || (e as Error).name === "PmxFormatError";
+  process.stderr.write(`${known ? (e as Error).message : (e as Error).stack ?? String(e)}\n${wrongUsage ? `使い方は ${name} --help\n` : ""}`);
+  process.exitCode = wrongUsage ? 2 : 1;
+}

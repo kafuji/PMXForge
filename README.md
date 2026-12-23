@@ -1,0 +1,134 @@
+# PMX Forge
+
+MMDモデル（PMX）のセットアップを、人とAIが同じ画面で一緒に進める Windows 用のアプリです。材質、ボーン、剛体、ジョイント、モーフ、表示枠を、動きを見ながら調整できます。
+
+形（頂点と面）は編集しない、セットアップ専用の道具です。モデリングは Blender などで行ってください。
+
+![PMX Forge の画面。サンプルモデルの剛体を選んだところ](docs/images/main.png)
+
+[ダウンロード](https://github.com/kafuji/PMXForge/releases) ・ [キーと操作の一覧](docs/keys.md) ・ [変更履歴](CHANGELOG.md) ・ [English](#english)
+
+## 必要なもの
+
+1. Windows 10 か 11（64ビット）
+2. AI に頼む機能を使うときだけ、[Claude Code](https://claude.com/claude-code)。このPCに入れて、サインインしておきます。使用量や料金は、あなたの Claude の契約に従います。
+
+Claude Code がなくても、AI 以外の機能はすべて使えます。
+
+## インストール
+
+1. [Releases](https://github.com/kafuji/PMXForge/releases) から、いちばん新しい版のインストーラー（`.exe`）をダウンロードします。
+2. ダウンロードしたファイルを開きます。
+3. 「WindowsによってPCが保護されました」と出たら、「詳細情報」を押し、「実行」を押します。
+   - a. これは、アプリにまだ電子署名（作者を証明する有料の証明書）がないために出ます。ウイルスが見つかったという意味ではありません。
+   - b. 署名がないので、偽物かどうかを Windows は見分けられません。必ず上の Releases からダウンロードしてください。
+4. 次からの更新は自動です。新しい版が GitHub に出ると、アプリが取り込みます。
+
+## 最初の手順
+
+1. PMX ファイルを画面に落とすか、`Ctrl+O` で開きます。手元にモデルがなければ、[サンプルモデル](samples/teruteru)で試せます（この GitHub のページの緑の「Code」→「Download ZIP」に入っています）。
+2. 右ドラッグで回転、中ドラッグで移動、ホイールで拡大します。
+3. 左上のタブで「材質」「ボーン」「剛体」などを選び、一覧か画面で直したいものを選びます。値は「プロパティ」で変えます。
+4. `Space` で物理が動きます。揺らしたまま値を変えると、すぐに動きに出ます。
+5. 迷ったら `F3`。すべての操作を名前で探せます。
+6. `Ctrl+S` で保存します。開いたときの内容は、同じ場所に `モデル名.pmx.bak` として残ります。
+
+## できること
+
+1. 編集
+   - a. 材質、ボーン（IK、付与、軸）、剛体、ジョイント、モーフ（グループ、ボーン、材質）、表示枠、モデル名とコメント、テクスチャのパス
+   - b. 複数を選んでまとめて変更。`*1.2` のような式や、根元から毛先へ段階的に変える入力も使えます
+   - c. ミラー編集。左を変えると右にも反転して入ります
+   - d. 材質の結合、使っていない頂点とテクスチャの削除
+   - e. 選んだボーンに剛体とジョイントを作る「揺れものにする」
+   - f. 回数に限りのない「元に戻す」と、編集の履歴
+2. 確認
+   - a. 物理の再生と、体を揺らすテスト。暴れ、伸び、めり込みを数値で探す物理テスト
+   - b. モーション（VMD）の再生
+   - c. モデルの検証。壊れた参照、名前の重複、見つからないテクスチャなど
+   - d. テクスチャの監視。画像をほかのアプリで保存すると、すぐに画面に出ます
+3. 画面
+   - a. Blender に合わせたキーとマウス。環境設定で変えられます
+   - b. パネルの配置、文字とボタンの大きさ、明るい表示と暗い表示
+
+## PMX Editor とのやり取り
+
+PMX Editor と同じ CSV を使うので、片方でコピーして、もう片方に貼り付けられます。CSV ファイルも、両方で読み書きできます。
+
+1. やり取りできるもの: 材質、ボーン（IKリンクも）、剛体、ジョイント、モーフ、表示枠
+2. 貼り付けたときの動き
+   - a. 名前がある行は、同じ名前のものがあれば上書きし、なければ追加します。
+   - b. 名前が空欄の行は、選んでいるものに入ります。
+   - c. 空欄の項目は、今の値のままです。
+3. やり取りできないもの: 頂点、面、ソフトボディ、モデル情報（名前とコメントは、文字としてコピーしてください）
+
+## まだできないこと
+
+1. 形の編集（頂点、面、ウェイト、UV）。頂点モーフとUVモーフは、強さを変えて見ることと、名前や並び順の変更、複製、削除だけできます。今後も、形の編集は加えない方針です。
+2. 材質を新しく作って、面を割り当てること。結合、並べ替え、削除はできます。
+3. ソフトボディの編集。モデルに入っていれば、そのまま残します。
+4. PMD ファイル。PMX Editor などで PMX に変えてから開いてください。
+5. MMD と完全に同じ表示と物理。どちらも近づけていますが、最後の確認は、使うアプリで行ってください。
+6. Windows 以外の OS のアプリ。
+
+## AI に頼む
+
+1. 「AI」の欄に、やってほしいことを書きます。例: 「スカートの揺れを、もう少し柔らかくして」
+2. AI はモデルを調べて、変更案を出します。画面で変更前と変更後を見比べて、承認か却下を選びます。
+3. 「すぐ適用」をオンにすると、確認なしで適用します。どちらの場合も `Ctrl+Z` で戻せます。
+
+AI が使えるのは、このアプリの編集画面の操作だけです。ほかのファイルを読んだり、コマンドを動かしたりはできません。
+
+### 送られる情報
+
+1. AI に頼んだときは、次のものが、このPCの Claude Code を通して Anthropic に送られます。
+   - a. 書いた依頼と、選んでいるものの名前
+   - b. AI が読んだ、モデルの値（名前、コメント、材質、ボーン、物理など）と、検証や物理テストの結果
+   - c. モデルのファイルの場所。`C:\Users\名前\…` のように、フォルダーの名前も含みます
+   - d. AI が撮った、モデルの表示の画像
+2. Claude Code 自身の通信（使用状況の送信や、あなたが書いた CLAUDE.md の読み込みなど）は、Claude Code の設定に従います。
+3. AI に頼まなければ、モデルの情報はどこにも送りません。
+4. それ以外の通信は、新しい版があるかを GitHub に確かめることだけです。利用状況の収集はしていません。
+
+配布や再利用に条件があるモデルでは、AI サービスに渡してよいかを、先に規約で確かめてください。
+
+## ファイルと設定の場所
+
+1. 設定: `C:\Users\<ユーザー名>\.pmxforge`。このフォルダーを消すと、設定がすべて初めに戻ります。
+2. 上書き前のモデル: 元のファイルと同じ場所の `モデル名.pmx.bak`（最後に開いたときの内容だけ）。
+3. 保存前の編集の控え: 手を止めると、設定のフォルダーに1つ取ります。途中で落ちたら、次に起動したときに復元できます。保存するか、普通に閉じると消えます。
+4. 画面だけの状態（隠したもの、描く範囲、物理の計算のしかた）は、PMX には保存しません。
+
+## コマンドとほかの AI
+
+画面を開かずに、コマンドで PMX を調べたり、まとめて変えたりできます。MCP に対応したほかの AI もつなげます。[コマンドと MCP の説明](docs/cli.md)へ。
+
+## 困ったとき
+
+1. 不具合と要望は [Issues](https://github.com/kafuji/PMXForge/issues) へ。モデルを添えるときは、配布してよいものかを確かめてください。
+2. 安全に関わる問題は、[SECURITY.md](SECURITY.md) の方法で知らせてください。
+
+## 開発
+
+ソースから動かす方法と約束ごとは [CONTRIBUTING.md](CONTRIBUTING.md)、内部の構成は [docs/architecture.md](docs/architecture.md) にあります。
+
+## ライセンス
+
+1. PMX Forge: [MIT](LICENSE)
+2. サンプルモデル（`samples/`）: [CC0 1.0](samples/README.md)
+3. 使っているソフトウェア: アプリに入っている `THIRD_PARTY_NOTICES.txt` に一覧があります。
+
+PMX Forge は個人が作っているもので、MikuMikuDance と PMX Editor の作者とは関係ありません。
+
+## English
+
+PMX Forge is a Windows app for setting up MMD models (PMX). You and an AI work on the same model in the same window: materials, bones, rigid bodies, joints, morphs and display frames, with live physics.
+
+It is a pure setup tool. It does not edit geometry (vertices and faces); do your modelling in Blender or a similar app. The interface is in Japanese only for now.
+
+1. Requirements: Windows 10 or 11, 64-bit. The AI panel also needs [Claude Code](https://claude.com/claude-code), installed and signed in. Everything else works without it.
+2. Install: download the installer from [Releases](https://github.com/kafuji/PMXForge/releases). The app is not code-signed yet, so Windows SmartScreen warns you: choose "More info", then "Run anyway". Later versions install automatically.
+3. PMX Editor: copy and paste between the two apps, or exchange CSV files. This covers materials, bones, rigid bodies, joints, morphs and display frames, not vertices or faces.
+4. Privacy: when you use the AI panel, your request, the parts of the model the AI reads, the file path and rendered images go to Anthropic through Claude Code. Otherwise the app only contacts GitHub to check for updates.
+5. Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
+6. Licence: [MIT](LICENSE). The sample model is CC0.

@@ -1,0 +1,206 @@
+# 構成
+
+PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は扱わない。
+
+| パッケージ | 役割 | 依存 |
+| --- | --- | --- |
+| `core` | PMXの読み書き、編集コマンド、履歴、差分、検証。DOMにもNodeにも依存しない | なし |
+| `runtime` | ボーン・モーフ・IK・物理の計算、VMDの読み込み。描画に依存しない | core, Bullet (ammojs-typed) |
+| `render` | three.jsによる表示、選択、ギズモ | core, runtime, three |
+| `server` | ローカルサーバー、CLI、MCP | core, runtime |
+| `app` | 編集画面（React） | core, runtime, render |
+| `desktop` | Windows用のアプリ（Electron）。サーバーを同じプロセスで動かし、画面を自分の窓で開く | server |
+
+## 約束ごと
+
+1. `PmxModel` は不変。編集は必ず `applyCommands` を通す。変わっていない要素は同じ参照のままなので、`===` で変更を検出する。
+2. 値はPMXの単位・座標系（左手系、Y上、モデルは -Z 向き、1単位 = 約8cm、角度はラジアン）のまま持つ。`runtime` もこの座標系で計算し、`render` だけがルートを Z 反転して three.js の右手系に合わせる。
+3. 無編集で保存したファイルは元とバイト単位で一致する。
+4. 実在するモデルには、親の循環、範囲外の番号、NaN、重複した名前がある。読み込みと表示は止まらず、`validateModel` で知らせる。材質の面数も壊れていることがあるので、面の範囲は必ず `faceRanges` で求める。
+5. 利用者に見せる文字列とコメントは日本語。
+6. 操作は `app/src/commands.ts` の一覧に1回だけ書く。ショートカット、パイメニュー、F3の検索、ボタンは、どれもここの操作を呼ぶ。初めのキー割り当てはBlenderに合わせる。利用者の変更は `keymap.ts` が重ねるので、今のキーは必ず `keysOf` で見る（画面の説明文にキーを直接書かない）。
+7. 画面の配置は `app/src/layout.ts` の木（縦か横の区切りと、その中のエリア）で表す。配置は1つだけで、5種類のパネル（一覧、プロパティ、3Dビュー、情報、AI）は、閉じても木に残し、必ず1つずつはあるようにする。パネルの種類をその場で替える仕組みは持たない（わかりにくいため、やめた）。形を変える関数は画面に触れず、テストで確かめる。一覧（`editTargets`、選ぶと編集対象が変わる）と情報（`infoPages`、見るだけで編集対象も選択も変えない）は別のパネルにする。
+8. 剛体グループの色（`groupColors`）、剛体の動き方の色（`bodyModeColors`）、ボーンの種類の色（`boneKinds` と `themes`）は `render/src/theme.ts` だけで決める。3D表示、一覧、項目欄が同じ表を使う。グループと動き方の色は PMX Editor と同じ。
+9. 左右の対応（名前の規則、組、値の反転）は `core/src/mirror.ts` だけに書く。ミラー編集は、画面の編集もAIの提案も `mirrorEdit` でコマンドを足して実現し、履歴では1つの編集になる。
+10. 文字の大きさは CSS の `--u` 1つで変える。文字と、文字が入る部品の高さや幅は `calc(N * var(--u))` で書く。UI全体の大きさは、デスクトップアプリの拡大率（`setZoomFactor`）で変えるので、画面のコードは気にしなくてよい。
+11. 3Dビューの寸法（深度の範囲、寄れる限界、床の目盛りなど）は、人の大きさを前提にした定数にせず、`render/src/extent.ts` が測るモデルの大きさから決める。深度の範囲は、メッシュを描くときだけ `clipRange` でモデルのある所に詰め、ボーンやギズモは広い範囲のまま重ねる。
+
+## 画面の言葉
+
+PMX の用語は PMX Editor の言葉に合わせる。違う言葉を使うのは、そのままでは意味を取り違えるときだけ。
+
+1. 材質: 拡散色、反射色、反射強度、環境色、輪郭（エッジ）、スフィア、トゥーン
+2. ボーン: 親、表示先、変形階層、物理後変形、回転付与・移動付与・ローカル付与、付与親、付与率、軸制限（制限軸）、ローカル軸、外部親
+3. 剛体: 関連ボーン、ボーン追従・物理演算・物理演算＋位置合わせ、質量、移動減衰、回転減衰、反発力、摩擦力
+   - a. 「衝突するグループ」は、PMX Editor の「非衝突グループ」と逆に、衝突する相手を選ぶ。CSV は PMX Editor の向きのまま読み書きする。
+4. 投影: 平行投影、透視投影
+5. 操作: 選んだものを「隠す・表示する」、一覧から「削除する」、中身から「外す」、反対側へ「写す」、窓や欄を「閉じる」、途中の操作を「取り消す」
+
+## runtime の公開API
+
+```ts
+/** 1つのモデルの姿勢を計算する。配列は作り直さず使い回す（updateModel 後だけ差し替わる）。 */
+class ModelRuntime {
+  constructor(model: PmxModel);
+  readonly model: PmxModel;
+  /** 編集後のモデルに差し替える。ボーン・モーフの姿勢は名前で引き継ぐ。材質だけの変更なら軽く済む。 */
+  updateModel(model: PmxModel): void;
+
+  /** 入力。利用者かモーションが書く。ボーンごとに移動3・回転4（四元数xyzw） */
+  readonly poseTranslations: Float32Array;
+  readonly poseRotations: Float32Array;
+  readonly morphWeights: Float32Array;
+  resetPose(): void;
+
+  /** 物理エンジンを渡すと evaluate で剛体を動かす。null で止める。 */
+  setPhysics(physics: PhysicsWorld | null): void;
+  /** 姿勢を計算する。deltaSeconds = 0 なら物理を進めない。 */
+  evaluate(deltaSeconds: number): void;
+
+  /** 出力。列優先の4x4 */
+  readonly boneWorldMatrices: Float32Array;   // 16 * ボーン数
+  readonly skinMatrices: Float32Array;        // boneWorld * 初期姿勢の逆行列
+  /** 頂点・UVモーフを当てた配列。変わったら対応する version が増える */
+  readonly morphedPositions: Float32Array;
+  readonly positionsVersion: number;
+  readonly morphedUvs: Float32Array;
+  readonly uvsVersion: number;
+  /** 材質モーフを当てた値 */
+  readonly materials: readonly EvaluatedMaterial[];
+  readonly materialsVersion: number;
+  /** 剛体の現在の姿勢（物理なしなら関連ボーンに追従した姿勢）。列優先の4x4 */
+  readonly bodyMatrices: Float32Array;
+}
+interface EvaluatedMaterial {
+  diffuse, specular, specularPower, ambient, edgeColor, edgeSize  // PmxMaterial と同じ型
+  textureTint: Vec4; sphereTint: Vec4; toonTint: Vec4;            // 乗算（初期値1）
+  textureAdd: Vec4; sphereAdd: Vec4; toonAdd: Vec4;               // 加算（初期値0）
+}
+
+function loadPhysicsEngine(options?: { wasmBinary?: ArrayBuffer; locateFile?: (name: string) => string }): Promise<PhysicsEngine>;
+/** style が revivr なら、剛体とジョイントの値を RevivR の読み方に直してから計算する（physics-settings.ts）。規則はここだけに書く */
+interface PhysicsSettings { style: "mmd" | "revivr"; iterations: number; stepsPerSecond: number; gravity: number }
+const physicsPresets: Record<"mmd" | "revivr", PhysicsSettings>;
+class PhysicsEngine { createWorld(model: PmxModel, settings?: Partial<PhysicsSettings>): PhysicsWorld; } // 省略した値は mmd
+class PhysicsWorld {
+  settings: PhysicsSettings; // 揺らしたまま変えられる。style の変更だけは初期位置から作り直す
+  gravity: Vec3; // settings の重力と違う向きを試すとき
+  reset(): void; // 剛体を現在のボーン姿勢へ戻し、速度を0にする
+  /** 剛体・ジョイントの値だけが変わったときに、揺れを止めずに反映する。構造が変わったら作り直して true を返す */
+  updateModel(model: PmxModel): boolean;
+  dispose(): void;
+}
+
+function readVmd(bytes: Uint8Array): VmdMotion; // Shift_JIS。ボーン・モーフ・IK表示切替
+class MotionPlayer { constructor(motion: VmdMotion, model: PmxModel); readonly durationSeconds: number; apply(runtime: ModelRuntime, seconds: number): void; }
+
+/** 画面なしの物理テスト。AIが調整結果を数値で確かめるのに使う。 */
+function runPhysicsTest(engine: PhysicsEngine, model: PmxModel, options): PhysicsReport;
+```
+
+## render の公開API
+
+```ts
+interface TextureSource { load(path: string): Promise<ImageBitmap | null> } // PMXに書かれたパスのまま渡す
+type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals";
+interface PickResult { target: "materials" | "bones" | "rigidBodies" | "joints"; index: number }
+
+class Viewport {
+  constructor(container: HTMLElement, options?: { preserveDrawingBuffer?: boolean });
+  setModel(runtime: ModelRuntime | null, textures: TextureSource | null): Promise<void>;
+  /** 編集後に呼ぶ（runtime.updateModel の後）。変わった所だけ更新する */
+  modelChanged(before: PmxModel, after: PmxModel): void;
+  /** テクスチャファイルが変わったときに読み直す。すべて読み終わると解決する */
+  reloadTextures(paths?: readonly string[]): Promise<void>;
+  setOverlay(name: Overlay, visible: boolean): void;
+  /** 描く奥行きの範囲。null なら自動 */
+  setClipRange(range: { near: number; far: number } | null): void;
+  readonly depth: DepthInfo; // 今の範囲、深度のビット数、注視点での細かさ
+  setSelection(selection: { target: Collection; indices: readonly number[] } | null, mirrored?: readonly number[]): void; // mirrored は、ミラー編集で一緒に変わるもの
+  /** 画面に出さず、選べないようにする。材質・ボーン・剛体・ジョイントのそれぞれで覚える */
+  setHidden(target: PickTarget, indices: ReadonlySet<number>): void;
+  setGizmo(mode: "none" | "translate" | "rotate" | "scale" | "all", space: "local" | "world"): void;
+  /** G・R・S の変形を始める。できなければ理由を返す。始めたら終わるまで、キーは key に渡す */
+  beginTransform(kind: "translate" | "rotate" | "scale"): string | null;
+  readonly transforming: boolean;
+  key(event: KeyboardEvent): boolean;
+  startBoxSelect(): void;
+  onPick: ((hit: PickResult | null, event: PointerEvent) => void) | null;
+  onBox, onMenu, onTransform, onViewState // 範囲選択、右クリック、変形中の表示、視点の変化
+  /** ギズモの操作。値はPMXの座標系・単位の最終値。呼ばれた側が編集コマンドを作る */
+  onGizmo: ((change: GizmoChange) => void) | null;
+  /** 描画の直前に毎フレーム呼ぶ。モーションと runtime.evaluate はここで行う。true を返すと次のフレームも描く */
+  onFrame: ((deltaSeconds: number) => boolean) | null;
+  invalidate(): void; // 変化があったときだけ描く。静止中はGPUを使わない
+  /** left・right はモデル自身の左右。画面の「ライト」「レフト」はBlenderと同じく逆になる */
+  setView(view: "front" | "back" | "left" | "right" | "top" | "bottom" | "three-quarter", animate?: boolean): void;
+  setOrthographic(on: boolean): void;
+  frameSelection(): void;
+  screenshot(options?: { width?: number; height?: number; view?: string; overlays?: boolean }): Promise<Blob>;
+  setTheme(theme: "dark" | "light"): void;
+  dispose(): void;
+}
+```
+
+## 配布と更新
+
+`npm run package` が `dist/release` に配布物を作る。設定は `electron-builder.config.mjs`。名前、版、更新の取り込み元（GitHub）は、どれも `package.json` から決まる。
+
+| ファイル | 内容 |
+| --- | --- |
+| `pmxforge-setup-<版>.exe` | インストーラー。管理者の権限は要らない。入れた後は自動で更新される |
+| `pmxforge-<版>-x64.zip` | インストールせずに使う版。新しい版が出たことを知らせるだけで、更新はしない |
+| `latest.yml`、`*.blockmap` | 自動更新が読む。最新の版とファイルの sha512、変わった所だけを取り込むための表 |
+
+- 自動更新は `desktop/src/updater.ts`。起動の少し後と4時間ごとに確かめ、裏で取り込み、「再起動して更新」を押すか、アプリを終えたときに入れる。何が守られ、何が守られないかも、そこに書いてある。
+- 更新で入れ替えるときは、`pmxforge.cmd` やAIの連携（MCP）で動いている同じ実行ファイルも止まる。
+- 設定は `~/.pmxforge` に置き、アンインストールしても残す。
+- インストーラーを作れるのは、Windows か、wine32 を入れた Linux。zip だけなら `npm run package -- zip` でどこでも作れる。
+
+新しい版を出す手順:
+
+1. `npm version 1.2.3` で、`package.json` の版を上げてタグを付ける。`git push --follow-tags` で送る。
+2. タグが届くと、GitHub Actions（`release.yml`）が確認と組み立てをして、リリースの下書きを作る。確認では、Windowsで実際に入れ、更新し、アンインストールする（`tools/smoke-windows.mjs`）。
+3. 下書きに変更点を書いて公開する。この文は更新のお知らせにも出る。公開した時から、利用者のアプリに届く。
+4. 問題が見つかったら、消したり戻したりせず、直してさらに上の版を出す。アプリは古い版へは戻らない。
+
+## server
+
+`pmxforge open [model.pmx]` がローカルサーバー（127.0.0.1のみ）を起動し、ブラウザで画面を開く。画面とサーバーはWebSocketでつながり、開いているモデルの正本は画面側にある。AI（MCP、CLI）の依頼はサーバーが画面へ中継する。画面を開かずにファイルを直接扱うCLIもある。
+
+デスクトップアプリは、サーバーをメインプロセスで動かして同じ画面を開く。アプリだけの機能（ファイル選択、終了時の確認、落とされたファイルの場所）は `desktop/src/preload.ts` を通して渡す。コマンド版の `pmxforge.mjs` は、アプリの実行ファイルを `ELECTRON_RUN_AS_NODE=1` で Node.js の代わりにして動く。
+
+接続情報は `~/.pmxforge/session.json`（`{ port, token, pid }`）に書く。すべてのAPIとWebSocketは token を要求し、Host と Origin を確認する。
+
+依頼に書かれたパスは、必ず `files.ts` の `checkReadable`・`checkWritable`・`resolveTexture` を通す。`\\サーバー\…` は、開こうとしただけで Windows のサインイン情報が相手に送られるので断る（ドライブ文字を割り当てれば使える）。
+
+| API | 内容 |
+| --- | --- |
+| `GET /api/file?path=絶対パス` | ファイルの中身 |
+| `PUT /api/file?path=絶対パス` | 保存（.pmx、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
+| `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
+| `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
+| `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す |
+| `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |
+| `GET /api/list?dir=絶対パス` | フォルダーの一覧（省略時はドライブとホーム） |
+| `WS /ws` | サーバー→画面 `{ id, method, params }`、画面→サーバー `{ id, result }` / `{ id, error }`。通知は `{ event, data }` |
+| `POST /api/assistant` | `{ text, context, sessionId? }` をこのPCの Claude Code に渡し、経過を1行1件のJSON（session, text, tool, done）で返す。使わせる道具は編集画面のMCPだけで、保存はさせない |
+| `POST /api/agent` | `{ method, params }` を画面へ中継し、結果を返す |
+
+画面が受け付ける method:
+
+| method | params → result |
+| --- | --- |
+| `getState` | `{}` → `{ path, name, dirty, revision, counts, selection, mirrorEditing, pendingProposal, history }` |
+| `open` | `{ path }` → getState と同じ。未保存の編集があれば error |
+| `save` | `{ path? }` → `{ path }` |
+| `query` | core の `queryItems` の引数 → 結果 |
+| `propose` | `{ commands, label, reason?, expectedRevision? }` → `{ status: "applied" \| "pending", proposalId, diff }` |
+| `waitProposal` | `{ proposalId, timeoutMs }` → `{ status: "applied" \| "rejected" \| "pending", comment? }` |
+| `undo` | `{}` → 直前がAIの編集のときだけ戻す |
+| `validate` | `{}` → Issue[] |
+| `select` | `{ target, indices }` → 画面の選択を変える |
+| `screenshot` | `{ view?, width?, height? }` → `{ mimeType, base64 }` |
+| `physicsTest` | runPhysicsTest の options → PhysicsReport |
+| `waitForRequest` | `{ timeoutMs }` → `{ request: { id, text, selection } \| null }` |
+| `replyRequest` | `{ id, text, done }` → `{}` |

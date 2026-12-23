@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { PmxModel } from "@pmxforge/core";
+import { Box3, Matrix4, Ray, Vector2, Vector3 } from "three";
+import { clipRange, OrbitCamera } from "../src/camera.ts";
+import { decodeDds, decodeTga } from "../src/decode.ts";
+import { Extent } from "../src/extent.ts";
+import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
+import { hitShape } from "../src/overlays.ts";
+import { Transform } from "../src/transform.ts";
+import type { Constraint, Projector } from "../src/transform.ts";
+import type { TransformKind } from "../src/types.ts";
+
+const near = (actual: readonly number[], expected: readonly number[], tolerance = 1e-5) =>
+  actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < tolerance, `${actual} != ${expected}`));
+
+function tga(type: number, bits: number, descriptor: number, body: number[], width = 2, height = 2): Uint8Array {
+  const head = new Uint8Array(18);
+  head[2] = type; head[12] = width; head[14] = height; head[16] = bits; head[17] = descriptor;
+  return new Uint8Array([...head, ...body]);
+}
+
+test("TGA: 下から並ぶ24bitを上からのRGBAに直す", () => {
+  const image = decodeTga(tga(2, 24, 0, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]))!;
+  assert.deepEqual([...image.data], [9, 8, 7, 255, 12, 11, 10, 255, 3, 2, 1, 255, 6, 5, 4, 255]);
+});
+
+test("TGA: RLEの32bitと、すべて0のアルファ", () => {
+  const image = decodeTga(tga(10, 32, 0x28, [0x82, 1, 2, 3, 128, 0x00, 9, 8, 7, 64]))!;
+  assert.deepEqual([...image.data], [3, 2, 1, 128, 3, 2, 1, 128, 3, 2, 1, 128, 7, 8, 9, 64]);
+  const blank = decodeTga(tga(2, 32, 0x28, [1, 2, 3, 0], 1, 1))!;
+  assert.deepEqual([...blank.data], [3, 2, 1, 255]);
+  assert.equal(decodeTga(new Uint8Array(40).fill(77)), null);
+  // 中身のない巨大な画像のために確保しない。途中で切れた画像は、ある所まで映す
+  for (const type of [2, 10]) { const bomb = tga(type, 32, 0, [1, 2, 3, 4, 5]); bomb[13] = bomb[15] = 0x20; assert.equal(decodeTga(bomb), null); }
+  assert.deepEqual([...decodeTga(tga(3, 8, 0x20, [7, 8, 9]))!.data.filter((_, i) => i % 4 === 0)], [7, 8, 9, 0]);
+});
+
+function dds(width: number, height: number, fourCC: string, body: number[], bits = 0, masks: number[] = []): Uint8Array {
+  const bytes = new Uint8Array(128 + body.length);
+  const view = new DataView(bytes.buffer);
+  bytes.set([0x44, 0x44, 0x53, 0x20]);
+  view.setUint32(12, height, true);
+  view.setUint32(16, width, true);
+  view.setUint32(80, fourCC ? 4 : 0x41, true);
+  if (fourCC) bytes.set([...fourCC].map((c) => c.charCodeAt(0)), 84);
+  view.setUint32(88, bits, true);
+  masks.forEach((mask, i) => view.setUint32(92 + i * 4, mask, true));
+  bytes.set(body, 128);
+  return bytes;
+}
+
+test("DDS: DXT1・DXT5・無圧縮", () => {
+  // 赤 > 青 の4色。1行目が 0,1,2,3
+  const color = [0x00, 0xf8, 0x1f, 0x00, 0b11100100, 0, 0, 0];
+  const dxt1 = decodeDds(dds(4, 4, "DXT1", color))!;
+  assert.deepEqual([...dxt1.data.slice(0, 16)], [255, 0, 0, 255, 0, 0, 255, 255, 170, 0, 85, 255, 85, 0, 170, 255]);
+  // 小さい順なら3色＋透明
+  const clear = decodeDds(dds(4, 4, "DXT1", [0x1f, 0x00, 0x00, 0xf8, 0b11, 0, 0, 0]))!;
+  assert.deepEqual([...clear.data.slice(0, 8)], [0, 0, 0, 0, 0, 0, 255, 255]);
+  // 最後の画素の番号は 48bit の末尾にある
+  const dxt5 = decodeDds(dds(4, 4, "DXT5", [200, 100, 0b001000, 0, 0, 0, 0, 0b00100000, ...color]))!;
+  assert.deepEqual([3, 7, 63].map((i) => dxt5.data[i]), [200, 100, 100]);
+  const raw = decodeDds(dds(1, 1, "", [1, 2, 3, 4], 32, [0xff0000, 0xff00, 0xff, 0xff000000]))!;
+  assert.deepEqual([...raw.data], [3, 2, 1, 4]);
+  assert.equal(decodeDds(dds(8192, 8192, "DXT1", color)), null);
+  assert.equal(decodeDds(dds(8192, 8192, "", [1, 2, 3, 4], 32)), null);
+});
+
+test("ギズモ: 姿勢がついたまま動かしても、初期姿勢の値に戻せる", () => {
+  const carry = poseMatrix([3, -2, 5], [0.4, 1.1, -0.7]);
+  const item = { position: [1, 2, 3] as const, rotation: [0.2, 2.9, 0.1] as const, carry };
+  const same = applyWorldDelta(item, new Matrix4());
+  near(same.position, item.position);
+  near(same.rotation, item.rotation);
+
+  const moved = applyWorldDelta(item, new Matrix4().makeTranslation(0, 1, 0));
+  const shown = new Vector3(...moved.position).applyMatrix4(carry).sub(new Vector3(...item.position).applyMatrix4(carry));
+  near(shown.toArray(), [0, 1, 0]);
+  near(moved.rotation, item.rotation);
+});
+
+test("ギズモ: three.js の空間での回転がPMXの角度になる", () => {
+  // three.js で +Y まわりに回すと、Zを反転したPMXでは逆向き
+  const delta = mirrorMatrix(new Matrix4().makeRotationY(0.5));
+  const item = { position: [0, 0, 0] as const, rotation: [0, 0, 0] as const, carry: new Matrix4() };
+  near(applyWorldDelta(item, delta).rotation, [0, -0.5, 0]);
+  near(applyWorldDelta(item, mirrorMatrix(new Matrix4().makeRotationZ(0.5))).rotation, [0, 0, 0.5]);
+});
+
+test("剛体の拡大と、光線との交差", () => {
+  near(scaleSize(2, [1, 2, 7], [1, 1.5, 2]), [2, 3, 7]);
+  const down = new Ray(new Vector3(0, 10, 0), new Vector3(0, -1, 0));
+  near([hitShape(2, [1, 4, 0], down)!.near, hitShape(2, [1, 4, 0], down)!.far], [7, 13]);
+  near([hitShape(1, [1, 2, 3], down)!.near], [8]);
+  assert.equal(hitShape(0, [1, 0, 0], new Ray(new Vector3(2, 10, 0), new Vector3(0, -1, 0))), null);
+});
+
+// 正面から平行投影で見る。原点が画面の (100, 100)、1単位が10ピクセル
+const frontView: Projector = {
+  right: new Vector3(1, 0, 0), up: new Vector3(0, 1, 0), back: new Vector3(0, 0, -1),
+  ray: (x, y) => ({ origin: new Vector3((x - 100) / 10, (100 - y) / 10, -50), direction: new Vector3(0, 0, 1) }),
+  project: (p) => new Vector2(100 + p.x * 10, 100 - p.y * 10),
+};
+function drag(kind: TransformKind, constraint: Constraint | null, to: [number, number], typed: number | null = null, snap = false): (p: [number, number, number]) => number[] {
+  const t = new Transform({
+    kind, constraint, pivot: new Vector3(), axes: [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)], start: new Vector2(110, 100), handle: false,
+  }, frontView);
+  const { delta } = t.at(new Vector2(...to), snap, false, typed);
+  return (p) => new Vector3(...p).applyMatrix4(delta).toArray();
+}
+test("変形: カーソルの動きと同じ向きに動く", () => {
+  near(drag("translate", null, [125, 90])([0, 0, 0]), [1.5, 1, 0]);
+  near(drag("translate", { axis: 0, plane: false }, [125, 90])([0, 0, 0]), [1.5, 0, 0]);
+  near(drag("translate", { axis: 0, plane: true }, [125, 90])([0, 0, 0]), [0, 1, 0]);
+  near(drag("translate", null, [125.4, 90], null, true)([0, 0, 0]), [1.5, 1, 0]);
+  near(drag("rotate", null, [100, 90])([1, 0, 0]), [0, 1, 0]);
+  near(drag("scale", null, [120, 100])([1, 1, 1]), [2, 2, 2]);
+});
+test("変形: 入力した数値をそのまま使う", () => {
+  near(drag("translate", { axis: 2, plane: false }, [110, 100], -3)([0, 0, 0]), [0, 0, -3]);
+  near(drag("rotate", { axis: 2, plane: false }, [110, 100], 90)([1, 0, 0]), [0, 1, 0]);
+  near(drag("scale", { axis: 1, plane: true }, [110, 100], 3)([1, 1, 1]), [3, 1, 3]);
+});
+test("視点: そろえた向きだけ平行投影になり、選んだ投影は回しても残る", () => {
+  const camera = new OrbitCamera();
+  camera.setView("top", false);
+  const state = () => `${camera.state.view} ${camera.state.orthographic}`;
+  assert.equal(state(), "top true");
+  camera.orbit(10, 0, 500);
+  assert.equal(state(), "null false");
+  camera.setOrthographic(true);
+  camera.orbit(10, 0, 500);
+  assert.equal(state(), "null true");
+});
+
+test("描く範囲: 戦艦から妖精まで、モデルを切らずに詰める", () => {
+  for (const scale of [0.05, 1, 150]) {
+    // 2本のボーンに付いた、奥行きの違う2点ずつの頂点
+    const positions = Float32Array.from([0, 0, -4, 0, 20, -4, 0, 0, 4, 0, 20, 4], (v) => v * scale);
+    const vertices = { positions, count: 4, boneIndices: Int32Array.from([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), boneWeights: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]) };
+    const extent = new Extent(), skin = new Float32Array(32);
+    extent.update({ vertices, bones: [{}, {}], morphs: [{ type: 1, offsets: { indices: Int32Array.of(3), values: Float32Array.of(0, 0, scale) } }] } as unknown as PmxModel);
+    new Matrix4().toArray(skin, 0);
+    new Matrix4().makeTranslation(0, 0, 2 * scale).toArray(skin, 16);
+    const [min, max] = extent.range(skin, 0, 0, 1, 0)!;
+    assert.ok(min <= -4 * scale && max >= 7 * scale && max - min < 40 * scale, `${min}〜${max}`);
+
+    const orbit = new OrbitCamera();
+    orbit.size = extent.size;
+    orbit.frame(new Box3(new Vector3(-5, 0, -4).multiplyScalar(scale), new Vector3(5, 20, 4).multiplyScalar(scale)), false);
+    const front = orbit.distance - 4 * scale, back = orbit.distance + 4 * scale;
+    const whole = clipRange(orbit.camera, [front, back], extent.size, null);
+    assert.ok(whole.near > front * 0.9 && whole.near < front && whole.far > back, `全体 ${whole.near}〜${whole.far}`);
+    for (let i = 0; i < 200; i++) orbit.zoom(0.8, 0, 0, 1000);
+    while (orbit.update(0.1));
+    const inside = clipRange(orbit.camera, [-4 * scale, 4 * scale], extent.size, null);
+    assert.ok(orbit.distance <= 0.4 && inside.near > 0 && inside.near < orbit.distance * 0.05 && inside.far > 4 * scale, `中 ${orbit.distance} ${inside.near}〜${inside.far}`);
+    assert.deepEqual(clipRange(orbit.camera, [front, back], extent.size, { near: 2, far: 1 }), { near: 2, far: 2.001 });
+  }
+});

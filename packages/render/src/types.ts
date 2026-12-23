@@ -1,0 +1,73 @@
+import type { Vec3, Vec4 } from "@pmxforge/core";
+
+/** runtime の ModelRuntime のうち、表示に使う部分。 */
+/** 描く奥行きの範囲。カメラからの距離 */
+export interface ClipRange { readonly near: number; readonly far: number }
+/** 今の深度の状態。step は、注視点の距離で見分けられる最小の奥行き */
+export interface DepthInfo extends ClipRange { readonly bits: number; readonly step: number }
+
+export interface RuntimeView {
+  readonly model: import("@pmxforge/core").PmxModel;
+  readonly boneWorldMatrices: Float32Array;
+  readonly skinMatrices: Float32Array;
+  readonly morphedPositions: Float32Array;
+  readonly positionsVersion: number;
+  readonly morphedUvs: Float32Array;
+  readonly uvsVersion: number;
+  readonly materials: readonly EvaluatedMaterialView[];
+  readonly materialsVersion: number;
+  readonly bodyMatrices: Float32Array;
+}
+
+export interface EvaluatedMaterialView {
+  readonly diffuse: Vec4;
+  readonly specular: Vec3;
+  readonly specularPower: number;
+  readonly ambient: Vec3;
+  readonly edgeColor: Vec4;
+  readonly edgeSize: number;
+  readonly textureTint: Vec4;
+  readonly sphereTint: Vec4;
+  readonly toonTint: Vec4;
+  readonly textureAdd: Vec4;
+  readonly sphereAdd: Vec4;
+  readonly toonAdd: Vec4;
+}
+
+export interface TextureSource {
+  /** PMXに書かれたパスのまま渡す。見つからなければ null */
+  load(path: string): Promise<ImageBitmap | null>;
+}
+
+export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals";
+export type PickTarget = "materials" | "bones" | "rigidBodies" | "joints";
+export interface PickResult { target: PickTarget; index: number }
+/** left・right はモデルから見た左右 */
+export type ViewName = "front" | "back" | "left" | "right" | "top" | "bottom" | "three-quarter";
+/** all は移動・回転・大きさの取っ手をまとめて出す */
+export type GizmoMode = "none" | "translate" | "rotate" | "scale" | "all";
+export type TransformKind = "translate" | "rotate" | "scale";
+export type GizmoSpace = "local" | "world";
+/** 今の見え方。view は真横や正面など、軸に沿った向きのときだけ入る */
+/** X・Y・Z軸それぞれの、画面での向き。右・上・手前が正 */
+export type ViewAxes = readonly [Vec3, Vec3, Vec3];
+export interface ViewState { readonly view: ViewName | null; readonly orthographic: boolean }
+export type GizmoTarget = "bones" | "rigidBodies" | "joints";
+
+export interface GizmoItem { index: number; position?: Vec3; rotation?: Vec3; size?: Vec3 }
+export interface GizmoChange {
+  /** cancel は、始める前の状態に戻すこと */
+  phase: "start" | "move" | "end" | "cancel";
+  target: GizmoTarget;
+  indices: readonly number[];
+  items: GizmoItem[];
+}
+
+export interface ScreenshotOptions {
+  width?: number;
+  height?: number;
+  /** ViewName のどれか。省略時は今のカメラ */
+  view?: string;
+  overlays?: boolean;
+  background?: "theme" | "transparent";
+}

@@ -1,0 +1,40 @@
+name: 不具合の報告
+description: 思ったとおりに動かないとき
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 安全に関わる問題は、ここに書かず、Security タブの「Report a vulnerability」で知らせてください。
+  - type: input
+    id: version
+    attributes:
+      label: PMX Forge の版
+      description: Windows の「設定」→「アプリ」→「インストールされているアプリ」で確かめられます
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 起きたこと
+      description: どうなってほしかったかも書いてください。画面写真があると助かります
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 同じことを起こす手順
+      placeholder: |
+        1. モデルを開く
+        2. …
+  - type: dropdown
+    id: model
+    attributes:
+      label: 問題が起きるモデルを、作者に渡せますか
+      description: ほかの人が作ったモデルは、規約で認められているときだけ渡してください
+      options:
+        - どのモデルでも起きる（サンプルモデルでも起きる）
+        - 渡せる（ここに添付するか、公開されている場所を書く）
+        - 渡せない
+    validations:
+      required: true

@@ -1,0 +1,1108 @@
+/** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
+import {
+  PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, getCollection, isMirrorTarget, itemName, leadsPair, mirrorEdit, PmxDocument, queryItems, readPath, readPmx,
+  itemFields, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
+} from "@pmxforge/core";
+import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
+import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Overlay, PickResult, PickTarget, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
+import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
+import { useSyncExternalStore } from "react";
+import {
+  ApiError, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, recovery, runAssistant, serverAvailable, writeFile,
+} from "./server.ts";
+import { readKeymap } from "./keymap.ts";
+import type { Keymap } from "./keymap.ts";
+import type { ModelSource, UpdateState } from "./server.ts";
+import { allText, oneOf, store, stored } from "./settings.ts";
+import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { Stage } from "./stage.ts";
+import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
+import type { Editor, Part } from "./layout.ts";
+
+export type EditTarget = Exclude<Collection, "textures">;
+export type InfoPage = "textures" | "info" | "check" | "history";
+/** 一覧に出す編集の対象か、情報のパネルに出すページ */
+export type Tab = EditTarget | InfoPage;
+export interface Selection { readonly target: EditTarget; readonly indices: readonly number[] }
+
+/** 3D画面から隠せるもの */
+export const hideTargets: readonly PickTarget[] = ["materials", "bones", "rigidBodies", "joints"];
+export const canHide = (target: EditTarget): target is PickTarget => (hideTargets as readonly EditTarget[]).includes(target);
+export type Hidden = Readonly<Record<PickTarget, ReadonlySet<number>>>;
+const mapHidden = (each: (target: PickTarget) => ReadonlySet<number>): Hidden =>
+  ({ materials: each("materials"), bones: each("bones"), rigidBodies: each("rigidBodies"), joints: each("joints") });
+const nothingHidden = mapHidden(() => new Set());
+
+export type PieName = "view" | "target" | "display" | "action" | "tool" | "physics";
+/** key は開いたキー。押したまま方向を選んで離すと、その項目を実行する */
+export interface OpenPie { readonly name: PieName; readonly x: number; readonly y: number; readonly key: string | null }
+
+export interface Proposal {
+  readonly id: string;
+  readonly label: string;
+  readonly reason: string;
+  readonly commands: readonly Command[];
+  /** 受け取ったときにミラー編集がオンだったか */
+  readonly mirror: boolean;
+  readonly diff: readonly string[];
+  /** 今のモデルに当てられなくなったときの理由 */
+  readonly broken: string | null;
+}
+export type ChatMessage =
+  | { readonly id: number; readonly from: "user" | "ai"; readonly text: string; readonly context?: string }
+  | { readonly id: number; readonly from: "event"; readonly text: string };
+
+export interface EditorState {
+  readonly model: PmxModel | null;
+  readonly source: ModelSource | null;
+  readonly dirty: boolean;
+  readonly revision: number;
+  /** 編集する対象 */
+  readonly tab: EditTarget;
+  readonly selection: Selection | null;
+  /** 情報のパネルで選んだテクスチャ。編集する対象の選択とは別 */
+  readonly textures: readonly number[];
+  /** テクスチャのファイルの更新を監視し、すぐに反映する */
+  readonly watching: boolean;
+  /** 検証で、これより軽い問題は出さない */
+  readonly checkLevel: Severity;
+  /** テクスチャを読み直すたびに増える */
+  readonly textureRevision: number;
+  /** 画面から隠しているもの。編集画面だけの状態で、モデルの値（ボーンの「表示」など）とは別 */
+  readonly hidden: Hidden;
+  readonly overlays: Readonly<Record<Overlay, boolean>>;
+  readonly gizmo: GizmoMode;
+  readonly gizmoSpace: GizmoSpace;
+  /** ミラー編集。名前で左右の組になるものへ、同じ編集を反転して加える */
+  readonly mirror: boolean;
+  readonly view: ViewState;
+  /** 変形中の値 */
+  readonly transform: string | null;
+  readonly pie: OpenPie | null;
+  readonly searchOpen: boolean;
+  /** パネルの配置 */
+  readonly layout: Part;
+  /** 画面いっぱいに広げているパネル */
+  readonly maximized: string | null;
+  /** 折りたたんだパネルの名前 */
+  readonly closedPanels: readonly string[];
+  readonly physics: boolean;
+  readonly physicsSettings: PhysicsSettings;
+  readonly preferences: PreferencesTab | null;
+  /** 利用者が変えたキー割り当て */
+  readonly keymap: Keymap;
+  /** UI全体の大きさ（%） */
+  readonly uiScale: number;
+  /** 文字の大きさ。標準は12 */
+  readonly textSize: number;
+  readonly playing: boolean;
+  /** モーションを姿勢に当てているか。外しているあいだはレストポーズ */
+  readonly motionOn: boolean;
+  readonly motion: { readonly name: string; readonly duration: number } | null;
+  readonly morphWeights: Readonly<Record<string, number>>;
+  readonly proposal: Proposal | null;
+  readonly previewing: boolean;
+  readonly autoApply: boolean;
+  readonly chat: readonly ChatMessage[];
+  /** AIへの依頼の書きかけ */
+  readonly draft: string;
+  readonly aiBusy: string | null;
+  /** MCPでつないだAIが、依頼を受け取りに来たことがあるか */
+  readonly outsideAi: boolean;
+  readonly connection: "connected" | "offline" | "replaced" | "none";
+  readonly serverInfo: { mcpCommand: string; assistant: boolean } | null;
+  readonly report: PhysicsReport | null;
+  readonly missing: readonly string[];
+  readonly dialog: "open" | "saveAs" | "openMotion" | null;
+  readonly loading: string | null;
+  readonly toast: { readonly id: number; readonly text: string; readonly kind: "info" | "error"; readonly action?: ToastAction } | null;
+  /** 自動更新の今の状態。デスクトップアプリだけ */
+  readonly update: UpdateState | null;
+  /** 「このアプリについて」を開いているか */
+  readonly about: boolean;
+  /** 項目を選んでコピーする画面。all: 初めから、選んだものではなくすべてを対象にする */
+  readonly csvDialog: { readonly all: boolean } | null;
+  readonly theme: "dark" | "light";
+  /** 3Dビューで描く奥行きの範囲。null なら自動 */
+  readonly clip: ClipRange | null;
+}
+
+/** 知らせに付けるボタン */
+export interface ToastAction { readonly label: string; readonly run: () => void }
+export type PreferencesTab = "display" | "view" | "physics" | "keys";
+export const uiScales: readonly number[] = [70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200];
+export const textSizes: readonly number[] = [10, 11, 12, 13, 14, 15, 16];
+export const rowHeightFor = (textSize: number) => Math.round(20 * textSize / 12);
+const pickFrom = (list: readonly number[], value: number, fallback: number) => (list.includes(value) ? value : fallback);
+
+const layout = readLayout(stored<unknown>("layout", null)) ?? defaultLayout;
+
+/** 一覧に出している対象 */
+function listedIn(layout: Part): EditTarget[] {
+  return shownAreas(layout).flatMap(({ tab }) => (tab !== null && isEditTarget(tab) ? [tab] : []));
+}
+
+let state: EditorState = {
+  layout, maximized: null, closedPanels: stored<string[]>("closed-panels", [], allText),
+  model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
+  overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
+  gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
+  pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
+  proposal: null, previewing: true, autoApply: stored("auto-apply", false), chat: [], draft: "", aiBusy: null, outsideAi: false,
+  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, loading: null, toast: null, update: null, about: false,
+  clip: null, theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
+};
+const listeners = new Set<() => void>();
+export const getState = () => state;
+function set(next: Partial<EditorState>): void {
+  if (next.dirty !== undefined && next.dirty !== state.dirty) desktop?.setDirty(next.dirty);
+  state = { ...state, ...next };
+  for (const l of listeners) l();
+}
+export function useEditor<T>(selector: (s: EditorState) => T): T {
+  return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => selector(state));
+}
+
+let doc: PmxDocument | null = null;
+export const getHistory = () => ({ past: doc?.history ?? [], future: doc?.future ?? [] });
+export let stage: Stage;
+
+let serial = 0;
+export function toast(text: string, kind: "info" | "error" = "info", action?: ToastAction): void {
+  const id = ++serial;
+  set({ toast: { id, text, kind, action } });
+  // 読む量と、押すボタンがあるかに合わせて長く出す
+  setTimeout(() => { if (state.toast?.id === id) closeToast(); }, (kind === "error" ? 7000 : 3000) + (action ? 4000 : 0) + (text.split("\n").length - 1) * 2000);
+}
+export const closeToast = () => set({ toast: null });
+/** 今した編集の結果を知らせ、すぐ戻せるようにする。次の編集をすると消える。 */
+export const toastDone = (text: string): void => toast(text, "info", { label: "元に戻す", run: undo });
+const report = (e: unknown) => toast(e instanceof Error ? e.message : String(e), "error");
+/** 失敗を利用者に知らせて終える。 */
+export function attempt(run: () => void | Promise<void>): void {
+  try { void Promise.resolve(run()).catch(report); } catch (e) { report(e); }
+}
+
+// ---- 起動 ----
+
+export function startStage(container: HTMLElement): () => void {
+  stage = new Stage(container);
+  stage.setPhysicsSettings(state.physicsSettings);
+  const v = stage.viewport;
+  v.setTheme(state.theme);
+  v.onPick = onPick;
+  v.onGizmo = onGizmo;
+  v.onBox = onBox;
+  v.onMenu = (event) => {
+    if (!state.model) return;
+    // 選んでいないものの上なら、それを選んでからメニューを出す。何もない所では、今の選択のまま
+    const hit = v.pick(event.clientX, event.clientY), s = state.selection;
+    if (hit && !(s?.target === hit.target && s.indices.includes(hit.index))) setSelection(hit.target, [hit.index]);
+    openPie("action", event.clientX, event.clientY, null);
+  };
+  v.onTransform = (transform) => set({ transform });
+  v.onViewState = (view) => set({ view });
+  v.setGizmo(state.gizmo, state.gizmoSpace);
+  for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
+  return () => v.dispose();
+}
+
+export function startConnection(initial: string | null): void {
+  if (!serverAvailable) return;
+  connect(handleRemote, (connection) => set({ connection }));
+  attempt(findAi);
+  attempt(async () => {
+    const restored = await offerRecovery().catch((e) => { report(e); return null; });
+    if (initial && initial !== restored) await openPath(initial);
+    desktop?.onOpen((path) => attempt(() => openPath(path)));
+  });
+  if (!desktop) return;
+  desktop.setTheme(state.theme);
+  desktop.onBeforeClose(commitInput);
+  desktop.onSaveAndClose(() => attempt(async () => { await save(); if (!state.dirty) desktop!.close(); }));
+  desktop.updates.onChange(onUpdate);
+}
+/** このPCの Claude Code を探す。 */
+export const findAi = async (): Promise<void> => set({ serverInfo: await getStatus() });
+
+/** 書きかけの欄を確定する。選択やモデルが変わる前に呼び、入力が別の要素に入るのを防ぐ。 */
+export function commitInput(): void {
+  const el = document.activeElement;
+  if (el instanceof HTMLElement && el.closest(".inspector, .field, .texture-detail")) el.blur();
+}
+
+// ---- 開く・保存 ----
+
+/** 今のモデルを閉じてよいか。保存していない編集があれば、どうするかを尋ねる。 */
+async function mayDiscard(): Promise<boolean> {
+  commitInput();
+  if (!state.dirty) return true;
+  const answer = await choose("今のモデルに、保存していない編集があります。", ["保存して開く", "保存せずに開く", "キャンセル"]);
+  if (answer === 0) await save();
+  return answer === 1 || (answer === 0 && !state.dirty);
+}
+
+export const recentFiles = () => stored<string[]>("recent", [], allText);
+const forget = (path: string) => store("recent", recentFiles().filter((p) => p !== path));
+const remember = (path: string) => store("recent", [path, ...recentFiles().filter((p) => p !== path)].slice(0, 12));
+
+export async function openPath(path: string): Promise<void> {
+  if (/\.pmd$/i.test(path)) throw new Error("PMDには対応していません。PMX Editor などでPMXに変換してください");
+  if (/\.vmd$/i.test(path)) { loadMotion((await readFile(path)).bytes, fileName(path)); return; }
+  const opened = await loadModel(fileName(path), async () => {
+    const { bytes, mtime } = await readFile(path).catch((e) => {
+      if (!(e instanceof ApiError) || e.code !== "not-found" || !recentFiles().includes(path)) throw e;
+      forget(path);
+      throw new Error(`${e.message}\n「最近使ったモデル」から外しました`);
+    });
+    return { bytes, source: fileSource(path, mtime) };
+  });
+  if (opened) remember(path);
+}
+
+/** デスクトップアプリに落とされたファイルかフォルダー。場所が分かるので、そのまま上書き保存できる。 */
+export async function openDroppedPath(path: string): Promise<void> {
+  if (/\.(pmx|pmd|vmd)$/i.test(path)) { await openPath(path); return; }
+  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMXかVMDのファイルか、モデルのフォルダーを落としてください") : e; });
+  const models = inside.entries.filter((e) => e.kind === "file" && /\.pmx$/i.test(e.name));
+  if (models.length === 1) { await openPath(models[0].path); return; }
+  const chosen = await desktop!.chooseFile("model", path);
+  if (chosen) await openPath(chosen);
+}
+
+export async function openDropped(files: ReadonlyMap<string, File>): Promise<void> {
+  const names = [...files.keys()];
+  const vmd = names.find((n) => /\.vmd$/i.test(n)), pmx = names.filter((n) => /\.pmx$/i.test(n)).sort((a, b) => a.length - b.length);
+  if (pmx.length === 0) {
+    if (vmd) { loadMotion(new Uint8Array(await files.get(vmd)!.arrayBuffer()), fileName(vmd)); return; }
+    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMXかVMDのファイルが見つかりません");
+  }
+  if (pmx.length > 1) toast(`PMXが${pmx.length}個ありました。「${pmx[0]}」を開きます`);
+  await loadModel(pmx[0], async () => ({
+    bytes: new Uint8Array(await files.get(pmx[0])!.arrayBuffer()), source: droppedSource(pmx[0], files),
+  }));
+}
+
+/** 最後に頼まれた読み込みの番号。読んでいる間に別のモデルを頼まれたら、前のものは捨てる */
+let opening = 0;
+/** 開いたら true。restored は控えから復元したもので、まだ保存していない扱いにする。 */
+async function loadModel(name: string, read: () => Promise<{ bytes: Uint8Array; source: ModelSource }>, restored = false): Promise<boolean> {
+  if (!await mayDiscard()) return false;
+  const id = ++opening, before = doc?.model;
+  set({ loading: name });
+  try {
+    const { bytes, source } = await read();
+    const model = parse(name, bytes);
+    await saving;
+    // 読んでいる間に編集されていたら、もう一度尋ねる
+    if (doc?.model !== before && !await mayDiscard()) return false;
+    if (id !== opening) return false;
+    settleProposal("rejected", "別のモデルが開かれました");
+    doc = new PmxDocument(model, restored ? null : model);
+    doc.subscribe(onDocumentChange);
+    set({
+      model, source, dirty: doc.dirty, revision: state.revision + 1, selection: null, textures: [], hidden: nothingHidden, playing: false,
+      morphWeights: {}, report: null, missing: [], dialog: null, loading: null,
+    });
+    if (!restored) syncRecovery();
+    document.title = `${source.name} - ${appName}`;
+    const loading = stage.load(model, source);
+    useClip(clipOf(source));
+    syncWatch();
+    if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
+    await loading;
+    if (state.source === source) noteMissing(source);
+    return true;
+  } finally {
+    if (id === opening) set({ loading: null });
+  }
+}
+function parse(name: string, bytes: Uint8Array): PmxModel {
+  try { return readPmx(bytes); } catch (e) { throw e instanceof PmxFormatError ? new Error(`「${name}」を開けません。${e.message}`) : e; }
+}
+/** 読めなかったテクスチャを、今のモデルが使うものに限って状態に移す。 */
+function syncMissing(source: ModelSource): void {
+  if (state.source === source) set({ missing: state.model!.textures.filter((path) => source.missing.has(path)) });
+}
+function noteMissing(source: ModelSource): void {
+  syncMissing(source);
+  if (state.missing.length === 0) return;
+  toast(`テクスチャ${state.missing.length}個が見つからないか、読めません`, "error", { label: "見る", run: () => showTextures(state.model!.textures.flatMap((path, i) => (source.missing.has(path) ? [i] : []))) });
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+/**
+ * 保存する。続けて頼まれても1つずつ行い、その間は別のモデルに替わらない。
+ * existing は、開いているのとは別のファイルがすでにあるときの扱い。
+ */
+export function save(path?: string, existing: "ask" | "overwrite" | "refuse" = "ask"): Promise<string | null> {
+  commitInput();
+  const run = saving.then(() => saveNow(path, existing));
+  saving = run.catch(() => {});
+  return run;
+}
+async function saveNow(path: string | undefined, existing: "ask" | "overwrite" | "refuse"): Promise<string | null> {
+  const { source } = state, now = doc;
+  if (!now || !source) return null;
+  const model = now.model, target = path ?? source.path, same = target === source.path;
+  if (same && target !== null && !now.dirty) { toast("変更はありません"); return target; }
+  if (target === null) {
+    if (serverAvailable) { setDialog("saveAs"); return null; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([writePmx(model)]));
+    a.download = source.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    now.markSaved(model);
+    return source.name;
+  }
+  const bytes = writePmx(model);
+  let mtime: string;
+  try {
+    mtime = await writeFile(target, bytes, same ? source.mtime : existing === "overwrite" ? null : "0", !same || !source.backedUp);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "conflict") throw e;
+    if (existing === "refuse") throw new Error(same ? e.message : "同じ名前のファイルがあります。AIが保存できるのは、開いているファイルか、新しい名前のファイルだけです");
+    const question = same ? "ファイルが他のアプリで変更されています。上書きしますか？" : "同じ名前のファイルがあります。上書きしますか？";
+    if (!await ask(`${question}\n元のファイルは .bak として残します。`, "上書きする")) return null;
+    mtime = await writeFile(target, bytes, null, true);
+  }
+  let copied = "";
+  if (same) Object.assign(source, { mtime, backedUp: true });
+  else {
+    // 写さなければ、テクスチャは開いたときの場所から読み続けるので、今の表示は変わらない
+    if (source.base && existing !== "refuse") copied = await offerTextures(source.base, target, model.textures);
+    const next: ModelSource = { ...source, path: target, name: fileName(target), mtime, backedUp: true };
+    set({ source: next, dialog: null });
+    syncWatch();
+    if (state.clip) setClip(state.clip);
+    document.title = `${next.name} - ${appName}`;
+    remember(target);
+  }
+  now.markSaved(model);
+  toast(`保存しました${copied}`);
+  return target;
+}
+/** 別のフォルダーに保存したとき、テクスチャも写すかを尋ねる。写したら、そこから読むようにする。結果を文にして返す。 */
+async function offerTextures(base: { path: string }, target: string, textures: readonly string[]): Promise<string> {
+  if (textures.length === 0 || folderOf(base.path) === folderOf(target)) return "";
+  if (!await askToCopy()) return "。テクスチャは元のフォルダーのままです";
+  const { copied, existing, missing, failed } = await copyTextures(base.path, target, textures), lost = missing.length + failed.length;
+  base.path = target;
+  return `。テクスチャ${copied}個をコピーしました${existing > 0 ? `（${existing}個はすでにありました）` : ""}${lost > 0 ? `。${lost}個はコピーできませんでした` : ""}`;
+}
+const askToCopy = async () => await choose("モデルを保存しました。テクスチャも、新しいフォルダーにコピーしますか？\nコピーしないと、このモデルを次に開いたとき、テクスチャが出ません。すでにあるファイルは書き換えません。", ["コピーする", "コピーしない"]) === 0;
+
+// ---- 編集の控え ----
+
+let slotTimer: ReturnType<typeof setTimeout> | undefined, waitingSince = 0, kept = false;
+/** 書くのと消すのが入れ替わらないように、順に行う。控えを取れなくても、編集は続けられる */
+let slotWork: Promise<unknown> = Promise.resolve();
+const queueSlot = (run: () => Promise<unknown>) => { slotWork = slotWork.then(run).catch(() => {}); };
+/** 保存していない編集があれば、手が止まったときに控えを取る。手が止まらなくても、1分に1度は取る。なくなれば、控えを消す。 */
+function syncRecovery(): void {
+  clearTimeout(slotTimer);
+  if (!doc!.dirty) {
+    waitingSince = 0;
+    if (kept) queueSlot(recovery.clear);
+    kept = false;
+    return;
+  }
+  const path = state.source?.path;
+  if (!serverAvailable || !path) return;
+  waitingSince ||= Date.now();
+  slotTimer = setTimeout(() => {
+    waitingSince = 0;
+    kept = true;
+    const { model } = doc!;
+    queueSlot(() => recovery.write(path, writePmx(model)));
+  }, Math.max(0, Math.min(15_000, waitingSince + 60_000 - Date.now())));
+}
+/** 前回の控えが残っていれば、復元するかを尋ねる。復元したら、元のファイルの場所を返す。 */
+async function offerRecovery(): Promise<string | null> {
+  const found = await recovery.find();
+  if (!found) return null;
+  const { path, name, savedAt } = found, when = new Date(savedAt).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
+  if (await choose(`前回、保存する前に終わった編集が残っています。\n\n${name}（${when}の状態）`, ["復元する", "復元せずに消す"], 0) !== 0) { await recovery.clear(); return null; }
+  const opened = await loadModel(name, async () => ({
+    bytes: await recovery.read(), source: fileSource(path, await readFile(path).then((f) => f.mtime, () => "0")),
+  }), true);
+  if (!opened) return null;
+  kept = true;
+  toast("復元しました。まだ保存していません");
+  return path;
+}
+
+export function loadMotion(bytes: Uint8Array, name: string): void {
+  const matched = stage.loadMotion(bytes);
+  set({ motion: { name, duration: stage.duration }, dialog: null });
+  if (matched.bones + matched.morphs === 0) toast("このモデルで動くボーンやモーフがありません", "error");
+  setPlaying(true);
+}
+export function clearMotion(): void {
+  stage.clearMotion();
+  set({ motion: null, playing: false });
+}
+
+// ---- 編集 ----
+
+function onDocumentChange(): void {
+  if (!doc) return;
+  const before = state.model!, model = doc.model;
+  syncRecovery();
+  if (before === model) { set({ dirty: doc.dirty }); return; }
+  set({
+    model, dirty: doc.dirty, revision: state.revision + 1, report: null, toast: state.toast?.action ? null : state.toast,
+    selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden),
+  });
+  if (state.proposal) refreshProposal();
+  syncStage();
+  syncWatch();
+  const { source } = state, known = new Set(before.textures);
+  if (source && before.textures !== model.textures) void Promise.all(model.textures.filter((path) => !known.has(path)).map((path) => source.load(path))).then(() => syncMissing(source));
+}
+
+/** 追加や並べ替えで番号がずれても、同じ要素を選んだまま、隠したままにする。 */
+function remapSelection(before: PmxModel, after: PmxModel, s: Selection | null): Selection | null {
+  return s && { target: s.target, indices: followItems(before, after, s.target, s.indices) };
+}
+const followHidden = (before: PmxModel, after: PmxModel, hidden: Hidden): Hidden =>
+  mapHidden((target) => (before[target] === after[target] || hidden[target].size === 0 ? hidden[target] : new Set(followItems(before, after, target, hidden[target]))));
+
+export function displayedModel(): PmxModel | null {
+  if (state.proposal && state.previewing && !state.proposal.broken) return applyCommands(state.model!, proposed(state.proposal));
+  return state.model;
+}
+function syncStage(): void {
+  const model = displayedModel();
+  if (!model) return;
+  stage.show(model);
+  showHidden(hideTargets);
+  showSelection();
+}
+/** 提案を試しに表示している間は、番号をそのモデルに合わせる */
+function showHidden(targets: readonly PickTarget[]): void {
+  const hidden = followHidden(state.model!, displayedModel()!, state.hidden);
+  for (const target of targets) stage.viewport.setHidden(target, hidden[target]);
+}
+
+/** ミラー編集で、選択に合わせて一緒に変わる要素。両方が選ばれている組では、従う側 */
+export function mirroredItems({ model, selection: s, mirror } = state): number[] {
+  if (!mirror || !model || !s || !isMirrorTarget(s.target)) return [];
+  const { target } = s, pairs = sidePairs(model, target), chosen = new Set(s.indices);
+  return s.indices.filter((i) => pairs[i] >= 0 && (!chosen.has(pairs[i]) || leadsPair(model, target, i, pairs[i]))).map((i) => pairs[i]);
+}
+const showSelection = () => stage.viewport.setSelection(state.selection, mirroredItems());
+export function setMirror(mirror: boolean): void {
+  store("mirror", mirror);
+  set({ mirror });
+  if (state.model) showSelection();
+}
+/** 提案を、今のモデルに当てるコマンドに直す */
+const proposed = (p: Proposal): readonly Command[] => (p.mirror ? mirrorEdit(state.model!, p.commands, "keep") : p.commands);
+
+
+/** モデルを変える。ミラー編集がオンなら、反対側にも加える。 */
+export function edit(commands: readonly Command[], label: string, mergeKey?: string, mirror = state.mirror): void {
+  apply(mirror && doc ? mirrorEdit(doc.model, commands, "follow") : commands, label, mergeKey);
+}
+function apply(commands: readonly Command[], label: string, mergeKey?: string, author: Author = "user"): void {
+  if (!doc) throw new Error("モデルを開いてください");
+  doc.apply(commands, { label, mergeKey, author, ...together });
+}
+let together: { label: string; mergeKey: string } | null = null;
+/** run の中で行う選択中の要素への編集を、1つの履歴にまとめる。 */
+export function editTogether(label: string, mergeKey: string, run: () => void): void {
+  together = { label: `${state.selection ? `${describeSelection(state.selection)}: ` : ""}${label}`, mergeKey };
+  try { run(); } finally { together = null; }
+}
+export const endEdit = () => doc?.endMerge();
+export function undo(): void { const e = doc?.undo(); if (e) toast(`元に戻しました: ${e.label}`); }
+export function redo(): void { const e = doc?.redo(); if (e) toast(`やり直しました: ${e.label}`); }
+
+/** 選択中の要素をまとめて変更する。 */
+export function editSelection(changes: Extract<Command, { op: "update" }>["changes"], label: string, mergeKey?: string): void {
+  const s = state.selection;
+  if (!s || s.indices.length === 0) return;
+  edit([{ op: "update", target: s.target, where: { indices: s.indices }, changes }], `${describeSelection(s)}: ${label}`, mergeKey);
+}
+export function describeSelection(s: Selection): string {
+  const label = collectionLabels[s.target];
+  if (s.indices.length !== 1) return `${label}${s.indices.length}個`;
+  return `${label}「${itemName(s.target, getCollection(state.model!, s.target)[s.indices[0]])}」`;
+}
+/** 追加した要素を選んだ状態にする。 */
+export function insert(target: Collection, items: readonly unknown[], at: number | undefined, label: string): void {
+  const start = at ?? getCollection(state.model!, target).length;
+  edit([{ op: "insert", target, at, items }], label);
+  const added = items.map((_, i) => start + i);
+  if (target === "textures") selectTextures(added);
+  else setSelection(target, added);
+}
+
+/** 選んだ要素を、番号 to からの並びへまとめて動かす。参照している側の番号も一緒に変わる。 */
+export function moveItems(target: Collection, indices: readonly number[], to: number): void {
+  edit([{ op: "move", target, where: { indices: [...indices] }, to }], `${collectionLabels[target]}${indices.length}個を移動`);
+  const moved = indices.map((_, i) => to + i);
+  if (target === "textures") selectTextures(moved);
+  else setSelection(target, moved);
+}
+
+/** ギズモをつかんだときのモデル */
+let grabbedModel: PmxModel | null = null;
+/** 動いた軸だけを取り出す。姿勢の換算で他の軸に漏れるごくわずかな値を、編集とみなして反対側に移さない。 */
+function movedAxes(target: GizmoChange["target"], index: number, path: string, value: readonly number[]): { path: string; value: number }[] {
+  const read = (m: PmxModel) => readPath(m[target][index], itemFields[target], path) as readonly number[];
+  const now = read(state.model!), start = read(grabbedModel ?? state.model!), least = Math.max(1e-5, ...value.map((v, i) => Math.abs(v - start[i]) * 1e-3));
+  return value.flatMap((v, i) => {
+    const next = Math.abs(v - start[i]) > least ? v : start[i];
+    return next === now[i] ? [] : [{ path: `${path}.${i}`, value: next }];
+  });
+}
+function onGizmo(change: GizmoChange): void {
+  if (change.phase === "start") grabbedModel = state.model;
+  if (change.phase === "cancel") { doc?.cancelMerge(); return; }
+  if (change.phase !== "start" && change.items.length > 0) {
+    const commands = change.items.flatMap(({ index, ...values }): Command[] => {
+      const changes = Object.entries(values).flatMap(([path, value]) => (value === undefined ? [] : movedAxes(change.target, index, path, value)));
+      return changes.length > 0 ? [{ op: "update", target: change.target, where: { indices: [index] }, changes }] : [];
+    });
+    if (commands.length > 0) attempt(() => edit(commands, `${describeSelection({ target: change.target, indices: change.indices })}を画面上で調整`, "gizmo"));
+  }
+  if (change.phase === "end") endEdit();
+}
+
+// ---- 画面の配置 ----
+
+export function setLayout(layout: Part): void {
+  store("layout", layout);
+  set({ layout, maximized: null });
+  // 編集する対象は、出ている一覧のどれかにする
+  const listed = listedIn(layout);
+  if (listed.length > 0 && !listed.includes(state.tab)) setTab(listed[0]);
+}
+export const resetLayout = () => setLayout(defaultLayout);
+export const togglePanel = (editor: Exclude<Editor, "view">, on?: boolean) => setLayout(toggleEditor(state.layout, editor, on));
+export const showEditor = (editor: Exclude<Editor, "view">) => { if (state.maximized !== editor) togglePanel(editor, true); };
+/** 情報のパネルにページを出す。パネルがなければ開く。編集する対象と選択は変えない。 */
+export function showPage(page: InfoPage, panel: string | null = null): void {
+  const { maximized } = state, inPlace = maximized !== null && editorOf(maximized) === "info";
+  setLayout(showTab(toggleEditor(state.layout, "info", true), page, null, inPlace ? maximized : panel));
+  if (inPlace) set({ maximized });
+}
+export const isPageShown = (page: InfoPage): boolean => shownAreas(state.layout).some((a) => a.tab === page);
+export const maximize = (id: string | null) => set({ maximized: state.maximized === null ? id : null });
+
+/** パネルを開閉する。only を渡すと、その中のほかのパネルをすべて閉じる。 */
+export function togglePanelBody(name: string, only: readonly string[] | null = null): void {
+  const closed = new Set(state.closedPanels);
+  if (only) { for (const other of only) closed.add(other); closed.delete(name); } else if (!closed.delete(name)) closed.add(name);
+  store("closed-panels", [...closed]);
+  set({ closedPanels: [...closed] });
+}
+
+// ---- 選択と表示 ----
+
+/** 選択に合わせて自動で出した重ね描き。別の対象に移ったら消す */
+let autoOverlay: Overlay | null = null;
+function overlaysFor(target: EditTarget): EditorState["overlays"] {
+  const overlays = { ...state.overlays };
+  const show = (name: Overlay, on: boolean) => { overlays[name] = on; stage.viewport.setOverlay(name, on); };
+  if (autoOverlay && autoOverlay !== target) { show(autoOverlay, false); autoOverlay = null; }
+  if ((target === "bones" || target === "rigidBodies" || target === "joints") && !overlays[target]) {
+    show(target, true);
+    autoOverlay = target;
+  }
+  return overlays;
+}
+
+const inOrder = (indices: Iterable<number>) => [...new Set(indices)].sort((a, b) => a - b);
+export function setSelection(target: EditTarget, indices: Iterable<number>): void {
+  commitInput();
+  const selection = { target, indices: inOrder(indices) };
+  set({ selection, ...onTab(target), overlays: overlaysFor(target) });
+  showSelection();
+}
+export function selectTextures(indices: Iterable<number>): void {
+  commitInput();
+  set({ textures: inOrder(indices) });
+}
+/** テクスチャを、情報のパネルで見せる */
+export function showTextures(indices: Iterable<number>): void {
+  selectTextures(indices);
+  showPage("textures");
+}
+/** 要素を選ぶ。テクスチャは編集の対象ではないので、情報のパネルに出す */
+export const reveal = (target: Collection, indices: Iterable<number>) => (target === "textures" ? showTextures(indices) : setSelection(target, indices));
+/** 編集する対象を変える。list を渡すと、その一覧に出す。 */
+export function setTab(tab: EditTarget, list: string | null = null): void {
+  commitInput();
+  if (state.selection?.target !== tab) {
+    set({ ...onTab(tab, list), selection: null, overlays: overlaysFor(tab) });
+    showSelection();
+  } else set(onTab(tab, list));
+}
+/** 対象を変え、どれかの一覧に出す */
+function onTab(tab: EditTarget, list: string | null = null): Pick<EditorState, "tab" | "layout"> {
+  const layout = showTab(state.layout, tab, state.tab, list);
+  if (layout !== state.layout) store("layout", layout);
+  return { tab, layout };
+}
+function onPick(hit: PickResult | null, event: PointerEvent): void {
+  const extend = event.ctrlKey || event.metaKey || event.shiftKey, s = state.selection;
+  if (!hit) {
+    if (!extend && s) setSelection(s.target, []);
+    return;
+  }
+  if (extend && s?.target === hit.target) {
+    setSelection(hit.target, s.indices.includes(hit.index) ? s.indices.filter((i) => i !== hit.index) : [...s.indices, hit.index]);
+  } else setSelection(hit.target, [hit.index]);
+}
+type Extend = { ctrlKey: boolean; shiftKey: boolean };
+function onBox(area: { x: number; y: number; width: number; height: number }, event: Extend): void {
+  if (!state.model) return;
+  const now = state.selection?.target ?? state.tab, target = now === "bones" || now === "rigidBodies" || now === "joints" ? now : "materials";
+  const found = stage.viewport.pickBox(area, target), before = state.selection?.target === target ? state.selection.indices : [];
+  const inside = new Set(found);
+  setSelection(target, event.ctrlKey ? before.filter((i) => !inside.has(i)) : event.shiftKey ? [...before, ...found] : found);
+}
+/** 今の一覧の要素を、すべて選ぶ・選択を外す・反転する。toggle は、すべて選んであれば外す。隠しているものは選ばない。 */
+export function selectAll(how: "all" | "none" | "invert" | "toggle"): void {
+  const { model, tab, selection } = state;
+  if (!model) return;
+  const chosen = new Set(selection?.target === tab ? selection.indices : []);
+  const every = visibleOf(tab, getCollection(model, tab).keys());
+  const none = how === "none" || (how === "toggle" && every.every((i) => chosen.has(i)));
+  setSelection(tab, none ? [] : how === "invert" ? every.filter((i) => !chosen.has(i)) : every);
+}
+export const visibleOf = (target: EditTarget, indices: Iterable<number>): number[] => {
+  const hidden = canHide(target) ? state.hidden[target] : null;
+  return [...indices].filter((i) => !hidden?.has(i));
+};
+export function setHidden(target: PickTarget, indices: Iterable<number>): void {
+  if (!state.model) return;
+  set({ hidden: { ...state.hidden, [target]: new Set(indices) } });
+  showHidden([target]);
+}
+export function toggleOverlay(name: Overlay): void {
+  const on = !state.overlays[name];
+  if (autoOverlay === name) autoOverlay = null;
+  set({ overlays: { ...state.overlays, [name]: on } });
+  stage.viewport.setOverlay(name, on);
+}
+export function setGizmo(gizmo: GizmoMode, gizmoSpace = state.gizmoSpace): void {
+  store("gizmo", gizmo);
+  store("gizmo-space", gizmoSpace);
+  set({ gizmo, gizmoSpace });
+  stage.viewport.setGizmo(gizmo, gizmoSpace);
+}
+/** カーソルに合わせて動かす変形を始める（G・R・S）。 */
+export function beginTransform(kind: TransformKind): void {
+  const reason = stage.viewport.beginTransform(kind);
+  if (reason) toast(reason);
+}
+export function openPie(name: PieName, x: number, y: number, key: string | null): void { set({ pie: { name, x, y, key } }); }
+export const closePie = () => set({ pie: null });
+export const setSearchOpen = (searchOpen: boolean) => set({ searchOpen });
+export const setView = (view: ViewName) => stage.viewport.setView(view, true);
+/** 文字の大きさは CSS の単位で、UI全体の大きさはアプリの拡大率で変える */
+export function applyDisplay(): void {
+  const { style } = document.documentElement, { textSize, uiScale } = state;
+  style.setProperty("--u", `${textSize / 12}px`);
+  style.setProperty("--row", `${rowHeightFor(textSize)}px`);
+  desktop?.setScale(uiScale / 100, 32 * textSize / 12);
+}
+export function setDisplay(next: Partial<Pick<EditorState, "uiScale" | "textSize">>): void {
+  set(next);
+  store("ui-scale", state.uiScale);
+  store("text-size", state.textSize);
+  applyDisplay();
+}
+export function stepScale(step: 1 | -1): void {
+  const uiScale = uiScales[uiScales.indexOf(state.uiScale) + step];
+  if (uiScale) { setDisplay({ uiScale }); toast(`UIスケール ${uiScale}%`); }
+}
+export function setTheme(theme: "dark" | "light"): void {
+  store("theme", theme);
+  set({ theme });
+  stage.viewport.setTheme(theme);
+  desktop?.setTheme(theme);
+}
+/** 描く奥行きの範囲。ちょうどよい値はモデルの大きさで変わるので、ファイルごとに覚える */
+const clips = (): [path: string, range: ClipRange][] => stored<[string, ClipRange][]>("clip-ranges", [], (all) => all.every((c) => Array.isArray(c) && typeof c[0] === "string" && typeof c[1]?.near === "number"));
+const clipOf = (source: ModelSource): ClipRange | null => clips().find(([path]) => path === source.path)?.[1] ?? null;
+function useClip(clip: ClipRange | null): void {
+  set({ clip });
+  stage.viewport.setClipRange(clip);
+}
+export function setClip(clip: ClipRange | null): void {
+  useClip(clip);
+  const path = state.source?.path;
+  if (path != null) store("clip-ranges", [...(clip ? [[path, clip]] : []), ...clips().filter(([p]) => p !== path)].slice(0, 100));
+}
+export function setPhysics(physics: boolean): void {
+  set({ physics });
+  attempt(() => stage.setPhysics(physics));
+}
+export function shake(): void {
+  if (!state.physics) setPhysics(true);
+  stage.shake();
+}
+export function setPlaying(playing: boolean): void {
+  stage.play(playing);
+  set({ playing: stage.playing, motionOn: stage.motionOn });
+}
+export function setMotionOn(on: boolean): void {
+  stage.setMotion(on);
+  set({ playing: stage.playing, motionOn: stage.motionOn });
+}
+export function seekMotion(seconds: number): void {
+  stage.seek(seconds);
+  setPlaying(false);
+}
+export function setMorphWeight(index: number, name: string, weight: number): void {
+  set({ morphWeights: { ...state.morphWeights, [name]: weight } });
+  stage.setMorph(index, weight);
+}
+export function resetMorphs(): void {
+  set({ morphWeights: {} });
+  stage.resetMorphs();
+}
+export function setDialog(dialog: EditorState["dialog"]): void {
+  if (!dialog || !desktop) { set({ dialog }); return; }
+  const near = state.source?.path ?? recentFiles()[0] ?? null;
+  attempt(async () => {
+    if (dialog === "saveAs") {
+      // 上書きの確認は、Windowsの保存画面が済ませている
+      const path = await desktop!.chooseSavePath("model", near ?? state.source!.name);
+      if (path) await save(path, "overwrite");
+      return;
+    }
+    const path = await desktop!.chooseFile(dialog === "openMotion" ? "motion" : "model", dialog === "openMotion" ? stored<string | null>("motion-path", near) : near);
+    if (!path) return;
+    if (dialog === "openMotion") store("motion-path", path);
+    await openPath(path);
+  });
+}
+export const setCsvDialog = (csvDialog: EditorState["csvDialog"]) => set({ csvDialog });
+export function setAutoApply(autoApply: boolean): void { store("auto-apply", autoApply); set({ autoApply }); }
+/** テクスチャを読み直す。paths を省くと、すべて。 */
+async function refreshTextures(paths?: readonly string[]): Promise<void> {
+  const { source } = state;
+  set({ textureRevision: state.textureRevision + 1 });
+  await stage.viewport.reloadTextures(paths);
+  if (source) syncMissing(source);
+}
+export async function reloadTextures(): Promise<void> {
+  await refreshTextures();
+  toast("テクスチャを読み直しました");
+}
+
+let watch: { readonly abort: AbortController; readonly source: ModelSource; readonly textures: readonly string[] } | null = null;
+/** 今のモデルが使うテクスチャのファイルを、見張り直す。 */
+function syncWatch(): void {
+  const { watching, source, model } = state;
+  if (watch && watching && watch.source === source && watch.textures === model?.textures) return;
+  watch?.abort.abort();
+  watch = null;
+  if (!watching || !source?.watch || !model?.textures.length) return;
+  const now = watch = { abort: new AbortController(), source, textures: model.textures };
+  void source.watch(now.textures, (paths) => {
+    void refreshTextures(paths);
+    toast(`テクスチャの更新を反映しました: ${paths.length === 1 ? fileName(paths[0]) : `${paths.length}個`}`);
+  }, now.abort.signal).catch(() => {}).then(() => {
+    // サーバーとのつながりが切れたら、間を置いてやり直す。その間の変化も拾う
+    if (watch !== now) return;
+    setTimeout(() => { if (watch === now) { watch = null; syncWatch(); void refreshTextures(); } }, 3000);
+  });
+}
+export function setWatching(watching: boolean): void {
+  store("watch-textures", watching);
+  set({ watching });
+  syncWatch();
+  if (watching && state.model) void refreshTextures();
+}
+let lastPreferences: PreferencesTab = "display";
+export function setPreferences(tab: PreferencesTab | "last" | null): void {
+  const preferences = tab === "last" ? lastPreferences : tab;
+  lastPreferences = preferences ?? lastPreferences;
+  set({ preferences });
+}
+export function setKeymap(keymap: Keymap): void { store("keymap", keymap); set({ keymap }); }
+export function setPhysicsSettings(changes: Partial<PhysicsSettings>): void {
+  const next = physicsSettings({ ...state.physicsSettings, ...changes });
+  store("physics-settings", next);
+  set({ physicsSettings: next });
+  stage.setPhysicsSettings(next);
+}
+export async function testPhysics(): Promise<void> {
+  if (!state.model) return;
+  set({ report: await stage.test(state.model, {}) });
+}
+export function setCheckLevel(checkLevel: Severity): void {
+  store("check-level", checkLevel);
+  set({ checkLevel });
+}
+let checked: { model: PmxModel; issues: Issue[] } | null = null;
+export function issuesOf(model: PmxModel): Issue[] {
+  if (checked?.model !== model) checked = { model, issues: validateModel(model) };
+  return checked.issues;
+}
+
+// ---- アプリの更新 ----
+
+const updateText: Partial<Record<UpdateState["kind"], (u: UpdateState) => string>> = {
+  latest: () => "いちばん新しい版です", error: (u) => u.message!, downloading: (u) => `新しい版（${u.version}）を取り込んでいます`,
+  off: (u) => (u.version ? `新しい版（${u.version}）が出ています。${u.message}` : u.message!), ready: (u) => `新しい版（${u.version}）の準備ができました。再起動すると入ります`,
+};
+/** 更新の状態を説明する文。知らせることがなければ空 */
+export const describeUpdate = (u: UpdateState): string => updateText[u.kind]?.(u) ?? "";
+function onUpdate(update: UpdateState): void {
+  const before = state.update;
+  set({ update });
+  // 頼まれて確かめた結果だけを知らせる。ひとりでに取り込んだものは、上の帯のボタンで分かる
+  if (update.manual && !state.about && update.kind !== "checking" && update.kind !== before?.kind) {
+    toast(describeUpdate(update), update.kind === "error" ? "error" : "info", update.kind === "off" && update.version ? { label: "ダウンロード", run: () => desktop!.updates.install() } : undefined);
+  }
+}
+export const setAbout = (about: boolean) => set({ about });
+
+/** 今のテクスチャを、選んだ画像に替える。 */
+export async function chooseTexture(index: number, file?: string): Promise<void> {
+  const base = state.source?.base;
+  if (!base || !desktop) return;
+  const path = file ?? await desktop.chooseFile("image", folderOf(base.path));
+  if (!path) return;
+  const relative = relativeTo(folderOf(base.path), path);
+  if (relative === null) throw new Error("モデルと同じフォルダーか、その中のフォルダーにある画像を選んでください");
+  edit([{ op: "renameTexture", index, path: relative }], "テクスチャのパス");
+}
+
+// ---- AIの提案 ----
+
+type Decision = { status: "applied" | "rejected"; comment?: string };
+const decisions = new Map<string, Decision>();
+const decisionWaiters = new Map<string, Set<(d: Decision) => void>>();
+
+function decide(id: string, decision: Decision): void {
+  decisions.set(id, decision);
+  for (const w of decisionWaiters.get(id) ?? []) w(decision);
+  decisionWaiters.delete(id);
+}
+function refreshProposal(): void {
+  const p = state.proposal!;
+  try {
+    const after = applyCommands(state.model!, proposed(p));
+    set({ proposal: { ...p, broken: null, diff: summarizeDiff(diffModels(state.model!, after), 200) } });
+  } catch (e) { set({ proposal: { ...p, broken: (e as Error).message } }); }
+}
+export function settleProposal(status: "applied" | "rejected", comment?: string): void {
+  const p = state.proposal;
+  if (!p) return;
+  set({ proposal: null });
+  if (status === "applied") {
+    try { apply(proposed(p), p.label, undefined, "ai"); } catch (e) {
+      set({ proposal: p });
+      throw e;
+    }
+  } else syncStage();
+  addChat({ from: "event", text: `${status === "applied" ? "承認" : "却下"}: ${p.label}` });
+  decide(p.id, { status, comment: comment || undefined });
+}
+export function setPreviewing(previewing: boolean): void { set({ previewing }); syncStage(); }
+
+type NewMessage = ChatMessage extends infer M ? M extends ChatMessage ? Omit<M, "id"> : never : never;
+function addChat(message: NewMessage): number {
+  const id = ++serial;
+  set({ chat: [...state.chat, { ...message, id } as ChatMessage] });
+  return id;
+}
+
+// ---- AIへの依頼 ----
+
+export const setDraft = (draft: string) => set({ draft });
+/** AIのパネルを開き、入力欄へ移る。 */
+export function focusAi(): void {
+  showEditor("ai");
+  requestAnimationFrame(() => {
+    const box = document.querySelector<HTMLTextAreaElement>(".compose textarea");
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  });
+}
+/** 見つかった問題を直す依頼を、入力欄に書く。送るのは利用者。 */
+export function draftFix(problems: readonly string[]): void {
+  setDraft(requestToFix(state.draft, problems));
+  focusAi();
+}
+
+interface Request { id: string; text: string; selection: unknown }
+const requests: Request[] = [];
+let requestWaiter: ((r: Request) => void) | null = null;
+let assistantSession: string | undefined, assistantAbort: AbortController | null = null;
+
+function selectionContext(): { summary: string; selection: unknown } {
+  const { selection: s, model, source } = state;
+  if (!model || !s || s.indices.length === 0) return { summary: "", selection: null };
+  const items = s.indices.slice(0, 50).map((index) => ({ index, name: itemName(s.target, getCollection(model, s.target)[index]) }));
+  return { summary: describeSelection(s), selection: { target: s.target, count: s.indices.length, items, model: source?.name } };
+}
+
+/** 外部のAIが待ち受けていれば渡し、いなければこのPCの Claude Code を動かす。 */
+export async function askAi(text: string): Promise<void> {
+  const { summary, selection } = selectionContext();
+  const request = { id: String(++serial), text, selection };
+  addChat({ from: "user", text, context: summary });
+  if (requestWaiter) {
+    set({ aiBusy: "作業中" });
+    requestWaiter(request);
+    return;
+  }
+  if (!state.serverInfo?.assistant) {
+    requests.push(request);
+    addChat({ from: "event", text: "接続中のAIがいません。AIが接続すると、この依頼を受け取ります" });
+    return;
+  }
+  const abort = assistantAbort = new AbortController();
+  set({ aiBusy: "考えています" });
+  try {
+    await runAssistant({
+      text, sessionId: assistantSession,
+      context: selection ? `画面で選択中: ${JSON.stringify(selection)}` : "画面では何も選択していません。",
+    }, abort.signal, (e) => {
+      if (e.type === "session") assistantSession = e.id;
+      if (e.type === "text") addChat({ from: "ai", text: e.text });
+      if (e.type === "tool") set({ aiBusy: toolLabels[e.name] ?? "作業中" });
+      if (e.type === "done" && !e.ok) addChat({ from: "event", text: `失敗しました: ${e.error}` });
+    });
+  } catch (e) {
+    addChat({ from: "event", text: abort.signal.aborted ? "中止しました" : (e as Error).message });
+  } finally {
+    if (assistantAbort === abort) { assistantAbort = null; set({ aiBusy: null }); }
+  }
+}
+export function stopAi(): void {
+  assistantAbort?.abort();
+  settleProposal("rejected", "利用者が中止しました");
+  set({ aiBusy: null });
+}
+const toolLabels: Record<string, string> = {
+  get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", test_physics: "物理を試しています", validate_model: "検証しています",
+};
+
+// ---- 外部のAI（MCP・CLI）からの依頼 ----
+
+const wait = <T,>(timeoutMs: number, signal: AbortSignal, fallback: T, start: (done: (v: T) => void) => () => void) =>
+  new Promise<T>((resolve) => {
+    let cancel = () => {};
+    const finish = (v: T) => { clearTimeout(timer); signal.removeEventListener("abort", stop); cancel(); resolve(v); };
+    const stop = () => finish(fallback);
+    const timer = setTimeout(stop, timeoutMs);
+    signal.addEventListener("abort", stop);
+    cancel = start(finish);
+  });
+
+const needModel = () => state.model ?? (() => { throw new Error("モデルが開かれていません"); })();
+
+async function handleRemote(method: string, p: any, signal: AbortSignal): Promise<unknown> {
+  switch (method) {
+    case "getState": return remoteState();
+    case "open":
+      commitInput();
+      if (state.dirty) throw new Error("保存していない編集があるため、開けません");
+      await openPath(p.path);
+      return remoteState();
+    case "save": {
+      const path = await save(p.path, "refuse"), base = state.source?.base?.path;
+      return { path, ...(path && base && folderOf(base) !== folderOf(path) ? { note: "テクスチャはコピーしていません。新しいフォルダーで使うには、同じ配置でコピーが必要です" } : {}) };
+    }
+    case "query": return queryItems(needModel(), p as QueryOptions);
+    case "validate": return validateModel(needModel());
+    case "select": {
+      const indices = select(needModel(), p.target, { indices: p.indices });
+      reveal(p.target, indices);
+      stage.viewport.frameSelection();
+      return {};
+    }
+    case "propose": return propose(p);
+    case "waitProposal": {
+      const done = decisions.get(p.proposalId);
+      if (done) return done;
+      if (state.proposal?.id !== p.proposalId) throw new Error("その提案はありません");
+      return wait<Decision | { status: "pending" }>(p.timeoutMs ?? 30000, signal, { status: "pending" }, (finish) => {
+        const set = decisionWaiters.get(p.proposalId) ?? new Set();
+        decisionWaiters.set(p.proposalId, set.add(finish));
+        return () => { set.delete(finish); };
+      });
+    }
+    case "undo": {
+      const last = doc?.history.at(-1);
+      if (last?.author !== "ai") throw new Error("直前の編集はAIのものではないため、戻せません");
+      doc!.undo();
+      return { undone: last.label };
+    }
+    case "screenshot": {
+      needModel();
+      const blob = await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { mimeType: blob.type, base64: btoa(binary) };
+    }
+    case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
+    case "waitForRequest": {
+      set({ aiBusy: null, outsideAi: true });
+      const queued = requests.shift();
+      if (queued) { set({ aiBusy: "作業中" }); return { request: queued }; }
+      const request = await wait<Request | null>(p.timeoutMs ?? 30000, signal, null, (finish) => {
+        requestWaiter = finish;
+        return () => { if (requestWaiter === finish) requestWaiter = null; };
+      });
+      return { request };
+    }
+    case "replyRequest":
+      addChat({ from: "ai", text: String(p.text) });
+      if (p.done !== false) set({ aiBusy: null });
+      return {};
+    default: throw new Error(`使えない依頼です: ${method}`);
+  }
+}
+
+function remoteState(): unknown {
+  const { model, source, dirty, revision, selection, proposal } = state;
+  return {
+    path: source?.path ?? null, name: model?.info.name ?? null, dirty, revision,
+    counts: model && { vertices: model.vertices.count, faces: model.indices.length / 3, ...Object.fromEntries(collections.map((c) => [c, getCollection(model, c).length])) },
+    selection: selection && model && {
+      ...selection, names: selection.indices.slice(0, 50).map((i) => itemName(selection.target, getCollection(model, selection.target)[i])),
+    },
+    mirrorEditing: state.mirror,
+    pendingProposal: proposal && { id: proposal.id, label: proposal.label },
+    history: doc?.history.slice(-10).map((h) => ({ label: h.label, author: h.author })) ?? [],
+    missingTextures: state.missing,
+  };
+}
+
+function propose(p: { commands: Command[]; label: string; reason?: string; expectedRevision?: number }): unknown {
+  const model = needModel();
+  if (p.expectedRevision !== undefined && p.expectedRevision !== state.revision) throw new Error("その間にモデルが変更されました。get_state からやり直してください");
+  if (state.proposal) throw new Error(`提案「${state.proposal.label}」が承認待ちです。結果を待ってください`);
+  const mirror = state.mirror, commands = mirror ? mirrorEdit(model, p.commands, "keep") : p.commands;
+  const diff: DiffEntry[] = diffModels(model, applyCommands(model, commands));
+  if (diff.length === 0) throw new Error("この提案では何も変わりません");
+  const proposal: Proposal = {
+    id: crypto.randomUUID(), label: p.label, reason: p.reason ?? "", commands: p.commands, mirror, broken: null, diff: summarizeDiff(diff, 200),
+  };
+  if (state.autoApply) {
+    apply(commands, p.label, undefined, "ai");
+    addChat({ from: "event", text: `適用: ${p.label}` });
+    decide(proposal.id, { status: "applied" });
+    return { status: "applied", proposalId: proposal.id, diff: summarizeDiff(diff) };
+  }
+  set({ proposal, previewing: true });
+  showEditor("ai");
+  syncStage();
+  return { status: "pending", proposalId: proposal.id, diff: summarizeDiff(diff) };
+}

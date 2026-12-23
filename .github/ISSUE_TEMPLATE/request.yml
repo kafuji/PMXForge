@@ -1,0 +1,24 @@
+name: 要望
+description: 加えてほしい機能や、変えてほしいところ
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: PMX Forge はセットアップ専用です。形（頂点と面）の編集は、Blender などをお使いください。
+  - type: textarea
+    id: goal
+    attributes:
+      label: やりたいこと
+      description: どんなときに困るのかを書いてください
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: こうなるとよい（任意）
+      description: PMX Editor や Blender などでのやり方があれば、それも書いてください
+  - type: input
+    id: version
+    attributes:
+      label: 使っている PMX Forge の版（任意）
+      placeholder: 0.3.0

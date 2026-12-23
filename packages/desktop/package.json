@@ -1,0 +1,1 @@
+{"name": "@pmxforge/desktop", "private": true, "type": "module", "dependencies": {"@pmxforge/server": "*"}}

@@ -1,0 +1,48 @@
+# コマンドと MCP
+
+`pmxforge` は、アプリのフォルダーにある `pmxforge.cmd` です。画面を開かずに PMX を調べたり変えたりできます。Node.js は要りません。一覧は `pmxforge --help` でも出ます。
+
+## コマンド
+
+```
+pmxforge inspect <file>                     概要
+pmxforge list <file> <target>               一覧（--match 正規表現、--where JSON、--fields a,b）
+pmxforge validate <file>                    問題点を調べる
+pmxforge diff <a> <b>                       2つのモデルの違い
+pmxforge apply <file> --commands <json>     まとめて変える（-o 出力先 か --dry-run が必要）
+pmxforge physics <file>                     物理の揺れを数値で確かめる（--seconds、--motion a.vmd、--preset mmd|revivr）
+pmxforge schema [target]                    編集できる項目と、変更の書き方
+pmxforge open [model.pmx]                   アプリで開く（もう動いていれば、その画面で開く）
+```
+
+1. `target` は `materials` `bones` `morphs` `displayFrames` `rigidBodies` `joints` `textures` `info` `summary` のどれか。
+2. `--json` を付けると、結果を JSON で出す。
+3. 終了コードは、0 が成功、1 が失敗（`validate` では、エラーが見つかったとき）、2 が使い方の誤り。
+4. 角度はすべてラジアン、長さは PMX の単位。
+
+## まとめて変える例
+
+名前に「髪」が入る剛体の質量を 1.2 倍にします。
+
+```json
+[{ "op": "update", "target": "rigidBodies", "where": { "match": "髪" }, "changes": [{ "path": "mass", "action": "mul", "value": 1.2 }] }]
+```
+
+```
+pmxforge apply model.pmx --commands edit.json --dry-run        何が変わるかを見るだけ
+pmxforge apply model.pmx --commands edit.json -o model2.pmx    別の名前で保存
+```
+
+`-o` に同じファイルを指定すると、`.bak` を残して上書きします。1つでも誤りがあれば、何も変えません。
+
+## ほかの AI をつなぐ（MCP）
+
+`pmxforge mcp` は、標準入出力で動く MCP サーバーです。編集画面で開いているモデルを AI が読み、変更を提案し、画面と物理を確かめられます。変更は、画面で承認してから入ります（「すぐ適用」がオフのとき）。
+
+Claude Code に登録する例:
+
+```
+claude mcp add pmxforge --env ELECTRON_RUN_AS_NODE=1 -- "<アプリのフォルダー>\PMX Forge.exe" "<アプリのフォルダー>\resources\app\pmxforge.mjs" mcp
+```
+
+画面の「AI」欄と違い、この方法でつないだ AI は、モデルを開くことと、頼まれたときに保存することもできます。その AI が持っているほかの道具（ファイルやコマンド）は、PMX Forge では制限できません。
