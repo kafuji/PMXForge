@@ -9,11 +9,11 @@ import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, recovery, runAssistant, serverAvailable, writeFile,
+  ApiError, answerAssistant, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, recovery, runAssistant, serverAvailable, writeFile,
 } from "./server.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
-import type { ModelSource, UpdateState } from "./server.ts";
+import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
 import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { runScript } from "./script.ts";
@@ -114,7 +114,11 @@ export interface EditorState {
   /** MCPでつないだAIが、依頼を受け取りに来たことがあるか */
   readonly outsideAi: boolean;
   readonly connection: "connected" | "offline" | "replaced" | "none";
-  readonly serverInfo: { mcpCommand: string; assistant: boolean } | null;
+  readonly serverInfo: ServerInfo | null;
+  /** 頼む相手に選んだエージェント。選んだことがなければ空で、agentOf が決める */
+  readonly agent: string;
+  /** AIが、編集画面の外に触れる許可を求めている */
+  readonly permission: { readonly id: string; readonly title: string; readonly detail: string } | null;
   readonly report: PhysicsReport | null;
   readonly missing: readonly string[];
   readonly dialog: "open" | "saveAs" | "openMotion" | null;
@@ -152,7 +156,7 @@ let state: EditorState = {
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
-  proposal: null, previewing: true, autoApply: stored("auto-apply", false), chat: [], draft: "", aiBusy: null, outsideAi: false,
+  proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, loading: null, toast: null, update: null, about: false,
   clip: null, theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
@@ -226,7 +230,7 @@ export function startConnection(initial: string | null): void {
   desktop.onSaveAndClose(() => attempt(async () => { await save(); if (!state.dirty) desktop!.close(); }));
   desktop.updates.onChange(onUpdate);
 }
-/** このPCの Claude Code を探す。 */
+/** このPCに入っているエージェントを探す。 */
 export const findAi = async (): Promise<void> => set({ serverInfo: await getStatus() });
 
 /** 書きかけの欄を確定する。選択やモデルが変わる前に呼び、入力が別の要素に入るのを防ぐ。 */
@@ -952,7 +956,27 @@ function selectionContext(): { summary: string; selection: unknown } {
   return { summary: describeSelection(s), selection: { target: s.target, count: s.indices.length, items, model: source?.name } };
 }
 
-/** 外部のAIが待ち受けていれば渡し、いなければこのPCの Claude Code を動かす。 */
+/** 頼む相手。選んでいなければ、入っているもののうち最初の1つ */
+export const agentOf = (s: Pick<EditorState, "agent" | "serverInfo">): AgentInfo | null => {
+  const agents = s.serverInfo?.agents ?? [];
+  return agents.find((x) => x.id === s.agent) ?? agents.find((x) => x.found) ?? agents[0] ?? null;
+};
+export function setAgent(id: string): void {
+  if (id === agentOf(state)?.id) return;
+  store("ai-agent", id);
+  set({ agent: id });
+  assistantSession = undefined;
+  if (state.chat.length > 0) addChat({ from: "event", text: `${agentOf(state)?.label ?? ""} に切り替えました。前のやり取りは引き継ぎません` });
+}
+export function answerPermission(allow: boolean): void {
+  const { permission } = state;
+  if (!permission) return;
+  set({ permission: null, aiBusy: "考えています" });
+  addChat({ from: "event", text: `${allow ? "許可" : "断りました"}: ${permission.title}` });
+  attempt(async () => { await answerAssistant(permission.id, allow); });
+}
+
+/** 外部のAIが待ち受けていれば渡し、いなければ選んだエージェントを動かす。 */
 export async function askAi(text: string): Promise<void> {
   const { summary, selection } = selectionContext();
   const request = { id: String(++serial), text, selection };
@@ -962,7 +986,8 @@ export async function askAi(text: string): Promise<void> {
     requestWaiter(request);
     return;
   }
-  if (!state.serverInfo?.assistant) {
+  const agent = agentOf(state);
+  if (!agent?.found) {
     requests.push(request);
     addChat({ from: "event", text: "接続中のAIがいません。AIが接続すると、この依頼を受け取ります" });
     return;
@@ -971,24 +996,25 @@ export async function askAi(text: string): Promise<void> {
   set({ aiBusy: "考えています" });
   try {
     await runAssistant({
-      text, sessionId: assistantSession,
+      agent: agent.id, text, sessionId: assistantSession,
       context: selection ? `画面で選択中: ${JSON.stringify(selection)}` : "画面では何も選択していません。",
     }, abort.signal, (e) => {
       if (e.type === "session") assistantSession = e.id;
       if (e.type === "text") addChat({ from: "ai", text: e.text });
       if (e.type === "tool") set({ aiBusy: toolLabels[e.name] ?? "作業中" });
+      if (e.type === "ask") set({ permission: { id: e.id, title: e.title, detail: e.detail }, aiBusy: "許可を待っています" });
       if (e.type === "done" && !e.ok) addChat({ from: "event", text: `失敗しました: ${e.error}` });
     });
   } catch (e) {
     addChat({ from: "event", text: abort.signal.aborted ? "中止しました" : (e as Error).message });
   } finally {
-    if (assistantAbort === abort) { assistantAbort = null; set({ aiBusy: null }); }
+    if (assistantAbort === abort) { assistantAbort = null; set({ aiBusy: null, permission: null }); }
   }
 }
 export function stopAi(): void {
   assistantAbort?.abort();
   settleProposal("rejected", "利用者が中止しました");
-  set({ aiBusy: null });
+  set({ aiBusy: null, permission: null });
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",

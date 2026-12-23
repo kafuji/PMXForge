@@ -67,7 +67,7 @@ async function run(argv: string[]): Promise<number> {
     options: {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" }, port: { type: "string" }, browser: { type: "boolean" },
       match: { type: "string" }, where: { type: "string" }, fields: { type: "string" }, limit: { type: "string" }, offset: { type: "string" },
-      commands: { type: "string" }, out: { type: "string", short: "o" }, "dry-run": { type: "boolean" }, force: { type: "boolean" },
+      commands: { type: "string" }, out: { type: "string", short: "o" }, "dry-run": { type: "boolean" }, force: { type: "boolean" }, panel: { type: "boolean" },
       seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" },
     },
   });
@@ -121,7 +121,7 @@ async function run(argv: string[]): Promise<number> {
       print("停止しました");
       return 0;
     }
-    case "mcp": await runMcp(); return 0;
+    case "mcp": await runMcp({ panel: opt.panel }); return 0;
     case "inspect": {
       const [file] = need(1, "ファイル");
       const model = await loadModel(file);

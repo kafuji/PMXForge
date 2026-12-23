@@ -8,7 +8,8 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { cliName, version } from "@pmxforge/core";
-import { findClaude, runAssistant } from "./assistant.ts";
+import { agentInfo, listAgents } from "./agents.ts";
+import { answerAssistant, closeAssistant, runAssistant } from "./assistant.ts";
 import { UserError, toUserError } from "./errors.ts";
 import { checkReadable, copyTextures, imageTypes, listDirectory, resolveTexture, saveFile } from "./files.ts";
 import { clearRecovery, readRecovery, recoveryFile, writeRecovery } from "./recovery.ts";
@@ -136,7 +137,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     const q = url.searchParams;
     switch (`${req.method} ${url.pathname}`) {
       case "GET /api/status":
-        return sendJson(res, 200, { ok: true, version, pid: process.pid, editorConnected: relay.connected, mcpCommand, assistant: findClaude() !== null });
+        return sendJson(res, 200, { ok: true, version, pid: process.pid, editorConnected: relay.connected, mcpCommand, agents: (await listAgents()).map(agentInfo) });
       case "GET /api/file": {
         const path = await checkReadable(q.get("path"));
         return sendFile(res, path, imageTypes[extname(path).toLowerCase()] ?? "application/octet-stream", "no-store");
@@ -174,6 +175,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       case "DELETE /api/settings": await changeSettings(null); return sendJson(res, 200, { ok: true });
       case "GET /api/list": return sendJson(res, 200, await listDirectory(q.get("dir")));
       case "POST /api/assistant": return runAssistant(res, await readJson(req, 1 << 20));
+      case "POST /api/assistant/answer": answerAssistant(await readJson(req, 1 << 16)); return sendJson(res, 200, { ok: true });
       case "POST /api/agent": {
         const body: { method?: unknown; params?: unknown } = await readJson(req, 64 << 20);
         const abort = new AbortController();
@@ -264,6 +266,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       closing = true;
       clearTimeout(idleTimer);
       relay.close();
+      closeAssistant();
       await new Promise<void>((ok) => {
         server.close(() => ok());
         for (const ws of sockets.clients) ws.terminate();

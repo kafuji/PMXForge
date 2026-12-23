@@ -11,9 +11,13 @@ MMDモデル（PMX）のセットアップを、人とAIが同じ画面で一緒
 ## 必要なもの
 
 1. Windows 10 か 11（64ビット）
-2. AI に頼む機能を使うときだけ、[Claude Code](https://claude.com/claude-code)。このPCに入れて、サインインしておきます。使用量や料金は、あなたの Claude の契約に従います。
+2. AI に頼む機能を使うときだけ、次のどれか1つ。このPCに入れて、サインインしておきます。使用量や料金は、あなたとそのサービスの契約に従います。
+   - a. [Claude Code](https://claude.com/claude-code)
+   - b. [Codex CLI](https://developers.openai.com/codex/cli)
+   - c. [Antigravity CLI](https://antigravity.google)（コマンドの `agy`。Antigravity のエディタだけでは使えません）
+   - d. そのほか、GitHub Copilot CLI、Gemini CLI、Cursor CLI、OpenCode など、ACP に対応したもの
 
-Claude Code がなくても、AI 以外の機能はすべて使えます。
+どれもなくても、AI 以外の機能はすべて使えます。
 
 ## インストール
 
@@ -73,24 +77,30 @@ PMX Editor と同じ CSV を使うので、片方でコピーして、もう片�
 
 ## AI に頼む
 
-1. 「AI」の欄に、やってほしいことを書きます。例: 「スカートの揺れを、もう少し柔らかくして」
-2. AI はモデルを調べて、変更案を出します。画面で変更前と変更後を見比べて、承認か却下を選びます。
-3. 「すぐ適用」をオンにすると、確認なしで適用します。どちらの場合も `Ctrl+Z` で戻せます。
+1. 「AI」の欄の上で、頼む相手を選びます。入っていないものを選ぶと、入れ方が出ます。
+2. やってほしいことを書きます。例: 「スカートの揺れを、もう少し柔らかくして」
+3. AI はモデルを調べて、変更案を出します。画面で変更前と変更後を見比べて、承認か却下を選びます。
+4. 「すぐ適用」をオンにすると、確認なしで適用します。どちらの場合も `Ctrl+Z` で戻せます。
 
 AI は、用意された操作のほかに、必要な処理をその場でスクリプトに書いて、モデル全体（頂点、面、ウェイト、UV、モーフの中身も）を調べたり変えたりできます。例: 「スカートの裾を少し広げて」「この2つの材質の境目の法線をそろえて」
 
 スクリプトは、通信もファイルの読み書きもできない場所で、モデルの写しに対して動きます。結果は、ほかの変更と同じように変更案になります。書かれたスクリプトは、変更案の「AIが書いたスクリプト」で読めます。
 
-AI が使えるのは、このアプリの編集画面の操作だけです。ほかのファイルを読んだり、コマンドを動かしたりはできません。
+AI がモデルの編集以外にできることは、頼む相手によって違います。
+
+1. Claude Code と Codex: このアプリの編集画面の操作だけを使えます。ほかのファイルを読んだり、コマンドを動かしたりはできません。
+2. そのほか: ファイルを読んだりコマンドを動かしたりする機能を、相手が自分で持っています。使う許可を求めてきたら画面に出すので、1回ずつ、許可するか断るかを選んでください。許可を求めずに何をするかは、相手の設定によります。
+
+一覧にないものは、[設定ファイルに書くと足せます](docs/cli.md#aiの欄にほかのエージェントを足す)。
 
 ### 送られる情報
 
-1. AI に頼んだときは、次のものが、このPCの Claude Code を通して Anthropic に送られます。
+1. AI に頼んだときは、次のものが、選んだ相手のサービスに送られます。Claude Code なら Anthropic、Codex なら OpenAI、Antigravity なら Google です。
    - a. 書いた依頼と、選んでいるものの名前
    - b. AI が読んだ、モデルの値（名前、コメント、材質、ボーン、物理、頂点など）と、検証や物理テストの結果
    - c. モデルのファイルの場所。`C:\Users\名前\…` のように、フォルダーの名前も含みます
    - d. AI が撮った、モデルの表示の画像と、AI が見たテクスチャ
-2. Claude Code 自身の通信（使用状況の送信や、あなたが書いた CLAUDE.md の読み込みなど）は、Claude Code の設定に従います。
+2. 相手のアプリ自身の通信（使用状況の送信や、あなたが書いた CLAUDE.md の読み込みなど）は、そのアプリの設定に従います。
 3. AI に頼まなければ、モデルの情報はどこにも送りません。
 4. それ以外の通信は、新しい版があるかを GitHub に確かめることだけです。利用状況の収集はしていません。
 
@@ -130,9 +140,9 @@ PMX Forge is a Windows app for setting up MMD models (PMX). You and an AI work o
 
 It is a pure setup tool. The window has no geometry editing (vertices and faces), so do your modelling in Blender or a similar app. The AI can write small sandboxed scripts that read and change the whole model, geometry included; every change is shown for approval. The interface is in Japanese only for now.
 
-1. Requirements: Windows 10 or 11, 64-bit. The AI panel also needs [Claude Code](https://claude.com/claude-code), installed and signed in. Everything else works without it.
+1. Requirements: Windows 10 or 11, 64-bit. The AI panel also needs one agent, installed and signed in: [Claude Code](https://claude.com/claude-code), [Codex CLI](https://developers.openai.com/codex/cli), [Antigravity CLI](https://antigravity.google), or another agent that speaks ACP. Everything else works without it.
 2. Install: download the installer from [Releases](https://github.com/kafuji/PMXForge/releases). The app is not code-signed yet, so Windows SmartScreen warns you: choose "More info", then "Run anyway". Later versions install automatically.
 3. PMX Editor: copy and paste between the two apps, or exchange CSV files. This covers materials, bones, rigid bodies, joints, morphs and display frames, not vertices or faces.
-4. Privacy: when you use the AI panel, your request, the parts of the model the AI reads, the file path and rendered images go to Anthropic through Claude Code. Otherwise the app only contacts GitHub to check for updates.
+4. Privacy: when you use the AI panel, your request, the parts of the model the AI reads, the file path and rendered images go to the service behind the agent you chose (Anthropic, OpenAI, Google and so on). Otherwise the app only contacts GitHub to check for updates.
 5. Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
 6. Licence: [MIT](LICENSE). The sample model is CC0.
