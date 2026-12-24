@@ -293,6 +293,12 @@ function changeValue(model: PmxModel, item: unknown, fields: Fields, change: Cha
         return fail(`「${path}」は ${field.options.map(([v, l]) => `${v}(${l})`).join(", ")} のどれかです`);
       }
       return [key, change.value];
+    case "choice":
+      setOnly();
+      if (change.value !== "" && change.value !== current && !field.choices.some((x) => x.value === change.value)) {
+        return fail(`「${path}」は ""（指定なし）か、${field.choices.map((x) => x.value).join(", ")} のどれかです`);
+      }
+      return [key, change.value];
     case "flags": {
       setOnly();
       if (sub === null) return [key, integer(change.value, path, 0, field.max)];

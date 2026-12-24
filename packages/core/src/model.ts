@@ -72,6 +72,8 @@ export interface PmxMaterial {
   readonly sharedToon: boolean;
   readonly toon: number;
   readonly memo: string;
+  /** 材質タイプ（surface.ts）。空なら指定なし。PMXには入らず、隣のメタ情報ファイル（meta.ts）に書く */
+  readonly surface: string;
   /** この材質が使う面の頂点番号の個数（3の倍数） */
   readonly indexCount: number;
 }

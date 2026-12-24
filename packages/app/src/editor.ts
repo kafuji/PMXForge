@@ -1,7 +1,7 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
-  PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, getCollection, isMirrorTarget, itemName, leadsPair, mirrorEdit, PmxDocument, queryItems, readPath, readPmx,
-  itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
+  MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, followMaterials, getCollection, isMirrorTarget, itemName, leadsPair, metaPath, mirrorEdit, PmxDocument, queryItems, readMeta, readPath, readPmx,
+  itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
 import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
@@ -9,7 +9,7 @@ import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, answerAssistant, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, recovery, runAssistant, serverAvailable, writeFile,
+  ApiError, answerAssistant, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile,
 } from "./server.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
@@ -314,14 +314,26 @@ export async function openDropped(files: ReadonlyMap<string, File>): Promise<voi
 
 /** 最後に頼まれた読み込みの番号。読んでいる間に別のモデルを頼まれたら、前のものは捨てる */
 let opening = 0;
-/** 開いたら true。restored は控えから復元したもので、まだ保存していない扱いにする。 */
-async function loadModel(name: string, read: () => Promise<{ bytes: Uint8Array; source: ModelSource }>, restored = false): Promise<boolean> {
+interface Opened {
+  readonly bytes: Uint8Array;
+  readonly source: ModelSource;
+  /** 控えから復元したとき。まだ保存していない扱いにする。meta: メタ情報の控え、saved: 元のファイルの中身（なければ null） */
+  readonly restored?: { readonly meta: string | null; readonly saved: Uint8Array | null };
+}
+/** 開いたら true */
+async function loadModel(name: string, read: () => Promise<Opened>): Promise<boolean> {
   if (!await mayDiscard()) return false;
   const id = ++opening, before = doc?.model;
   set({ loading: name });
   try {
-    const { bytes, source } = await read();
-    const model = parse(name, bytes);
+    const { bytes, source, restored } = await read(), plain = parse(name, bytes);
+    let metaProblem: string | null = null;
+    const withMeta = async (model: PmxModel, text: () => Promise<string | null>): Promise<PmxModel> => {
+      try { const meta = await text(); return meta === null ? model : readMeta(model, meta); } catch (e) { metaProblem = (e as Error).message; return model; }
+    };
+    const beside = async () => (await source.meta()).text;
+    const model = await withMeta(plain, restored ? async () => restored.meta : beside);
+    const saved = restored?.saved ? await withMeta(parse(name, restored.saved), beside) : model;
     await saving;
     // 読んでいる間に編集されていたら、もう一度尋ねる
     if (doc?.model !== before && !await mayDiscard()) return false;
@@ -330,6 +342,7 @@ async function loadModel(name: string, read: () => Promise<{ bytes: Uint8Array; 
     dropAttachments();
     current = null;
     doc = new PmxDocument(model, restored ? null : model);
+    trail = startTrail(saved);
     doc.subscribe(onDocumentChange);
     set({
       model, source, dirty: doc.dirty, revision: state.revision + 1, selection: null, textures: [], hidden: nothingHidden, playing: false,
@@ -343,6 +356,7 @@ async function loadModel(name: string, read: () => Promise<{ bytes: Uint8Array; 
     if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
     await loading;
     if (state.source === source) noteMissing(source);
+    if (metaProblem !== null) toast(`メタ情報ファイル（${metaPath(source.name)}）を読めないため、材質タイプは出ません。${metaProblem}`, "error");
     return true;
   } finally {
     if (id === opening) set({ loading: null });
@@ -361,6 +375,32 @@ function noteMissing(source: ModelSource): void {
   toast(`テクスチャ${state.missing.length}個が見つからないか、読めません`, "error", { label: "見る", run: () => showTextures(state.model!.textures.flatMap((path, i) => (source.missing.has(path) ? [i] : []))) });
 }
 
+/** 保存したときの材質が、今の何番か。編集のたびに追う。モデルごとに覚えるので、元に戻しても合う */
+interface Trail { readonly saved: PmxModel; readonly places: WeakMap<PmxModel, readonly number[]> }
+const startTrail = (saved: PmxModel): Trail => ({ saved, places: new WeakMap() });
+let trail: Trail;
+const placesIn = (model: PmxModel): readonly number[] => trail.places.get(model) ?? followMaterials(trail.saved, model);
+
+/** 今のモデルに合わせたメタ情報。text は今のファイルの中身 */
+function metaFor(model: PmxModel, text: string | null): string | null {
+  try { return writeMeta(text, trail.saved, model, placesIn(model)); } catch (e) {
+    // 読めないファイルは壊さない。書くものがなければ、そのままでよい
+    if (e instanceof MetaError && model.materials.every((x) => x.surface === "")) return text;
+    throw e;
+  }
+}
+/** 隣のメタ情報ファイルを、必要なときだけ書く。書いたら true。中身は直前に読み直し、ほかのアプリが書き足したものも残す。 */
+async function saveMeta(source: ModelSource, target: string, model: PmxModel, replace: boolean): Promise<boolean> {
+  const same = target === source.path;
+  try {
+    const { text, mtime } = await source.meta(), next = metaFor(model, text);
+    if (next === null || (same && next === text)) return false;
+    await writeFile(metaPath(target), new TextEncoder().encode(next), same ? mtime : replace ? null : "0", !same || !source.metaBackedUp);
+    if (same) source.metaBackedUp = true;
+    return true;
+  } catch (e) { throw new Error(`PMXは保存しましたが、メタ情報（${fileName(metaPath(target))}）を保存できませんでした。${(e as Error).message}`); }
+}
+
 let saving: Promise<unknown> = Promise.resolve();
 /**
  * 保存する。続けて頼まれても1つずつ行い、その間は別のモデルに替わらない。
@@ -372,6 +412,13 @@ export function save(path?: string, existing: "ask" | "overwrite" | "refuse" = "
   saving = run.catch(() => {});
   return run;
 }
+function download(name: string, content: BlobPart): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
 async function saveNow(path: string | undefined, existing: "ask" | "overwrite" | "refuse"): Promise<string | null> {
   const { source } = state, now = doc;
   if (!now || !source) return null;
@@ -379,11 +426,9 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
   if (same && target !== null && !now.dirty) { toast("変更はありません"); return target; }
   if (target === null) {
     if (serverAvailable) { setDialog("saveAs"); return null; }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([writePmx(model)]));
-    a.download = source.name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    const meta = metaFor(model, (await source.meta()).text);
+    download(source.name, writePmx(model));
+    if (meta !== null) download(metaPath(source.name), meta);
     now.markSaved(model);
     return source.name;
   }
@@ -398,20 +443,22 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
     if (!await ask(`${question}\n元のファイルは .bak として残します。`, "上書きする")) return null;
     mtime = await writeFile(target, bytes, null, true);
   }
-  let copied = "";
   if (same) Object.assign(source, { mtime, backedUp: true });
-  else {
+  const metaSaved = await saveMeta(source, target, model, existing !== "refuse");
+  let copied = "";
+  if (!same) {
     // 写さなければ、テクスチャは開いたときの場所から読み続けるので、今の表示は変わらない
     if (source.base && existing !== "refuse") copied = await offerTextures(source.base, target, model.textures);
-    const next: ModelSource = { ...source, path: target, name: fileName(target), mtime, backedUp: true };
+    const next: ModelSource = { ...source, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), metaBackedUp: metaSaved };
     set({ source: next, dialog: null });
     syncWatch();
     if (state.clip) setClip(state.clip);
     document.title = `${next.name} - ${appName}`;
     remember(target);
   }
+  trail = startTrail(model);
   now.markSaved(model);
-  toast(`保存しました${copied}`);
+  toast(`保存しました${metaSaved ? `。メタ情報は ${fileName(metaPath(target))} に書きました` : ""}${copied}`);
   return target;
 }
 /** 別のフォルダーに保存したとき、テクスチャも写すかを尋ねる。写したら、そこから読むようにする。結果を文にして返す。 */
@@ -446,7 +493,7 @@ function syncRecovery(): void {
     waitingSince = 0;
     kept = true;
     const { model } = doc!;
-    queueSlot(() => recovery.write(path, writePmx(model)));
+    queueSlot(() => recovery.write(path, writePmx(model), writeMeta(null, model, model)));
   }, Math.max(0, Math.min(15_000, waitingSince + 60_000 - Date.now())));
 }
 /** 前回の控えが残っていれば、復元するかを尋ねる。復元したら、元のファイルの場所を返す。 */
@@ -455,9 +502,10 @@ async function offerRecovery(): Promise<string | null> {
   if (!found) return null;
   const { path, name, savedAt } = found, when = new Date(savedAt).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
   if (await choose(`前回、保存する前に終わった編集が残っています。\n\n${name}（${when}の状態）`, ["復元する", "復元せずに消す"], 0) !== 0) { await recovery.clear(); return null; }
-  const opened = await loadModel(name, async () => ({
-    bytes: await recovery.read(), source: fileSource(path, await readFile(path).then((f) => f.mtime, () => "0")),
-  }), true);
+  const opened = await loadModel(name, async () => {
+    const saved = await readFile(path).catch(() => null);
+    return { bytes: await recovery.read(), source: fileSource(path, saved?.mtime ?? "0"), restored: { meta: await recovery.readMeta(), saved: saved?.bytes ?? null } };
+  });
   if (!opened) return null;
   kept = true;
   toast("復元しました。まだ保存していません");
@@ -482,6 +530,7 @@ function onDocumentChange(): void {
   const before = state.model!, model = doc.model;
   syncRecovery();
   if (before === model) { set({ dirty: doc.dirty }); return; }
+  if (!trail.places.has(model)) trail.places.set(model, followMaterials(before, model, placesIn(before)));
   set({
     model, dirty: doc.dirty, revision: state.revision + 1, report: null, toast: state.toast?.action ? null : state.toast,
     selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden),

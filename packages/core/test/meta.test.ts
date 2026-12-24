@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { applyCommands, CommandError, followMaterials, MetaError, readMeta, surfaceChoices, writeMeta } from "../src/index.ts";
+import type { Command, PmxModel } from "../src/index.ts";
+import { makeModel } from "./fixture.ts";
+
+/** 材質は 0 肌、1 髪、2 服 */
+const source = {
+  format: "revivr-model-meta", version: 3, future: { a: [1, 2] },
+  materials: [
+    { name: "肌", surface: "skin", pbr: { smoothness: 0.55 } },
+    { index: 1, emission: { color: [1, 0.3, 0.8], intensity: 3 } },
+    { name: "服", surface: "cloth/new-kind" },
+    { name: "ない材質", blend: "additive" },
+  ],
+  lights: [{ id: "key", type: "spot", node: "頭" }],
+  morphs: [{ name: "夜", elements: [{ target: "material:肌", param: "visible" }, { target: "material:#1", param: "visible" }, { target: "material:*", param: "diffuse" }, { target: "light:key", param: "beam" }] }],
+};
+const text = JSON.stringify(source, null, 1).replaceAll("\n", "\r\n");
+const setSurface = (names: string[], value: string): Command => ({ op: "update", target: "materials", where: { names }, changes: [{ path: "surface", value }] });
+const load = (from = text) => readMeta(makeModel(), from);
+/** コマンドを1つずつ当てて、メタ情報を書き直す */
+function save(before: PmxModel, commands: readonly Command[], from: string | null = text): any {
+  let model = before, to = followMaterials(before, before);
+  for (const c of commands) { const next = applyCommands(model, [c]); to = followMaterials(model, next, to); model = next; }
+  const out = writeMeta(from, before, model, to);
+  return out === null ? null : JSON.parse(out);
+}
+
+test("メタ情報: 変えていなければ1文字も変えず、知らない項目と値も残す", () => {
+  const model = load();
+  assert.deepEqual(model.materials.map((x) => x.surface), ["skin", "", "cloth/new-kind"]);
+  assert.equal(writeMeta(text, model, model), text);
+  const next = applyCommands(model, [setSurface(["髪"], "hair/matte")]), out = writeMeta(text, model, next)!;
+  assert.deepEqual(JSON.parse(out), { ...source, materials: source.materials.map((x) => (x.index === 1 ? { ...x, surface: "hair/matte" } : x)) });
+  assert.match(out, /^\{\r\n "format"/);
+  assert.match(out, /\r\n {5}1,\r\n {5}0\.3,/, "字下げ、改行、配列の書き方を引き継ぐ");
+});
+
+test("メタ情報: 材質タイプの指定、変更、解除", () => {
+  const model = load();
+  const changed = save(model, [setSurface(["肌"], ""), setSurface(["服"], "")]);
+  assert.deepEqual(changed.materials, [{ name: "肌", pbr: { smoothness: 0.55 } }, source.materials[1], source.materials[3]]);
+  assert.throws(() => applyCommands(model, [setSurface(["肌"], "skn")]), CommandError);
+  assert.equal(applyCommands(model, [setSurface(["服"], "cloth/new-kind")]).materials[2].surface, "cloth/new-kind");
+
+  const plain = makeModel();
+  assert.equal(save(plain, [], null), null);
+  assert.deepEqual(save(plain, [setSurface(["肌"], "skin/lips")], null), { format: "revivr-model-meta", version: 2, materials: [{ name: "肌", surface: "skin/lips" }] });
+  const twins = applyCommands(plain, [{ op: "update", target: "materials", where: { all: true }, changes: [{ path: "name", value: "同名" }] }]);
+  const second = applyCommands(twins, [{ op: "update", target: "materials", where: { indices: [1] }, changes: [{ path: "surface", value: "hair" }] }]);
+  const out = writeMeta(null, twins, second)!;
+  assert.deepEqual(JSON.parse(out).materials, [{ index: 1, surface: "hair" }], "名前で区別できなければ番号で書く");
+  assert.deepEqual(readMeta(twins, out).materials.map((x) => x.surface), ["", "hair", ""]);
+});
+
+test("メタ情報: 改名、並べ替え、削除で、別の材質を指さない", () => {
+  const model = load();
+  const moved = save(model, [
+    { op: "update", target: "materials", where: { names: ["肌"] }, changes: [{ path: "name", value: "顔" }] },
+    { op: "move", target: "materials", where: { names: ["髪"] }, to: 0 },
+  ]);
+  assert.deepEqual(moved.materials, [{ ...source.materials[0], name: "顔" }, { ...source.materials[1], index: 0 }, ...source.materials.slice(2)]);
+  assert.deepEqual(moved.morphs[0].elements.map((x: any) => x.target), ["material:顔", "material:#0", "material:*", "light:key"]);
+
+  const removed = save(model, [{ op: "remove", target: "materials", where: { names: ["髪", "服"] } }]);
+  assert.deepEqual(removed.materials, [source.materials[0], { emission: source.materials[1].emission, name: "髪" }, source.materials[3]], "材質タイプ以外の情報は、名前で残す");
+  assert.equal(removed.morphs[0].elements[1].target, "material:髪");
+});
+
+test("メタ情報: 開いている間に、ほかのアプリが書き足したものを残す", () => {
+  const model = load(), edited = { ...source, materials: [...source.materials, { name: "髪", surface: "hair" }], motion: { file: "idle.vmd" } };
+  const next = applyCommands(model, [setSurface(["肌"], "skin/lips")]);
+  const out = JSON.parse(writeMeta(JSON.stringify(edited), model, next)!);
+  assert.deepEqual(out, { ...edited, materials: [{ ...source.materials[0], surface: "skin/lips" }, ...edited.materials.slice(1)] });
+});
+
+test("メタ情報: 壊れたファイルと、選択肢", () => {
+  for (const bad of ["", "[]", "{", '{"materials":{}}']) assert.throws(() => readMeta(makeModel(), bad), MetaError);
+  assert.deepEqual(readMeta(makeModel(), '\uFEFF{"materials":[null,3,{"name":"肌","surface":5}]}').materials.map((x) => x.surface), ["", "", ""]);
+  assert.equal(surfaceChoices.length, 26);
+});

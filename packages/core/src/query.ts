@@ -34,7 +34,7 @@ type FieldMap = Readonly<Record<string, Field>>;
 
 export const defaultQueryFields: Readonly<Record<Collection, readonly string[]>> = {
   textures: ["path", "usedBy"],
-  materials: ["name", "diffuse", "flags", "edgeSize", "texture", "indexCount"],
+  materials: ["name", "diffuse", "flags", "edgeSize", "texture", "surface", "indexCount"],
   bones: ["name", "parent", "position", "layer", "flags"],
   morphs: ["name", "panel", "type", "offsets"],
   displayFrames: ["name", "special", "items"],
@@ -203,6 +203,7 @@ function describeField(key: string, f: Field): string {
     case "vec": return `数値${f.size}個の配列${rangeText(f)}${f.angle ? "（ラジアン）" : ""}。${key}.0〜${key}.${f.size - 1} で成分だけ指定できる`;
     case "color": return `${f.size === 3 ? "[R, G, B]" : "[R, G, B, 不透明度]"} 0〜1。${key}.0〜${key}.${f.size - 1} で成分だけ指定できる`;
     case "enum": return f.options.map(([v, l]) => `${v}=${l}`).join(", ");
+    case "choice": return `""=指定なし, ${f.choices.map((x) => `"${x.value}"=${x.label}`).join(", ")}`;
     case "flags": return `ビットの組。${key}.名前 に true/false: ${Object.entries(f.bits).map(([k, [, l]]) => `${k}=${l}`).join(", ")}`;
     case "ref": return `${collectionLabels[f.to]}の番号（-1 はなし）`;
     case "struct": return `${f.shape}${f.nullable ? "、または null" : ""}`;
@@ -299,6 +300,7 @@ const onOff = (v: boolean) => (v ? "オン" : "オフ");
 function valueText(field: Field | undefined, value: unknown): string {
   if (value === null || value === undefined) return "なし";
   if (typeof value === "boolean") return onOff(value);
+  if (field?.kind === "choice") return value === "" ? "指定なし" : field.choices.find((x) => x.value === value)?.label ?? `不明（${value}）`;
   if (typeof value === "string") return `「${clip(value, 40)}」`;
   if (typeof value === "number") {
     if (field?.kind === "enum") return field.options.find(([v]) => v === value)?.[1] ?? String(value);

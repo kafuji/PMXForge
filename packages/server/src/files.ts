@@ -39,8 +39,8 @@ export async function checkReadable(path: string | null): Promise<string> {
 export const checkWritable = (path: string | null): string => checkWritableName(absolute(path));
 function checkWritableName(full: string): string {
   // NTFSの代替ストリーム（a.exe:x.pmx）は、拡張子の制限をすり抜けるため拒否する。
-  if (!/\.(pmx|csv)$/i.test(full) || basename(full).includes(":")) {
-    throw new UserError(403, "extension", `保存できるのは .pmx と .csv だけです: ${basename(full)}`);
+  if (!/\.(pmx|csv|pmx\.rvr\.json)$/i.test(full) || basename(full).includes(":")) {
+    throw new UserError(403, "extension", `保存できるのは .pmx、.pmx.rvr.json、.csv だけです: ${basename(full)}`);
   }
   return full;
 }

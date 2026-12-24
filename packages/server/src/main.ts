@@ -3,7 +3,7 @@ import { access, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, applyCommands, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, queryItems, readPmx, severities, severityLabels, summarizeDiff, validateModel, writePmx,
+  CommandError, MetaError, applyCommands, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, followMaterials, metaPath, queryItems, readMeta, readPmx, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, PmxModel, QueryTarget, Selector } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
@@ -44,8 +44,13 @@ const print = (text: string) => { process.stdout.write(`${text}\n`); };
 
 async function loadModel(path: string): Promise<PmxModel> {
   const bytes = await readFile(path).catch((e) => { throw toUserError(e, path); });
-  return readPmx(bytes);
+  const model = readPmx(bytes), meta = await loadMeta(path);
+  if (meta === null) return model;
+  try { return readMeta(model, meta); } catch (e) { throw e instanceof MetaError ? new UserError(1, "meta", `${metaPath(path)}: ${e.message}`) : e; }
 }
+/** モデルの隣のメタ情報ファイル。なければ null */
+const loadMeta = (path: string): Promise<string | null> =>
+  readFile(metaPath(path), "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw toUserError(e, metaPath(path)); });
 
 function int(value: string | undefined, name: string): number | undefined {
   if (value === undefined) return undefined;
@@ -60,6 +65,10 @@ function parseJson(text: string, what: string): unknown {
 const cell = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ") : JSON.stringify(v));
 const place = (x: Issue) => (x.target === "geometry" ? "形状" : `${collectionLabels[x.target]} ${x.index}`);
 const issueLine = (x: Issue) => `${severityLabels[x.severity]}\t${place(x)}\t${x.message}`;
+
+const exists = (path: string) => (e: unknown): never => {
+  throw e instanceof UserError && e.code === "conflict" ? new UserError(1, "exists", `${path} はすでにあります。上書きするなら --force を付けてください`) : e;
+};
 
 async function run(argv: string[]): Promise<number> {
   const { values: opt, positionals } = parseArgs({
@@ -174,20 +183,24 @@ async function run(argv: string[]): Promise<number> {
       const commands = (Array.isArray(json) ? json : json?.commands) as Command[];
       const before = await loadModel(source);
       const after = applyCommands(before, commands);
+      // メタ情報が指す材質は、改名と並べ替えが重なっても見失わないように、コマンドごとに追う
+      let step = before, to = followMaterials(before, before);
+      for (const command of commands) { const next = applyCommands(step, [command]); to = followMaterials(step, next, to); step = next; }
       const diff = summarizeDiff(diffModels(before, after), 200);
       const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
       const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
-      let saved = null;
+      let saved = null, savedMeta = null;
       if (out && !opt["dry-run"]) {
         const overwrite = out === source || opt.force === true;
-        saved = await saveFile(out, writePmx(after), overwrite ? {} : { expectedMtime: 0 }).catch((e) => {
-          throw e instanceof UserError && e.code === "conflict" ? new UserError(1, "exists", `${out} はすでにあります。上書きするなら --force を付けてください`) : e;
-        });
+        saved = await saveFile(out, writePmx(after), overwrite ? {} : { expectedMtime: 0 }).catch(exists(out));
+        const text = await loadMeta(source), meta = writeMeta(text, before, after, to);
+        if (meta !== null && (out !== source || meta !== text)) savedMeta = await saveFile(metaPath(out), Buffer.from(meta), overwrite ? {} : { expectedMtime: 0 }).catch(exists(metaPath(out)));
       }
-      show({ diff, newIssues, saved }, () => [
+      show({ diff, newIssues, saved, ...(savedMeta ? { savedMeta } : {}) }, () => [
         ...(diff.length === 0 ? ["変更はありません"] : diff),
         ...newIssues.map((x) => `新しい問題: ${issueLine(x)}`),
         ...(saved ? [`保存しました: ${saved.path}${saved.backup ? `（元のファイル: ${saved.backup}）` : ""}`] : ["保存していません（--dry-run）"]),
+        ...(savedMeta ? [`メタ情報を保存しました: ${savedMeta.path}`] : []),
         ...(saved && dirname(saved.path) !== dirname(source) ? ["注意: 別のフォルダーに保存したため、テクスチャも同じ配置でコピーしてください"] : []),
       ].join("\n"));
       return 0;

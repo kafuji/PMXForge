@@ -8,7 +8,7 @@ import { copyItems, pasteFields } from "../csv.ts";
 import { gradientCommands, renamed } from "../tools.ts";
 import type { Renaming } from "../tools.ts";
 import { command, runCommand, withKey } from "../commands.ts";
-import { ColorInput, groupStyles, IconButton, modeStyles, Popover, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
+import { ChoiceSelect, ColorInput, groupStyles, IconButton, modeStyles, Popover, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
 import { Icon } from "./icons.tsx";
 import { NumberInput, parseNumber, showNumber } from "./number.tsx";
 import type { NumberAction } from "./number.tsx";
@@ -52,7 +52,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
       <MirrorNote model={model} selection={selection} />
       <Actions target={target} />
       {[...groups].map(([name, entries]) => (
-        <Section key={name} title={name} tools={<span className="group-tools">
+        <Section key={name} title={name} tools={entries.every(([, f]) => f.kind === "choice") ? undefined : <span className="group-tools">
               <IconButton icon="copy" label={`「${name}」の値をコピー`} disabled={!single} onClick={() => attempt(() => copyItems(target, indices, { name: false, fields: copied(entries) }))} />
               <IconButton icon="paste" label={`コピーした「${name}」の値を、選んでいるすべてに貼り付け`} onClick={() => attempt(() => pasteFields(target, copied(entries), name))} />
             </span>}>
@@ -131,6 +131,9 @@ function FieldRow({ model, target, indices, items, path, field, change }: RowPro
     case "enum":
       body = <Select label={field.label} value={read(path)} options={field.options} onChange={(value) => change({ path, value }, field.label, false)} />;
       if (target === "rigidBodies" && path === "mode") body = <span className="mode-field" style={modeStyles[read(path) as number]}>{body}</span>;
+      break;
+    case "choice":
+      body = <ChoiceSelect label={field.label} value={read(path)} choices={field.choices} onChange={(value) => change({ path, value }, field.label, false)} />;
       break;
     case "flags":
       wide = true;

@@ -1,6 +1,7 @@
 /** ローカルサーバーとの通信。コマンドかアプリから開いたときだけ使える。 */
 import type { TextureSource } from "@pmxforge/render";
 import { decodeImage } from "@pmxforge/render";
+import { metaPath } from "@pmxforge/core";
 
 function readToken(): string | null {
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -85,11 +86,26 @@ export async function writeFile(path: string, bytes: Uint8Array<ArrayBuffer>, ex
 export const copyTextures = async (from: string, to: string, textures: readonly string[]): Promise<{ copied: number; existing: number; missing: string[]; failed: string[] }> =>
   (await api("copy-textures", { method: "POST", body: JSON.stringify({ from, to, textures }) })).json();
 
+const missingAsNull = (e: unknown): null => { if (e instanceof ApiError && e.code === "not-found") return null; throw e; };
+const textOrNull = (res: Promise<Response>): Promise<string | null> => res.then((r) => r.arrayBuffer()).then((b) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b)).catch(missingAsNull);
+
+/** モデルの隣のメタ情報ファイル。text は、ファイルがなければ null */
+export interface MetaFile { readonly text: string | null; readonly mtime: string }
+export async function readMetaFile(modelPath: string): Promise<MetaFile> {
+  const file = await readFile(metaPath(modelPath)).catch(missingAsNull);
+  return file ? { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(file.bytes), mtime: file.mtime } : { text: null, mtime: "0" };
+}
+
 /** 保存していない編集の控え。落ちた後に、続きから始めるためのもの */
 export const recovery = {
   find: async (): Promise<{ path: string; name: string; savedAt: number } | null> => (await api("recovery")).json(),
   read: async (): Promise<Uint8Array> => new Uint8Array(await (await api("recovery/file")).arrayBuffer()),
-  write: (path: string, bytes: Uint8Array<ArrayBuffer>) => api(`recovery?path=${encodeURIComponent(path)}`, { method: "PUT", body: bytes }),
+  readMeta: () => textOrNull(api("recovery/meta")),
+  /** meta: PMXに入らない編集。先に書き、PMXの控えがあれば必ず対になるようにする */
+  write: async (path: string, bytes: Uint8Array<ArrayBuffer>, meta: string | null) => {
+    await api("recovery/meta", { method: "POST", body: JSON.stringify({ text: meta ?? "" }) });
+    await api(`recovery?path=${encodeURIComponent(path)}`, { method: "PUT", body: bytes });
+  },
   clear: () => api("recovery", { method: "DELETE" }),
 };
 
@@ -134,6 +150,10 @@ export interface ModelSource extends TextureSource {
   /** テクスチャを探す、モデルの場所。テクスチャを写さずに別の場所へ保存したら、path と違う */
   readonly base: { path: string } | null;
   readonly missing: Set<string>;
+  /** 隣のメタ情報ファイルを、今の中身で読む */
+  readonly meta: () => Promise<MetaFile>;
+  /** 開いてから、メタ情報ファイルの .bak を残したか */
+  metaBackedUp?: boolean;
   /** テクスチャのファイルを見張り、書き換わるたびに知らせる。止めるか、つながりが切れるまで続く。見張れない開き方なら null */
   readonly watch: ((textures: readonly string[], onChange: (paths: string[]) => void, signal: AbortSignal) => Promise<void>) | null;
 }
@@ -141,7 +161,7 @@ export interface ModelSource extends TextureSource {
 export function fileSource(path: string, mtime: string | null): ModelSource {
   const missing = new Set<string>(), base = { path };
   return {
-    path, mtime, missing, base, name: path.split(/[\\/]/).at(-1)!,
+    path, mtime, missing, base, meta: () => readMetaFile(path), name: path.split(/[\\/]/).at(-1)!,
     async load(texture) {
       try {
         const res = await api(`texture?model=${encodeURIComponent(base.path)}&path=${encodeURIComponent(texture)}`);
@@ -165,7 +185,9 @@ export function droppedSource(modelPath: string, files: ReadonlyMap<string, File
   const base = modelPath.includes("/") ? modelPath.slice(0, modelPath.lastIndexOf("/") + 1) : "";
   const byPath = new Map([...files].map(([p, f]) => [normal(p), f]));
   return {
-    path: null, mtime: null, base: null, missing, watch: null, name: modelPath.split("/").at(-1)!,
+    path: null, mtime: null, base: null, missing, watch: null,
+    async meta() { return { text: await byPath.get(normal(metaPath(modelPath)))?.text() ?? null, mtime: "0" }; },
+    name: modelPath.split("/").at(-1)!,
     async load(texture) {
       const file = byPath.get(normal(base + texture.replaceAll("\\", "/")));
       const image = file ? await decodeImage(await file.arrayBuffer(), texture) : null;

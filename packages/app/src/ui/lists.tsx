@@ -1,4 +1,4 @@
-import { BoneFlag, collectionLabels, getCollection, itemName } from "@pmxforge/core";
+import { BoneFlag, collectionLabels, getCollection, itemName, surfaceChoices } from "@pmxforge/core";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, PmxRigidBody } from "@pmxforge/core";
 import { boneKinds, themes } from "@pmxforge/render";
 import type { BoneKind } from "@pmxforge/render";
@@ -65,6 +65,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
             <span className="index">{i}</span>
             {kinds ? <BoneMark kind={kinds[i]} bone={item as PmxBone} /> : <Mark target={target} item={item} />}
             <span className="name" title={name}>{name || "（名前なし）"}</span>
+            {target === "materials" && <SurfaceTag value={(item as PmxMaterial).surface} />}
             {canHide(target) && hidden && <button type="button" className="eye" title={hidden.has(i) ? "表示する" : "隠す（Altで、これだけ表示）"} aria-label="表示の切り替え" onClick={(e) => {
               e.stopPropagation();
               if (e.altKey) { setHidden(target, hidden.size === items.length - 1 && !hidden.has(i) ? [] : [...items.keys()].filter((x) => x !== i)); return; }
@@ -101,6 +102,12 @@ const boneKindNames: Record<BoneKind, string> = { plain: "普通のボーン", i
 function BoneMark({ kind, bone }: { kind: BoneKind; bone: PmxBone }) {
   const theme = useEditor((s) => s.theme), shown = (bone.flags & BoneFlag.Visible) !== 0;
   return <span className={`dot bone ${shown ? "" : "faint"}`} style={{ color: toHex(themes[theme].bone[kind]) }} title={`${boneKindNames[kind]}${shown ? "" : "（表示オフ）"}`} />;
+}
+
+function SurfaceTag({ value }: { value: string }) {
+  if (value === "") return null;
+  const label = surfaceChoices.find((x) => x.value === value)?.label ?? value;
+  return <span className="tag" title={`材質タイプ: ${label}`}><span>{label}</span></span>;
 }
 
 function Mark({ target, item }: { target: EditTarget; item: unknown }) {
