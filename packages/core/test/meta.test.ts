@@ -80,6 +80,16 @@ test("メタ情報: スクリプトと、編集の控えを通しても、材質
   const next = applyCommands(model, [replaceWith(model, draft, [0, 1, 2])!]);
   assert.deepEqual(JSON.parse(writeMeta(text, model, next)!).materials.slice(0, 2), [{ ...source.materials[0], name: "髪" }, source.materials[1]]);
 
+  // 写しを前に入れても、1つだけ写して改名しても、情報は元の材質に残る。一覧にない材質タイプも写せる
+  const copied = structuredClone(model) as any, [skin, hair, cloth] = copied.materials;
+  copied.materials = [{ ...skin, name: "肌影", indexCount: 0 }, skin, { ...hair, name: "前髪" }, { ...cloth, name: "服影", indexCount: 0 }, cloth];
+  assert.deepEqual(JSON.parse(writeMeta(text, model, applyCommands(model, [replaceWith(model, copied, [0, 0, 1, 2, 2])!]))!).materials, [
+    source.materials[0], { ...source.materials[1], index: 2 }, ...source.materials.slice(2), { name: "肌影", surface: "skin" }, { name: "服影", surface: "cloth/new-kind" },
+  ]);
+  const single = structuredClone(model) as any;
+  single.materials[0].name = "顔";
+  assert.deepEqual(JSON.parse(writeMeta(text, model, applyCommands(model, [replaceWith(model, single, [null, 1, 2])!]))!).materials[0], { ...source.materials[0], name: "顔" });
+
   const edited = applyCommands(next, [{ op: "move", target: "materials", where: { indices: [0] }, to: 2 }, setSurface(["髪"], "skin/lips")]);
   const restored = recallMaterials(model, readPmx(writePmx(edited)), noteMaterials(model, edited));
   assert.equal(writeMeta(text, model, restored), writeMeta(text, model, edited));

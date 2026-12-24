@@ -1,12 +1,12 @@
 /** AIのスクリプトを囲い（sandbox.ts）の中で動かす。モデルは写しを渡すので、結果を受け取るまで何も変わらない。 */
-import type { PmxModel } from "@pmxforge/core";
+import type { Claim, PmxModel } from "@pmxforge/core";
 import type { SandboxInput, SandboxOutput } from "./sandbox.ts";
 
 export interface ScriptRun {
   /** 書き換えられた写し。形はまだ確かめていない */
   readonly draft: unknown;
-  /** 写しの材質ごとの、渡したモデルでの番号。新しいものは -1 */
-  readonly materials: readonly number[];
+  /** 写しの材質が、渡したモデルのどれだったか */
+  readonly materials: readonly Claim[];
   readonly result: string | null;
   readonly logs: string;
 }

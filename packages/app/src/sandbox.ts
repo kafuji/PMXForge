@@ -4,12 +4,12 @@
  * ここから出せるのは画面への返事だけで、受け取った側（script.ts の sealModel）が形を確かめる。
  */
 import * as pmx from "@pmxforge/core";
-import type { Command, PmxModel, QueryOptions } from "@pmxforge/core";
+import type { Claim, Command, PmxModel, QueryOptions } from "@pmxforge/core";
 
 export interface SandboxInput { readonly code: string; readonly model: PmxModel; readonly selection: unknown; readonly marks: unknown }
 export type SandboxOutput =
   | { readonly type: "texture"; readonly id: number; readonly path: string }
-  | { readonly type: "done"; readonly model: unknown; /** 材質ごとの、初めのモデルでの番号。新しいものは -1 */ readonly materials: readonly number[]; readonly result: string | null; readonly logs: string }
+  | { readonly type: "done"; readonly model: unknown; readonly materials: readonly Claim[]; readonly result: string | null; readonly logs: string }
   | { readonly type: "failed"; readonly message: string; readonly logs: string };
 
 const maxResult = 60_000, maxLogs = 20_000;
@@ -72,7 +72,7 @@ async function run({ code, model, selection, marks }: SandboxInput): Promise<voi
   };
   const script = new Script(...Object.keys(tools), `"use strict";\n${code}\n`);
   const result = await script(...Object.values(tools));
-  const materials = Array.isArray(draft.materials) ? draft.materials.map((x) => first.indexOf(x?.[pmx.origin] ?? {})) : [];
+  const materials = Array.isArray(draft.materials) ? draft.materials.map((x): Claim => (x?.[pmx.origin] ? first.indexOf(x[pmx.origin]) : null)) : [];
   send({ type: "done", model: draft, materials, result: result === undefined ? null : cut(show(result)), logs });
 }
 

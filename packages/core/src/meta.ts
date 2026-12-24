@@ -63,11 +63,12 @@ export function followMaterials(before: PmxModel, after: PmxModel): number[] {
 
 /** 編集の控えに添える、PMXに入らないもの。saved はファイルにあるモデル */
 export const noteMaterials = (saved: PmxModel, model: PmxModel): string =>
-  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), from: followMaterials(model, saved) });
+  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), from: followMaterials(model, saved), names: saved.materials.map((x) => x.name) });
 /** 控えたPMXに、材質タイプと、saved のどの材質かを戻す。note がないか合わなければ、番号と名前で探す。 */
 export function recallMaterials(saved: PmxModel, model: PmxModel, note: string | null): PmxModel {
-  const { surfaces, from } = (note === null ? {} : parse(note)) as { surfaces?: string[]; from?: number[] };
-  const kept = surfaces?.length === model.materials.length && from?.length === model.materials.length;
+  const { surfaces, from, names } = (note === null ? {} : parse(note)) as { surfaces?: string[]; from?: number[]; names?: string[] };
+  const kept = surfaces?.length === model.materials.length && from?.length === model.materials.length
+    && names?.length === saved.materials.length && names.every((x, i) => x === saved.materials[i].name);
   const to = kept ? [] : saved.materials.map((_, i) => followItems(saved, model, "materials", [i])[0] ?? -1);
   return markMaterials({ ...model, materials: model.materials.map((x, i) => {
     const old = saved.materials[kept ? from[i] : to.indexOf(i)] as PmxMaterial | undefined;

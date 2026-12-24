@@ -15,6 +15,9 @@ import type { Issue } from "./validate.ts";
 type Loose = Record<string, unknown>;
 type Numbers = Float32Array | Int32Array | Uint8Array | Uint32Array;
 
+/** スクリプトの後の材質が名乗る、元の番号。{ ...x } の写しも同じ番号を名乗る。-1 はコマンドで足したもの、null は目印のないもの */
+export type Claim = number | null;
+
 const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v) && !ArrayBuffer.isView(v);
 
 function only(given: Loose, keys: readonly string[], where: string): void {
@@ -25,9 +28,9 @@ function only(given: Loose, keys: readonly string[], where: string): void {
 /**
  * スクリプトの結果を、before を基にしたモデルにする。変わっていない要素は before と同じ参照のまま残す。
  * 何も変わっていなければ before をそのまま返す。形が不正か、モデルを新しく壊していれば CommandError。
- * from は、draft の材質ごとの before での番号（新しいものは -1）。写しでは目印が消えるので、囲いの中で調べたものを受け取る。
+ * from は、draft の材質ごとに、before のどれを名乗るか。写しでは目印が消えるので、囲いの中で調べたものを受け取る。
  */
-export function sealModel(before: PmxModel, draft: unknown, from: readonly number[] = []): PmxModel {
+export function sealModel(before: PmxModel, draft: unknown, from: readonly Claim[] = []): PmxModel {
   if (!isObject(draft)) return fail("model がオブジェクトではありません");
   only(draft, Object.keys(before), "model ");
   for (const c of collections) if (!Array.isArray(draft[c])) fail(`model.${c} は配列にしてください`);
@@ -149,7 +152,7 @@ function sealWeights(before: PmxVertices, next: PmxVertices, bones: number): Pmx
   };
 }
 
-function sealList(before: PmxModel, scope: PmxModel, target: Collection, given: readonly unknown[], from: readonly number[]): readonly unknown[] {
+function sealList(before: PmxModel, scope: PmxModel, target: Collection, given: readonly unknown[], from: readonly Claim[]): readonly unknown[] {
   const old = getCollection(before, target) as readonly CollectionItem[Collection][];
   const byName = new Map<string, number[]>();
   old.forEach((item, i) => { const name = itemName(target, item), list = byName.get(name); if (list) list.push(i); else byName.set(name, [i]); });
@@ -161,7 +164,8 @@ function sealList(before: PmxModel, scope: PmxModel, target: Collection, given: 
     // 並べ替えや追加で番号がずれても、元の要素と結び付ける
     const same = byName.get(String(item.name)) ?? [], kept = same.find((k) => sameValue(old[k], item));
     if (kept !== undefined) return old[kept];
-    const base = same.includes(i) ? i : same[0] ?? (old.length === given.length ? i : undefined);
+    const claimed = target === "materials" ? from[i] ?? -1 : -1;
+    const base = claimed in old ? claimed : same.includes(i) ? i : same[0] ?? (old.length === given.length ? i : undefined);
     try {
       return sealItem(scope, target, base === undefined ? null : old[base] as unknown as Loose, item);
     } catch (e) {
@@ -173,20 +177,25 @@ function sealList(before: PmxModel, scope: PmxModel, target: Collection, given: 
   return next.length === old.length && next.every((x, i) => x === old[i]) ? old : next;
 }
 
-/** 材質に、元の材質の目印を付け直す。from にないもの（スクリプトが丸ごと写したもの）は、名前や位置で探す。 */
-function sealOrigins(old: readonly PmxMaterial[], next: readonly PmxMaterial[], from: readonly number[]): readonly PmxMaterial[] {
-  const taken = new Set<number>();
-  const take = (k: number) => { taken.add(k); return k; };
-  const at = next.map((_, i) => (Number.isInteger(from[i]) && from[i] in old && !taken.has(from[i]) ? take(from[i]) : -1));
-  const known = taken.size > 0;
+/** 材質に、元の材質の目印を付け直す。1つの目印は1つの材質だけが持ち、残りは新しい材質とする。 */
+function sealOrigins(old: readonly PmxMaterial[], next: readonly PmxMaterial[], from: readonly Claim[]): readonly PmxMaterial[] {
+  const at = next.map(() => -1), taken = new Set<number>();
+  const take = (i: number, k: number) => { at[i] = k; taken.add(k); };
+  old.forEach(({ name }, k) => {
+    // 写しも同じ番号を名乗るので、名前、位置、並び順で元のものを選ぶ
+    const all = next.flatMap((_, i) => (from[i] === k ? [i] : []));
+    const chosen = all.find((i) => next[i].name === name) ?? (all.includes(k) ? k : all[0]);
+    if (chosen !== undefined) take(chosen, k);
+  });
+  // 目印のないものは、スクリプトが丸ごと写したか、作ったもの
   const search = (same: (a: PmxMaterial, b: PmxMaterial, k: number, i: number) => boolean) => next.forEach((x, i) => {
-    if (at[i] >= 0) return;
+    if (at[i] >= 0 || (from[i] ?? null) !== null) return;
     const k = old.findIndex((y, n) => !taken.has(n) && same(y, x, n, i));
-    if (k >= 0) at[i] = take(k);
+    if (k >= 0) take(i, k);
   });
   search((a, b, k, i) => k === i && a.name === b.name);
   search((a, b) => a.name === b.name);
-  if (!known && old.length === next.length) search((_a, _b, k, i) => k === i);
+  if (old.length === next.length) search((_a, _b, k, i) => k === i);
   return next.map((x, i) => {
     const mark = at[i] < 0 ? {} : old[at[i]][origin];
     return x[origin] === mark ? x : { ...x, [origin]: mark };
@@ -215,7 +224,7 @@ type Replace = Extract<Command, { op: "replace" }>;
 const sealed = new WeakSet<object>();
 
 /** スクリプトの結果を、履歴と提案に載せるコマンドにする。 */
-export function replaceWith(from: PmxModel, draft: unknown, materials?: readonly number[]): Replace | null {
+export function replaceWith(from: PmxModel, draft: unknown, materials?: readonly Claim[]): Replace | null {
   const to = sealModel(from, draft, materials);
   if (to === from) return null;
   const command: Replace = { op: "replace", from, to };
