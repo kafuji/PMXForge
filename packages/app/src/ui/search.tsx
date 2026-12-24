@@ -12,7 +12,7 @@ const otherWords: Readonly<Record<string, string>> = {
   "edit.mirror": "ミラー コピー 左右 反転 対称", "edit.addPhysics": "物理 髪 スカート 自動", "edit.merge": "統合 マージ まとめる",
   "transform.translate": "動かす 位置", "transform.rotate": "回す 向き", "transform.scale": "大きさ スケール 拡縮 サイズ",
   "tool.mirror": "対称 反転", "tool.space": "座標 軸", "hide.selected": "非表示 消す", "hide.others": "孤立 分離 ソロ", "hide.none": "再表示 全部",
-  "view.projection": "パース 正投影 並行投影 遠近", "view.selected": "寄る ズーム フォーカス", "view.all": "ズーム リセット カメラ", "view.clip": "クリッピング ニア ファー 奥行き",
+  "view.projection": "パース 正投影 並行投影 遠近", "view.selected": "寄る ズーム フォーカス", "view.all": "ズーム リセット カメラ", "view.clip": "クリッピング ニア ファー 奥行き", "view.background": "バックグラウンド 色 輪郭線 3Dビュー",
   "shading.material": "通常 MMD レンダー 表示 元に戻す", "shading.texture": "画像 アンリット 陰影なし 表示", "shading.solid": "グレー 灰色 粘土 クレイ MatCap 陰影 表示", "shading.normals": "ノーマル MatCap 向き 表示",
   "shading.zebra": "ゼブラ 反射 MatCap 法線 滑らか 凹凸 表示", "shading.facing": "裏返り 反転 両面 フェイス オリエンテーション 法線 表示", "shading.xray": "X線 半透明 内部 中身 表示", "shading.wireframe": "ワイヤーフレーム 辺 メッシュ 内部 中身 表示", "shading.swap": "切り替え 戻す 表示",
   "show.wireframe": "ワイヤーフレーム 辺 メッシュ", "show.grid": "グリッド 地面", "physics.play": "プレイ 一時停止", "physics.toggle": "シミュレーション 再生 揺れ", "physics.reset": "リセット",

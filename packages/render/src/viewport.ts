@@ -12,8 +12,8 @@ import { BodyOverlay, BoneOverlay, JointOverlay, boneHead, bodyMatrix, jointMatr
 import type { Marked, PickRay } from "./overlays.ts";
 import { attachPointer } from "./pointer.ts";
 import type { BoxArea, PointerControl } from "./pointer.ts";
-import { themes } from "./theme.ts";
-import type { ThemeName } from "./theme.ts";
+import { sceneTheme } from "./theme.ts";
+import type { Rgb, ThemeName } from "./theme.ts";
 import type { Projector } from "./transform.ts";
 import type {
   BrushStroke, ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Look, Mark, MarkItems, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, TextureSource, TransformKind,
@@ -94,7 +94,7 @@ export class Viewport {
   private selection: { target: Collection; indices: readonly number[] } | null = null;
   private marked = nothing;
   private hidden: Readonly<Record<PickTarget, ReadonlySet<number>>> = nothingHidden;
-  private theme = themes.dark;
+  private theme = sceneTheme("dark", null);
   private request = 0;
   private lastFrame = 0;
   private lost = false;
@@ -407,8 +407,9 @@ export class Viewport {
     return [...counts].map(([index, count]) => ({ index, share: count / total })).sort((a, b) => b.share - a.share);
   }
 
-  setTheme(theme: ThemeName): void {
-    this.theme = themes[theme];
+  /** background: 背景の色。null なら配色のまま */
+  setTheme(theme: ThemeName, background: Rgb | null = null): void {
+    this.theme = sceneTheme(theme, background);
     this.backdrop.setTheme(this.theme);
     this.badges.setTheme(this.theme);
     this.model.setTheme(this.theme);

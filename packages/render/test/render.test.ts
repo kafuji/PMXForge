@@ -7,6 +7,7 @@ import { decodeDds, decodeTga } from "../src/decode.ts";
 import { Extent } from "../src/extent.ts";
 import { edgeLength } from "../src/model-view.ts";
 import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
+import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
 import { Transform } from "../src/transform.ts";
@@ -175,4 +176,11 @@ test("ブラシ: 速く動かしても、通った所をすべて塗る", () => 
   assert.ok(!nearSegment({ x: 50, y: 11 }, a, b, 10));
   assert.ok(!nearSegment({ x: 111, y: 0 }, a, b, 10));
   assert.ok(nearSegment({ x: 6, y: 8 }, a, a, 10));
+});
+
+test("背景の色: 格子は背景の明るさに合わせ、ボーンの色は一覧と同じまま", () => {
+  const white = sceneTheme("dark", [1, 1, 1]);
+  assert.deepEqual([white.top, white.bottom, white.grid, white.bone], [[1, 1, 1], [1, 1, 1], themes.light.grid, themes.dark.bone]);
+  assert.deepEqual(sceneTheme("light", [0, 0, 0]).grid, themes.dark.grid);
+  assert.equal(sceneTheme("light", null), themes.light);
 });
