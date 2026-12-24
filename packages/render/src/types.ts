@@ -39,7 +39,8 @@ export interface TextureSource {
   load(path: string): Promise<ImageBitmap | null>;
 }
 
-export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals";
+/** surfaces は、材質タイプの質感（材質の表示のときだけ効く） */
+export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals" | "surfaces";
 /**
  * モデルの面の見せ方。material は MMD に近い本来の表示で、ほかは確認用。
  * texture 光や輪郭のない色だけ、solid 灰色の粘土、normals 法線の向きの色、zebra 映り込みの縞、facing 面の表と裏、xray 透ける面、wireframe 透ける辺
