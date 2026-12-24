@@ -172,7 +172,7 @@ function listedIn(layout: Part): EditTarget[] {
 let state: EditorState = {
   layout, maximized: null, closedPanels: stored<string[]>("closed-panels", [], allText),
   model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
-  overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
+  overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false, surfaces: true },
   shading: "material",
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},

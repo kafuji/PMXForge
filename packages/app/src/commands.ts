@@ -207,7 +207,7 @@ export const commands: readonly Command[] = [
   { id: "view.all", label: "全体を表示", icon: "frame", keys: ["home"], enabled: has, run: () => stage.viewport.frameAll() },
 
   overlay("bones", "ボーン", "bones"), overlay("rigidBodies", "剛体", "rigidBodies"), overlay("joints", "ジョイント", "joints"),
-  overlay("wireframe", "ワイヤー", "wireframe", ["shift+z"]), overlay("normals", "法線", "gradient"), overlay("grid", "床の格子", "grid"),
+  overlay("wireframe", "ワイヤー", "wireframe", ["shift+z"]), overlay("normals", "法線", "gradient"), overlay("grid", "床の格子", "grid"), overlay("surfaces", "材質タイプの質感", "materials"),
   shading("material", "材質", "materials"), shading("texture", "テクスチャだけ", "textures"), shading("solid", "ソリッド", "solid"), shading("normals", "法線カラー", "normals"),
   shading("zebra", "映り込みの縞", "zebra"), shading("facing", "面の表裏", "facing"), shading("xray", "透過", "xray"), shading("wireframe", "透過ワイヤー", "wireframe"),
   { id: "shading.swap", label: "材質と、直前のシェーディングを行き来", icon: "solid", keys: ["alt+z"], enabled: has, run: swapShading },

@@ -4,6 +4,7 @@ import type { PmxModel, PmxVertices } from "@pmxforge/core";
 import {
   MaterialSlot, edgeFragment, edgeVertex, flatFragment, markVertex, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
 } from "./shaders.ts";
+import { createSkinDetail, surfaceLook, surfaceRoughness, surfaceTiling } from "./surface.ts";
 import type { Theme } from "./theme.ts";
 import { TextureStore, createSharedToons } from "./textures.ts";
 import type { EvaluatedMaterialView, RuntimeView, Shading, TextureSource } from "./types.ts";
@@ -59,6 +60,7 @@ export class ModelView {
   private readonly textures: TextureStore;
   private readonly sharedToons = createSharedToons();
   private readonly white: THREE.DataTexture;
+  private readonly skinDetail = createSkinDetail();
   private readonly boneTexture: { value: THREE.DataTexture };
   private readonly shared;
   private readonly wireColor = { value: new THREE.Vector4() };
@@ -81,6 +83,8 @@ export class ModelView {
       resolution: { value: new THREE.Vector2(1, 1) },
       ghost: { value: new THREE.Vector3() },
       shading: { value: shadingCode.material },
+      surfaces: { value: true },
+      surfaceDetail: { value: this.skinDetail },
     };
     this.normalMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
@@ -171,7 +175,7 @@ export class ModelView {
       if (countsChanged) this.updateGroups();
       this.syncMaterialCount();
     }
-    if (before.indices !== after.indices || before.materials !== after.materials) this.measureEdges();
+    if (before.indices !== after.indices || before.materials !== after.materials) this.measureFaces();
     if (before.materials !== after.materials || before.textures !== after.textures) this.updateTextures();
     if (before.morphs !== after.morphs) {
       this.morphRanges = null;
@@ -194,8 +198,9 @@ export class ModelView {
     this.applyVisibility();
   }
 
-  setOverlay(name: "wireframe" | "normals", visible: boolean): void {
-    if (name === "wireframe") {
+  setOverlay(name: "wireframe" | "normals" | "surfaces", visible: boolean): void {
+    if (name === "surfaces") this.shared.surfaces.value = visible;
+    else if (name === "wireframe") {
       this.wireOverlay = visible;
       this.applyVisibility();
     } else {
@@ -337,7 +342,7 @@ export class ModelView {
     this.marked = [];
     this.buildMarks();
     for (const set of this.sets) disposeSet(set);
-    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.normalMaterial, this.markMaterial, this.markFill]) item.dispose();
+    for (const item of [...this.sharedToons, this.white, this.skinDetail, this.boneTexture.value, this.normalMaterial, this.markMaterial, this.markFill]) item.dispose();
   }
 
   private isDrawn(index: number): boolean {
@@ -357,7 +362,7 @@ export class ModelView {
       this.updateGroups();
     }
     this.syncMaterialCount();
-    this.measureEdges();
+    this.measureFaces();
     this.updateTextures();
     if (model && this.runtime) this.updateMaterialValues();
     if (this.normals.visible) this.buildNormals();
@@ -369,10 +374,15 @@ export class ModelView {
     faceRanges(this.model!).forEach(([start, end], i) => this.geometry.addGroup(start, end - start, i));
   }
 
-  private measureEdges(): void {
+  private measureFaces(): void {
     if (!this.model) return;
     const { model } = this;
-    faceRanges(model).forEach(([start, end], i) => { this.sets[i].wire.uniforms.edgeLength.value = edgeLength(model, start, end); });
+    faceRanges(model).forEach(([start, end], i) => {
+      const { wire, values } = this.sets[i], look = surfaceLook(model.materials[i].surface);
+      wire.uniforms.edgeLength.value = edgeLength(model, start, end);
+      values[MaterialSlot.Surface] = look?.code ?? 0;
+      values[MaterialSlot.SurfaceTiling] = look ? surfaceTiling(look, model, start, end) : 0;
+    });
   }
 
   private syncMaterialCount(): void {
@@ -483,6 +493,8 @@ export class ModelView {
       values[MaterialSlot.HasTexture] = map ? 1 : 0;
       values[MaterialSlot.SphereMode] = sphere ? m.sphereMode : 0;
       values[MaterialSlot.HasToon] = toon ? 1 : 0;
+      const look = surfaceLook(m.surface);
+      if (look) values[MaterialSlot.SurfaceRoughness] = surfaceRoughness(look, m.sphereMode === 2 && sphere ? this.textures.contrast(model.textures[m.sphereTexture]) : null);
     });
   }
 

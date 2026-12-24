@@ -1,7 +1,8 @@
 import * as THREE from "three";
+import { sphereContrast } from "./surface.ts";
 import type { TextureSource } from "./types.ts";
 
-interface Entry { readonly path: string; readonly clamp: boolean; texture: THREE.Texture | null; request: number }
+interface Entry { readonly path: string; readonly clamp: boolean; texture: THREE.Texture | null; request: number; contrast: number | null }
 
 const maxParallel = 6;
 const keyOf = (path: string, clamp: boolean) => (clamp ? "c:" : "r:") + path;
@@ -34,7 +35,7 @@ export class TextureStore {
       const key = keyOf(path, clamp);
       keys.add(key);
       if (this.entries.has(key)) continue;
-      const entry: Entry = { path, clamp, texture: null, request: 0 };
+      const entry: Entry = { path, clamp, texture: null, request: 0, contrast: null };
       this.entries.set(key, entry);
       this.enqueue(entry);
     }
@@ -44,6 +45,11 @@ export class TextureStore {
 
   get(path: string, clamp: boolean): THREE.Texture | null {
     return this.entries.get(keyOf(path, clamp))?.texture ?? null;
+  }
+
+  /** 画像をスフィアと見たときの明暗差。まだ読めていなければ null */
+  contrast(path: string): number | null {
+    return this.entries.get(keyOf(path, false))?.contrast ?? null;
   }
 
   reload(paths?: readonly string[]): void {
@@ -102,6 +108,8 @@ export class TextureStore {
     if (entry.request === request) {
       entry.texture?.dispose();
       entry.texture = bitmap && bitmap.width ? this.create(bitmap, entry.clamp) : null;
+      // 画像はGPUへ送ると手放すので、使うかどうかによらず、ここで測っておく
+      entry.contrast = entry.texture && !entry.clamp ? sphereContrast(bitmap!) : null;
       this.onArrive();
     }
     this.pump();

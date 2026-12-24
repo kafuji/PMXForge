@@ -10,6 +10,7 @@ import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/giz
 import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
+import { discContrast, surfaceLook, surfaceRoughness, surfaceTiling } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
 import type { TransformKind } from "../src/types.ts";
@@ -183,4 +184,15 @@ test("背景の色: 格子は背景の明るさに合わせ、ボーンの色は
   assert.deepEqual([white.top, white.bottom, white.grid, white.bone], [[1, 1, 1], [1, 1, 1], themes.light.grid, themes.dark.bone]);
   assert.deepEqual(sceneTheme("light", [0, 0, 0]).grid, themes.dark.grid);
   assert.equal(sceneTheme("light", null), themes.light);
+});
+
+test("肌の質感: 模様の細かさは面の実寸から、滑らかさはスフィアの明暗差から決める", () => {
+  const look = surfaceLook("skin")!;
+  // 1辺が1単位（8cm）の三角形が、UVの半分を使う。4cmの模様なら、UVの1あたり4回
+  const vertices = { count: 3, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 0.5, 0, 0, 0.5]) } as PmxModel["vertices"];
+  near([surfaceTiling(look, { vertices, indices: new Uint32Array([0, 1, 2, 0, 1, 99]) }, 0, 6)], [4]);
+  assert.equal(surfaceTiling(look, { vertices: { ...vertices, uvs: new Float32Array(6) }, indices: new Uint32Array([0, 1, 2]) }, 0, 3), 0);
+  near([null, 0, 1].map((contrast) => surfaceRoughness(look, contrast)), [0.498, 0.57, 0.39]);
+  assert.equal(discContrast(new Uint8Array(8 * 8 * 4).fill(200), 8, 8) < 1e-6, true);
+  assert.equal(surfaceLook("toString"), null);
 });
