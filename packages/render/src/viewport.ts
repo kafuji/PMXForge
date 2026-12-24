@@ -202,7 +202,7 @@ export class Viewport {
   }
 
   setOverlay(name: Overlay, visible: boolean): void {
-    if (name === "wireframe" || name === "normals") this.model.setOverlay(name, visible);
+    if (name === "wireframe" || name === "normals" || name === "surfaces") this.model.setOverlay(name, visible);
     else if (name === "grid") this.backdrop.grid.visible = visible;
     else ({ bones: this.bones, rigidBodies: this.bodies, joints: this.joints })[name].root.visible = visible;
     this.invalidate();

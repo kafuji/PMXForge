@@ -77,7 +77,7 @@ function ShadingButton() {
       title={`シェーディング: ${name}（${keysOf("pie.shading").map(showKey).join(" か ")}）`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
       <Icon name={now.icon!} /><span>{name}</span><Icon name="down" size={12} />
     </button>
-    {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={[...shadings, null, "shading.swap"]} onDone={close} /></Popover>}
+    {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={[...shadings, null, "show.surfaces", "shading.swap"]} onDone={close} /></Popover>}
   </>;
 }
 
