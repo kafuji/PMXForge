@@ -8,12 +8,13 @@ import {
 import { showKey } from "../keys.ts";
 import { serverAvailable } from "../server.ts";
 import { AreaHeader } from "./areas.tsx";
-import { IconButton } from "./controls.tsx";
+import { IconButton, Popover } from "./controls.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
-import { MenuBar } from "./menus.tsx";
+import { MenuBar, MenuList } from "./menus.tsx";
 import type { MenuItem } from "./menus.tsx";
 
+const shadings = (["material", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
@@ -40,6 +41,7 @@ export function ViewArea() {
         <span className="view-tools">
           <IconButton icon="mirror" label={withKey("tool.mirror", "ミラー編集: 名前が左右の組になるボーン・剛体・ジョイントを、同時に変える")} text="ミラー" active={mirror} disabled={!model} onClick={() => runCommand(command("tool.mirror"))} />
           <button type="button" className="icon-button" title={withKey("tool.space")} onClick={() => runCommand(command("tool.space"))}><Icon name="axes" /><span>{space === "local" ? "ローカル" : "グローバル"}</span></button>
+          <ShadingButton />
           <span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
         </span>
       </AreaHeader>
@@ -62,6 +64,20 @@ export function ViewArea() {
       </main>
     </>
   );
+}
+
+/** 今のシェーディングの名前を出し、押すと一覧から選べるボタン。確認用の表示のあいだは色を付ける */
+function ShadingButton() {
+  const shading = useEditor((s) => s.shading), model = useEditor((s) => s.model);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const now = command(`shading.${shading}`), name = now.label.replace(/^.*: /, ""), close = () => setAnchor(null);
+  return <>
+    <button type="button" className={`icon-button shading ${shading === "material" ? "" : "active"}`} disabled={!model} aria-haspopup="menu" aria-expanded={anchor !== null}
+      title={`シェーディング: ${name}（${keysOf("pie.shading").map(showKey).join(" か ")}）`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
+      <Icon name={now.icon!} /><span>{name}</span><Icon name="down" size={12} />
+    </button>
+    {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={[...shadings, null, "shading.swap"]} onDone={close} /></Popover>}
+  </>;
 }
 
 /** 軸の先の玉。正の向きは名前を付け、負の向きは輪だけにする。PMXのモデルは -Z を向いている */

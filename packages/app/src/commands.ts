@@ -1,10 +1,10 @@
 /** 操作の一覧。ショートカット、パイメニュー、F3の検索、ボタンは、どれもここの操作を呼ぶ。 */
 import { collectionLabels, getCollection, isMirrorTarget, itemName, mirrorToOpposite, repository } from "@pmxforge/core";
 import type { Collection, Command as Edit } from "@pmxforge/core";
-import type { GizmoMode, Overlay, PickTarget, TransformKind, ViewName } from "@pmxforge/render";
+import type { GizmoMode, Overlay, PickTarget, Shading, TransformKind, ViewName } from "@pmxforge/render";
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setCsvDialog, setDialog, setGizmo,
-  setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setTab, setTheme, setView, setWatching, shake, stage, stepScale, testPhysics, toast, toastDone, toggleOverlay, undo,
+  setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, PieName } from "./editor.ts";
@@ -109,6 +109,8 @@ const page = (id: InfoPage, label: string, key: string): Command =>
   ({ id: `tab.${id}`, label: `情報: ${label}`, icon: id, keys: [key], run: ({ x, y }) => showPage(id, areaAt(x, y)), checked: () => isPageShown(id) });
 const overlay = (id: Overlay, label: string, icon: IconName, keys?: string[]): Command =>
   ({ id: `show.${id}`, label: `表示: ${label}`, icon, keys, enabled: has, run: () => toggleOverlay(id), checked: () => getState().overlays[id] });
+const shading = (id: Shading, label: string, icon: IconName): Command =>
+  ({ id: `shading.${id}`, label: `シェーディング: ${label}`, icon, enabled: has, run: () => setShading(id), checked: () => getState().shading === id });
 const tool = (id: GizmoMode, label: string, icon: IconName): Command =>
   ({ id: `tool.${id}`, label: `ツール: ${label}`, icon, run: () => setGizmo(id), checked: () => getState().gizmo === id });
 const pie = (name: PieName, label: string, keys: string[]): Command =>
@@ -206,6 +208,9 @@ export const commands: readonly Command[] = [
 
   overlay("bones", "ボーン", "bones"), overlay("rigidBodies", "剛体", "rigidBodies"), overlay("joints", "ジョイント", "joints"),
   overlay("wireframe", "ワイヤー", "wireframe", ["shift+z"]), overlay("normals", "法線", "gradient"), overlay("grid", "床の格子", "grid"),
+  shading("material", "材質", "materials"), shading("texture", "テクスチャだけ", "textures"), shading("solid", "ソリッド", "solid"), shading("normals", "法線カラー", "normals"),
+  shading("zebra", "映り込みの縞", "zebra"), shading("facing", "面の表裏", "facing"), shading("xray", "透過", "xray"), shading("wireframe", "透過ワイヤー", "wireframe"),
+  { id: "shading.swap", label: "材質と、直前のシェーディングを行き来", icon: "solid", keys: ["alt+z"], enabled: has, run: swapShading },
   tool("none", "選択だけ", "cursor"), tool("translate", "移動", "move"), tool("rotate", "回転", "rotate"), tool("scale", "拡大縮小", "scale"), tool("all", "移動・回転・拡大縮小", "transform"),
   { id: "tool.space", label: "ギズモの向き: グローバルとローカルを切り替え", icon: "axes", keys: [","], enabled: has, checked: () => getState().gizmoSpace === "local",
     run: () => setGizmo(getState().gizmo, getState().gizmoSpace === "local" ? "world" : "local") },
@@ -252,7 +257,7 @@ export const commands: readonly Command[] = [
   { id: "app.report", label: "問題を報告", icon: "check", run: () => { window.open(`${repository}/issues/new`, "_blank", "noopener"); } },
   { id: "app.about", label: "このアプリについて", icon: "info", run: () => setAbout(true) },
 
-  pie("view", "視点", ["`", "~", "@"]), pie("target", "編集する対象", ["tab"]), pie("display", "表示", ["z"]), pie("action", "選択への操作", ["q"]), pie("tool", "ツール", ["w"]), pie("physics", "物理とモーション", ["p"]),
+  pie("view", "視点", ["`", "~", "@"]), pie("target", "編集する対象", ["tab"]), pie("display", "表示", ["z"]), pie("shading", "シェーディング", ["v"]), pie("action", "選択への操作", ["q"]), pie("tool", "ツール", ["w"]), pie("physics", "物理とモーション", ["p"]),
 ];
 
 function openModel(): void {
@@ -305,6 +310,10 @@ export function pieMenu(name: PieName): Pie {
     case "display": return { title: "表示", items: {
       4: at("show.rigidBodies", "剛体"), 6: at("show.joints", "ジョイント"), 8: at("show.wireframe", "ワイヤー"), 2: at("show.bones", "ボーン"),
       7: at("show.normals", "法線"), 9: at("show.grid", "床の格子"), 1: at("hide.none", "隠したものを表示"), 3: at("app.theme", "明暗を切り替え"),
+    } };
+    case "shading": return { title: "シェーディング", items: {
+      8: at("shading.material", "材質"), 4: at("shading.wireframe", "透過ワイヤー"), 6: at("shading.solid", "ソリッド"), 2: at("shading.xray", "透過"),
+      7: at("shading.normals", "法線カラー"), 9: at("shading.zebra", "映り込みの縞"), 1: at("shading.texture", "テクスチャだけ"), 3: at("shading.facing", "面の表裏"),
     } };
     case "tool": return { title: "ツール", items: {
       4: at("tool.translate", "移動"), 6: at("tool.rotate", "回転"), 2: at("tool.scale", "拡大縮小"), 8: at("tool.all", "まとめて"),

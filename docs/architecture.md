@@ -103,6 +103,7 @@ function runPhysicsTest(engine: PhysicsEngine, model: PmxModel, options): Physic
 ```ts
 interface TextureSource { load(path: string): Promise<ImageBitmap | null> } // PMXに書かれたパスのまま渡す
 type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals";
+type Shading = "material" | "texture" | "solid" | "normals" | "zebra" | "facing" | "xray" | "wireframe"; // material 以外は確認用
 interface PickResult { target: "materials" | "bones" | "rigidBodies" | "joints"; index: number }
 
 class Viewport {
@@ -113,6 +114,8 @@ class Viewport {
   /** テクスチャファイルが変わったときに読み直す。すべて読み終わると解決する */
   reloadTextures(paths?: readonly string[]): Promise<void>;
   setOverlay(name: Overlay, visible: boolean): void;
+  /** 面の見せ方。画面だけの状態で、AIに渡す画像はいつも material で撮る */
+  setShading(shading: Shading): void;
   /** 描く奥行きの範囲。null なら自動 */
   setClipRange(range: { near: number; far: number } | null): void;
   readonly depth: DepthInfo; // 今の範囲、深度のビット数、注視点での細かさ

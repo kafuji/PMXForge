@@ -14,7 +14,7 @@ import { themes } from "./theme.ts";
 import type { ThemeName } from "./theme.ts";
 import type { Projector } from "./transform.ts";
 import type {
-  ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, TextureSource, TransformKind,
+  ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, TextureSource, TransformKind,
   ViewAxes, ViewName, ViewState,
 } from "./types.ts";
 
@@ -169,6 +169,11 @@ export class Viewport {
     this.invalidate();
   }
 
+  setShading(shading: Shading): void {
+    this.model.setShading(shading);
+    this.invalidate();
+  }
+
   /** mirrored は、ミラー編集で一緒に変わる要素。選択にも入っていれば、ギズモでは動かさず従わせる */
   setSelection(selection: { target: Collection; indices: readonly number[] } | null, mirrored: readonly number[] = []): void {
     this.selection = selection;
@@ -306,7 +311,8 @@ export class Viewport {
       for (const part of parts) part.visible = false;
       this.setTargetSize(width, height, Math.max(1, height / 1000));
       this.renderer.setRenderTarget(target);
-      this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
+      const draw = () => this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
+      if (overlays) draw(); else this.model.withMaterials(draw);
       pixels = new Uint8Array(width * height * 4);
       this.renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
     } finally {
