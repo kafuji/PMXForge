@@ -23,6 +23,8 @@ export interface Theme {
   readonly gridAlpha: number;
   readonly wire: Rgb;
   readonly wireAlpha: number;
+  /** 透過の表示で、材質の色に混ぜる色。背景から浮き立たせる */
+  readonly ghost: Rgb;
   readonly normal: Rgb;
   readonly bone: Readonly<Record<BoneKind, Rgb>>;
   readonly joint: Rgb;
@@ -36,13 +38,13 @@ export interface Theme {
 export const themes: Record<ThemeName, Theme> = {
   dark: {
     top: rgb(0x404040), bottom: rgb(0x363636), grid: rgb(0xa0a0a0), gridAlpha: 0.22,
-    wire: rgb(0x8fd0ff), wireAlpha: 0.32, normal: rgb(0x5fe0c8),
+    wire: rgb(0x8fd0ff), wireAlpha: 0.32, ghost: rgb(0xb4b4b4), normal: rgb(0x5fe0c8),
     bone: { plain: rgb(0x6aa8ff), ik: rgb(0xf2cf4a), physics: rgb(0x55d69e), inherit: rgb(0xb592ff) },
     joint: rgb(0xffd166), selected: rgb(0xff7a2f), mirrored: rgb(0xff78c4), halo: rgb(0x161616),
   },
   light: {
     top: rgb(0xc9c9c9), bottom: rgb(0xb9b9b9), grid: rgb(0x5a5a5a), gridAlpha: 0.24,
-    wire: rgb(0x1f5fa8), wireAlpha: 0.3, normal: rgb(0x00917a),
+    wire: rgb(0x1f5fa8), wireAlpha: 0.3, ghost: rgb(0x202428), normal: rgb(0x00917a),
     bone: { plain: rgb(0x2f74dd), ik: rgb(0xc99700), physics: rgb(0x169a62), inherit: rgb(0x8150dc) },
     joint: rgb(0xc77f00), selected: rgb(0xf25c05), mirrored: rgb(0xc8288a), halo: rgb(0xffffff),
   },

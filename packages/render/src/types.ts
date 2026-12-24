@@ -40,6 +40,11 @@ export interface TextureSource {
 }
 
 export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals";
+/**
+ * モデルの面の見せ方。material は MMD に近い本来の表示で、ほかは確認用。
+ * texture 光や輪郭のない色だけ、solid 灰色の粘土、normals 法線の向きの色、zebra 映り込みの縞、facing 面の表と裏、xray 透ける面、wireframe 透ける辺
+ */
+export type Shading = "material" | "texture" | "solid" | "normals" | "zebra" | "facing" | "xray" | "wireframe";
 export type PickTarget = "materials" | "bones" | "rigidBodies" | "joints";
 export interface PickResult { target: PickTarget; index: number }
 /** left・right はモデルから見た左右 */
@@ -68,6 +73,7 @@ export interface ScreenshotOptions {
   height?: number;
   /** ViewName のどれか。省略時は今のカメラ */
   view?: string;
+  /** 補助表示と確認用の見え方を、画面のとおりに入れる。省略時は本来の材質だけ */
   overlays?: boolean;
   background?: "theme" | "transparent";
 }
