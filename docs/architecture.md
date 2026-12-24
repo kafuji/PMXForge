@@ -26,8 +26,10 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
 11. 3Dビューの寸法（深度の範囲、寄れる限界、床の目盛りなど）は、人の大きさを前提にした定数にせず、`render/src/extent.ts` が測るモデルの大きさから決める。深度の範囲は、メッシュを描くときだけ `clipRange` でモデルのある所に詰め、ボーンやギズモは広い範囲のまま重ねる。
 12. PMXに入らない情報は、隣のメタ情報ファイル（`<モデル>.pmx.rvr.json`。書式は RevivR のもの）に置く。読み書きは `core/src/meta.ts` だけに書き、選べる材質タイプは `core/src/surface.ts` の表に足す。
     - a. 編集するのは材質タイプ（`PmxMaterial.surface`）だけ。知らない項目と値は残し、変えるものがなければファイルに触れない。
-    - b. 中身は画面に持たず、保存の直前に読み直す。前に保存したモデルからの変化だけを当てるので、ほかのアプリが書き足したものも残る。
-    - c. ほかの項目が材質を名前か番号で指しているので、保存したときの材質が今の何番かを編集のたびに追い（`followMaterials`）、付け替える。
+    - b. 保存のたびに、開いたときの中身から今のモデルまでの変化をまとめて当てる（`writeMeta`）。保存の直前にファイルを読み直し、ほかのアプリが書き換えていれば、その中身と最後に保存したモデルをもとにし直す。
+    - c. ほかの項目が材質を名前か番号で指しているので、付け替える。どの材質かは名前で推測せず、材質が持つ目印（`model.ts` の `origin`）で見る。目印は `{ ...x }` で引き継がれ、JSON や `structuredClone` を通すと消える。写しを作る所（スクリプトの囲い、編集の控え）では付け直す。
+    - d. 消した材質の情報は、ファイルから除く。画面を開いている間は、元に戻して保存すれば戻る。
+    - e. 書く内容は、PMXを書く前に用意する。片方だけが新しくなるのを防ぐため。
 
 ## 画面の言葉
 
@@ -190,7 +192,7 @@ class Viewport {
 | `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
-| `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集は `/api/recovery/meta`（`POST { text }`、`GET`）に、PMXより先に書く |
+| `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集（`noteMaterials`）は `/api/recovery/note`（`POST { text }`、`GET`）に、PMXより先に書く |
 | `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |
 | `GET /api/list?dir=絶対パス` | フォルダーの一覧（省略時はドライブとホーム） |
 | `WS /ws` | サーバー→画面 `{ id, method, params }`、画面→サーバー `{ id, result }` / `{ id, error }`。通知は `{ event, data }` |

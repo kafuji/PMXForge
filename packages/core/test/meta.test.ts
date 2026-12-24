@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCommands, CommandError, followMaterials, MetaError, readMeta, surfaceChoices, writeMeta } from "../src/index.ts";
+import { applyCommands, CommandError, markMaterials, MetaError, noteMaterials, readMeta, readPmx, recallMaterials, replaceWith, surfaceChoices, writePmx, writeMeta } from "../src/index.ts";
 import type { Command, PmxModel } from "../src/index.ts";
 import { makeModel } from "./fixture.ts";
 
@@ -18,14 +18,13 @@ const source = {
 };
 const text = JSON.stringify(source, null, 1).replaceAll("\n", "\r\n");
 const setSurface = (names: string[], value: string): Command => ({ op: "update", target: "materials", where: { names }, changes: [{ path: "surface", value }] });
-const load = (from = text) => readMeta(makeModel(), from);
-/** コマンドを1つずつ当てて、メタ情報を書き直す */
+const load = (from = text) => readMeta(markMaterials(makeModel()), from);
+/** 1回の編集として当てて、メタ情報を書き直す */
 function save(before: PmxModel, commands: readonly Command[], from: string | null = text): any {
-  let model = before, to = followMaterials(before, before);
-  for (const c of commands) { const next = applyCommands(model, [c]); to = followMaterials(model, next, to); model = next; }
-  const out = writeMeta(from, before, model, to);
+  const out = writeMeta(from, before, applyCommands(before, commands));
   return out === null ? null : JSON.parse(out);
 }
+const rename = (index: number, name: string): Command => ({ op: "update", target: "materials", where: { indices: [index] }, changes: [{ path: "name", value: name }] });
 
 test("メタ情報: 変えていなければ1文字も変えず、知らない項目と値も残す", () => {
   const model = load();
@@ -44,7 +43,7 @@ test("メタ情報: 材質タイプの指定、変更、解除", () => {
   assert.throws(() => applyCommands(model, [setSurface(["肌"], "skn")]), CommandError);
   assert.equal(applyCommands(model, [setSurface(["服"], "cloth/new-kind")]).materials[2].surface, "cloth/new-kind");
 
-  const plain = makeModel();
+  const plain = markMaterials(makeModel());
   assert.equal(save(plain, [], null), null);
   assert.deepEqual(save(plain, [setSurface(["肌"], "skin/lips")], null), { format: "revivr-model-meta", version: 2, materials: [{ name: "肌", surface: "skin/lips" }] });
   const twins = applyCommands(plain, [{ op: "update", target: "materials", where: { all: true }, changes: [{ path: "name", value: "同名" }] }]);
@@ -64,8 +63,27 @@ test("メタ情報: 改名、並べ替え、削除で、別の材質を指さな
   assert.deepEqual(moved.morphs[0].elements.map((x: any) => x.target), ["material:顔", "material:#0", "material:*", "light:key"]);
 
   const removed = save(model, [{ op: "remove", target: "materials", where: { names: ["髪", "服"] } }]);
-  assert.deepEqual(removed.materials, [source.materials[0], { emission: source.materials[1].emission, name: "髪" }, source.materials[3]], "材質タイプ以外の情報は、名前で残す");
-  assert.equal(removed.morphs[0].elements[1].target, "material:髪");
+  assert.deepEqual(removed.materials, [source.materials[0], source.materials[3]]);
+  assert.deepEqual(removed.morphs[0].elements.map((x: any) => x.target), ["material:肌", "material:*", "light:key"]);
+
+  const swapped = save(model, [rename(0, "髪"), rename(1, "肌"), { op: "move", target: "materials", where: { indices: [0] }, to: 2 }]);
+  assert.deepEqual(swapped.materials.slice(0, 2), [{ ...source.materials[0], name: "髪" }, { ...source.materials[1], index: 0 }], "名前の交換と並べ替えを、1回の編集でしても追える");
+  const merged = save(model, [rename(1, "服"), { op: "mergeMaterials", where: { indices: [1, 2] } }]);
+  assert.deepEqual(merged.materials, [source.materials[0], source.materials[1], source.materials[3]], "同じ名前を結合しても、先頭の情報が残る");
+  assert.deepEqual(save(model, [rename(0, "*")]).morphs[0].elements[0].target, "material:#0");
+  assert.equal(writeMeta('{"materials":[{"index":1.5,"name":"q"}]}', model, applyCommands(model, [rename(0, "顔")])), '{"materials":[{"index":1.5,"name":"q"}]}');
+});
+
+test("メタ情報: スクリプトと、編集の控えを通しても、材質を見失わない", () => {
+  const model = load(), draft = structuredClone(model) as any;
+  [draft.materials[0].name, draft.materials[1].name] = ["髪", "肌"];
+  const next = applyCommands(model, [replaceWith(model, draft, [0, 1, 2])!]);
+  assert.deepEqual(JSON.parse(writeMeta(text, model, next)!).materials.slice(0, 2), [{ ...source.materials[0], name: "髪" }, source.materials[1]]);
+
+  const edited = applyCommands(next, [{ op: "move", target: "materials", where: { indices: [0] }, to: 2 }, setSurface(["髪"], "skin/lips")]);
+  const restored = recallMaterials(model, readPmx(writePmx(edited)), noteMaterials(model, edited));
+  assert.equal(writeMeta(text, model, restored), writeMeta(text, model, edited));
+  assert.deepEqual(recallMaterials(model, readPmx(writePmx(model)), null).materials.map((x) => x.surface), model.materials.map((x) => x.surface), "前の版の控え");
 });
 
 test("メタ情報: 開いている間に、ほかのアプリが書き足したものを残す", () => {

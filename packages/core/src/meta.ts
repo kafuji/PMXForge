@@ -4,7 +4,8 @@
  * 編集するのは材質タイプ（materials[].surface）だけ。ほかの項目は、意味を知らなくてもそのまま残す。
  * ただし、材質を指す名前と番号は、改名や並べ替えで別の材質を指さないように付け替える。
  */
-import type { PmxModel } from "./model.ts";
+import { origin } from "./model.ts";
+import type { PmxMaterial, PmxModel } from "./model.ts";
 import { followItems } from "./references.ts";
 
 type Loose = Record<string, unknown>;
@@ -26,10 +27,10 @@ function parse(text: string): Loose {
 
 /** 指している材質の番号。番号が名前より優先で、同じ名前がいくつもあれば最初のもの（RevivR と同じ）。なければ -1 */
 function resolve(model: PmxModel, { name, index }: Loose): number {
-  if (typeof index === "number" && index >= 0) return index < model.materials.length ? index : -1;
+  if (hasIndex({ index })) return (index as number) < model.materials.length ? index as number : -1;
   return typeof name === "string" && name !== "" ? model.materials.findIndex((x) => x.name === name) : -1;
 }
-const hasIndex = ({ index }: Loose) => typeof index === "number" && index >= 0;
+const hasIndex = ({ index }: Loose) => Number.isInteger(index) && (index as number) >= 0;
 
 /** 材質ごとの材質タイプ。同じ材質にいくつも書かれていれば、最後のもの */
 function surfacesIn(root: Loose, model: PmxModel): string[] {
@@ -49,53 +50,72 @@ export function readMeta(model: PmxModel, text: string): PmxModel {
   return { ...model, materials: model.materials.map((x, i) => (x.surface === surfaces[i] ? x : { ...x, surface: surfaces[i] })) };
 }
 
-/** 前のモデルの材質が、後のモデルの何番になったか。なくなったものは -1 */
-export const followMaterials = (before: PmxModel, after: PmxModel, now: readonly number[] = before.materials.map((_, i) => i)): number[] =>
-  (before.materials === after.materials ? [...now] : now.map((i) => (i < 0 ? -1 : followItems(before, after, "materials", [i])[0] ?? -1)));
+/** どの材質にも目印を付ける。モデルを開いたときと、写しを作ったときに通す。 */
+export const markMaterials = (model: PmxModel): PmxModel =>
+  (model.materials.every((x) => x[origin]) ? model : { ...model, materials: model.materials.map((x) => (x[origin] ? x : { ...x, [origin]: {} })) });
+
+/** before の材質が、編集した after の何番になったか。なくなったものは -1 */
+export function followMaterials(before: PmxModel, after: PmxModel): number[] {
+  const mark = (x: PmxMaterial) => x[origin] ?? x, places = new Map<object, number>();
+  after.materials.forEach((x, i) => { if (!places.has(mark(x))) places.set(mark(x), i); });
+  return before.materials.map((x) => places.get(mark(x)) ?? -1);
+}
+
+/** 編集の控えに添える、PMXに入らないもの。saved はファイルにあるモデル */
+export const noteMaterials = (saved: PmxModel, model: PmxModel): string =>
+  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), from: followMaterials(model, saved) });
+/** 控えたPMXに、材質タイプと、saved のどの材質かを戻す。note がないか合わなければ、番号と名前で探す。 */
+export function recallMaterials(saved: PmxModel, model: PmxModel, note: string | null): PmxModel {
+  const { surfaces, from } = (note === null ? {} : parse(note)) as { surfaces?: string[]; from?: number[] };
+  const kept = surfaces?.length === model.materials.length && from?.length === model.materials.length;
+  const to = kept ? [] : saved.materials.map((_, i) => followItems(saved, model, "materials", [i])[0] ?? -1);
+  return markMaterials({ ...model, materials: model.materials.map((x, i) => {
+    const old = saved.materials[kept ? from[i] : to.indexOf(i)] as PmxMaterial | undefined;
+    return { ...x, surface: kept ? surfaces[i] : old?.surface ?? "", [origin]: old?.[origin] };
+  }) });
+}
+
+/** 何も指定していないメタ情報。モデルと合わなくなったファイルを置き換える */
+export const blankMeta = `${JSON.stringify({ format: "revivr-model-meta", version: 2, materials: [] }, null, 2)}\n`;
 
 /**
  * モデルに合わせて書き直したメタ情報。書くことがなければ、渡された text をそのまま返す。
- * text は今のファイルの中身（なければ null）、base はそれと対になる保存済みのモデル、to は base の材質が model の何番になったか。
- * 材質タイプは、base から変えたものだけを書く。開いている間に、ほかのアプリがファイルに書き足したものを消さないため。
+ * text はファイルの中身（なければ null）、base はそれと対になるモデル、model はそこから編集したもの。
+ * 材質タイプは、base から変えたものだけを書く。text に、ほかのアプリが書き足したものを消さないため。
+ * 消した材質の情報は除く。名前で残すと、後で同じ名前にした別の材質に当たる。
  */
-export function writeMeta(text: string | null, base: PmxModel, model: PmxModel, to: readonly number[] = followMaterials(base, model)): string | null {
+export function writeMeta(text: string | null, base: PmxModel, model: PmxModel): string | null {
   if (text === null && model.materials.every((x) => x.surface === "")) return null;
   const root = text === null ? { format: "revivr-model-meta", version: 2 } as Loose : parse(text), before = JSON.stringify(root);
-  const { materials } = model, names = new Map<string, number>();
+  const { materials } = model, to = followMaterials(base, model), names = new Map<string, number>();
   for (const { name } of materials) names.set(name, (names.get(name) ?? 0) + 1);
 
-  /** 材質の指し方を、今のモデルに合わせる。残せなければ null */
+  /** 材質の指し方を、今のモデルに合わせる。指していた材質がなくなっていれば null */
   const point = (ref: Loose): Loose | null => {
-    const from = resolve(base, ref);
+    const from = resolve(base, ref), now = to[from];
     if (from < 0) return ref;
-    const now = to[from] ?? -1, { name } = base.materials[from];
-    if (now < 0) {
-      // 消した材質の情報は、元に戻したときのために名前で残す。番号のままでは、別の材質に当たる
-      if (name === "" || names.has(name)) return null;
-      const { index: _, ...rest } = ref;
-      return { ...rest, name };
-    }
-    const next = materials[now];
-    if (hasIndex(ref)) return ref.index === now && ref.name !== name ? ref : { ...ref, index: now, ...(ref.name === name ? { name: next.name } : {}) };
+    if (now < 0) return null;
+    const { name } = base.materials[from], next = materials[now];
+    if (hasIndex(ref)) return ref.index === now && (ref.name !== name || name === next.name) ? ref : { ...ref, index: now, ...(ref.name === name ? { name: next.name } : {}) };
     if (resolve(model, ref) === now) return ref;
     if (next.name !== "" && names.get(next.name) === 1) return { ...ref, name: next.name };
-    const { name: _, ...rest } = ref;
+    const { name: _, index: __, ...rest } = ref;
     return { index: now, ...rest };
   };
-
-  const surfaces = surfacesIn(root, base), written = materials.map(() => ""), old = materials.map(() => "");
-  base.materials.forEach((x, from) => {
-    const now = to[from] ?? -1;
-    if (now >= 0) { written[now] = surfaces[from]; old[now] = text === null ? "" : x.surface; }
-  });
-  const wanted = materials.map((x, i) => (x.surface === old[i] ? written[i] : x.surface));
 
   type Entry = { readonly value: unknown; readonly at: number };
   let entries: Entry[] = ((root.materials as unknown[] | undefined) ?? []).flatMap((value): Entry[] => {
     if (!isObject(value)) return [{ value, at: -1 }];
-    const from = resolve(base, value), at = from < 0 ? -1 : to[from] ?? -1, next = point(value);
-    if (next === null || (from >= 0 && at < 0 && onlySurface(next))) return [];
-    return [{ value: next, at }];
+    const next = point(value);
+    return next === null ? [] : [{ value: next, at: resolve(model, next) }];
+  });
+  const written = surfacesIn({ materials: entries.map((x) => x.value) }, model), wanted = materials.map((x, i) => x.surface || written[i]);
+  const surfaces = surfacesIn(root, base);
+  base.materials.forEach((x, from) => {
+    const now = to[from];
+    if (now < 0) return;
+    const { surface } = materials[now];
+    wanted[now] = surface !== (text === null ? "" : x.surface) ? surface : surfaces[from] || written[now];
   });
   wanted.forEach((surface, i) => {
     if (surface === written[i]) return;
@@ -122,7 +142,10 @@ export function writeMeta(text: string | null, base: PmxModel, model: PmxModel, 
       if (spec === undefined || spec === "*") return [element];
       const number = /^#(\d+)$/.exec(spec), ref = number ? { index: Number(number[1]) } : { name: spec }, next = point(ref);
       if (next === null) return [];
-      return [next === ref ? element : { ...element, target: `material:${hasIndex(next) ? `#${next.index}` : next.name}` }];
+      if (next === ref) return [element];
+      // 「*」や「#1」という名前では、別の意味になる
+      const byName = !hasIndex(next) && !/^(\*|#\d+)$/.test(String(next.name));
+      return [{ ...element, target: `material:${byName ? next.name : `#${resolve(model, next)}`}` }];
     });
   }
   return text !== null && JSON.stringify(root) === before ? text : format(root, text);

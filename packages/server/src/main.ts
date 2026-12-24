@@ -3,7 +3,7 @@ import { access, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, MetaError, applyCommands, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, followMaterials, metaPath, queryItems, readMeta, readPmx, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
+  CommandError, MetaError, applyCommands, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, blankMeta, markMaterials, metaPath, queryItems, readMeta, readPmx, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, PmxModel, QueryTarget, Selector } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
@@ -42,11 +42,18 @@ class UsageError extends Error {}
 const usage = (message: string): never => { throw new UsageError(message); };
 const print = (text: string) => { process.stdout.write(`${text}\n`); };
 
-async function loadModel(path: string): Promise<PmxModel> {
+/** strict でなければ、読めないメタ情報は知らせるだけにして、PMXだけを読む */
+async function loadModel(path: string, strict = false): Promise<PmxModel> {
   const bytes = await readFile(path).catch((e) => { throw toUserError(e, path); });
-  const model = readPmx(bytes), meta = await loadMeta(path);
+  const model = markMaterials(readPmx(bytes)), meta = await loadMeta(path);
   if (meta === null) return model;
-  try { return readMeta(model, meta); } catch (e) { throw e instanceof MetaError ? new UserError(1, "meta", `${metaPath(path)}: ${e.message}`) : e; }
+  try { return readMeta(model, meta); } catch (e) {
+    if (!(e instanceof MetaError)) throw e;
+    const message = `${metaPath(path)}: ${e.message}`;
+    if (strict) throw new UserError(1, "meta", message);
+    process.stderr.write(`注意: メタ情報を読めないため、材質タイプは出ません。${message}\n`);
+    return model;
+  }
 }
 /** モデルの隣のメタ情報ファイル。なければ null */
 const loadMeta = (path: string): Promise<string | null> =>
@@ -181,20 +188,20 @@ async function run(argv: string[]): Promise<number> {
         : await readFile(opt.commands!, "utf8").catch((e) => { throw toUserError(e, opt.commands); });
       const json = parseJson(text, "コマンド") as { commands?: unknown };
       const commands = (Array.isArray(json) ? json : json?.commands) as Command[];
-      const before = await loadModel(source);
+      const before = await loadModel(source, true);
       const after = applyCommands(before, commands);
-      // メタ情報が指す材質は、改名と並べ替えが重なっても見失わないように、コマンドごとに追う
-      let step = before, to = followMaterials(before, before);
-      for (const command of commands) { const next = applyCommands(step, [command]); to = followMaterials(step, next, to); step = next; }
       const diff = summarizeDiff(diffModels(before, after), 200);
       const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
       const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
       let saved = null, savedMeta = null;
       if (out && !opt["dry-run"]) {
         const overwrite = out === source || opt.force === true;
-        saved = await saveFile(out, writePmx(after), overwrite ? {} : { expectedMtime: 0 }).catch(exists(out));
-        const text = await loadMeta(source), meta = writeMeta(text, before, after, to);
-        if (meta !== null && (out !== source || meta !== text)) savedMeta = await saveFile(metaPath(out), Buffer.from(meta), overwrite ? {} : { expectedMtime: 0 }).catch(exists(metaPath(out)));
+        const options = overwrite ? {} : { expectedMtime: 0 }, metaOut = metaPath(out);
+        // 書くものと書けることを先に確かめ、PMXだけが書き換わるのを防ぐ。前からあるメタ情報は、残すとこのモデルに当たってしまう
+        const there = await loadMeta(out), meta = writeMeta(await loadMeta(source), before, after) ?? (there === null ? null : blankMeta);
+        if (!overwrite && there !== null) throw new UserError(1, "exists", `${metaOut} はすでにあります。上書きするなら --force を付けてください`);
+        saved = await saveFile(out, writePmx(after), options).catch(exists(out));
+        if (meta !== null && meta !== there) savedMeta = await saveFile(metaOut, Buffer.from(meta), options).catch(exists(metaOut));
       }
       show({ diff, newIssues, saved, ...(savedMeta ? { savedMeta } : {}) }, () => [
         ...(diff.length === 0 ? ["変更はありません"] : diff),

@@ -2,7 +2,7 @@
  * 編集コマンド。人間の操作もAIの操作もすべてこの形で表す。
  * JSONで書ける値だけで構成し、元のモデルは変更せずに新しいモデルを返す。
  */
-import { BoneFlag } from "./model.ts";
+import { BoneFlag, origin } from "./model.ts";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, Vec3 } from "./model.ts";
 import { compactVertices, faceRanges, remapReferences, reorderMaterials } from "./references.ts";
 import { replaceParts } from "./script.ts";
@@ -490,7 +490,8 @@ export function createItem(model: PmxModel, target: Collection, source: unknown)
   }
   const skip = readOnlyPaths[target] ?? [];
   const changes = Object.entries(given).filter(([key]) => !skip.includes(key)).map(([path, value]) => ({ path, value }));
-  return changes.length === 0 ? base : updateItem(model, target, base, orderChanges(changes));
+  const made = changes.length === 0 ? base : updateItem(model, target, base, orderChanges(changes));
+  return target === "materials" ? { ...made as PmxMaterial, [origin]: {} } : made;
 }
 
 /** フラグは付随データより先に適用し、データの有無を最終的な正とする。 */

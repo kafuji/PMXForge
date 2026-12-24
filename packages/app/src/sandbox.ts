@@ -9,7 +9,7 @@ import type { Command, PmxModel, QueryOptions } from "@pmxforge/core";
 export interface SandboxInput { readonly code: string; readonly model: PmxModel; readonly selection: unknown; readonly marks: unknown }
 export type SandboxOutput =
   | { readonly type: "texture"; readonly id: number; readonly path: string }
-  | { readonly type: "done"; readonly model: unknown; readonly result: string | null; readonly logs: string }
+  | { readonly type: "done"; readonly model: unknown; /** 材質ごとの、初めのモデルでの番号。新しいものは -1 */ readonly materials: readonly number[]; readonly result: string | null; readonly logs: string }
   | { readonly type: "failed"; readonly message: string; readonly logs: string };
 
 const maxResult = 60_000, maxLogs = 20_000;
@@ -35,12 +35,14 @@ async function pixels(path: string): Promise<{ width: number; height: number; da
   return { width, height, data: context.getImageData(0, 0, width, height).data };
 }
 
+/** 写すと消える材質の目印（core の origin）は、付け直す */
+const copy = (item: { [pmx.origin]?: object }) => (item?.[pmx.origin] ? { ...structuredClone(item), [pmx.origin]: item[pmx.origin] } : structuredClone(item));
 /** コマンドの結果を、書き換えてよい写しにして model に戻す。新しい要素どうしで中の配列を共有しないよう、1つずつ写す。 */
 function thaw(model: Record<string, unknown>, next: PmxModel): void {
   for (const [key, value] of Object.entries(next)) {
     if (value === model[key]) continue;
     const known = Array.isArray(model[key]) ? new Set<unknown>(model[key]) : null;
-    model[key] = Array.isArray(value) ? value.map((item) => (known?.has(item) ? item : structuredClone(item))) : value;
+    model[key] = Array.isArray(value) ? value.map((item) => (known?.has(item) ? item : copy(item))) : value;
   }
 }
 
@@ -56,7 +58,8 @@ const headLines = 3;
 async function run({ code, model, selection, marks }: SandboxInput): Promise<void> {
   // CSPが効いていなければ（開発用のサーバーなど）、囲いにならないので動かさない
   if (await fetch(location.origin).then(() => true, () => false)) throw new Error("スクリプトを安全に動かす準備ができていません。アプリをビルドしたもので開いてください");
-  const draft = model as unknown as Record<string, unknown>;
+  const before = pmx.markMaterials(model), first = before.materials.map((x) => x[pmx.origin]);
+  const draft = { ...before } as unknown as Record<string, unknown>;
   const tools = {
     model: draft, selection, marks,
     // sidePairs は配列ごとに答えを覚えるので、書き換えた後も合うように写しで調べる
@@ -69,7 +72,8 @@ async function run({ code, model, selection, marks }: SandboxInput): Promise<voi
   };
   const script = new Script(...Object.keys(tools), `"use strict";\n${code}\n`);
   const result = await script(...Object.values(tools));
-  send({ type: "done", model: draft, result: result === undefined ? null : cut(show(result)), logs });
+  const materials = Array.isArray(draft.materials) ? draft.materials.map((x) => first.indexOf(x?.[pmx.origin] ?? {})) : [];
+  send({ type: "done", model: draft, materials, result: result === undefined ? null : cut(show(result)), logs });
 }
 
 addEventListener("message", ({ data }: MessageEvent<SandboxInput | { id: number; image: ImageBitmap | null }>) => {

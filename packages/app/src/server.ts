@@ -100,10 +100,10 @@ export async function readMetaFile(modelPath: string): Promise<MetaFile> {
 export const recovery = {
   find: async (): Promise<{ path: string; name: string; savedAt: number } | null> => (await api("recovery")).json(),
   read: async (): Promise<Uint8Array> => new Uint8Array(await (await api("recovery/file")).arrayBuffer()),
-  readMeta: () => textOrNull(api("recovery/meta")),
-  /** meta: PMXに入らない編集。先に書き、PMXの控えがあれば必ず対になるようにする */
-  write: async (path: string, bytes: Uint8Array<ArrayBuffer>, meta: string | null) => {
-    await api("recovery/meta", { method: "POST", body: JSON.stringify({ text: meta ?? "" }) });
+  readNote: () => textOrNull(api("recovery/note")),
+  /** note: PMXに入らない編集（core の noteMaterials）。先に書き、PMXの控えがあれば必ず対になるようにする */
+  write: async (path: string, bytes: Uint8Array<ArrayBuffer>, note: string) => {
+    await api("recovery/note", { method: "POST", body: JSON.stringify({ text: note }) });
     await api(`recovery?path=${encodeURIComponent(path)}`, { method: "PUT", body: bytes });
   },
   clear: () => api("recovery", { method: "DELETE" }),

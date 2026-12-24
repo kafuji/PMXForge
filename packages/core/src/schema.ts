@@ -48,7 +48,7 @@ export type Field = FieldBase & (
   | { readonly kind: "struct"; readonly nullable: boolean; readonly shape: string }
 );
 
-type Fields<T> = { readonly [K in keyof T]-?: Field };
+type Fields<T> = { readonly [K in keyof T & string]-?: Field };
 
 const text = (label: string, group?: string): Field => ({ kind: "text", label, group });
 const vec3 = (label: string, group: string, step = 0.01, angle = false): Field => ({ kind: "vec", size: 3, label, group, step, angle });

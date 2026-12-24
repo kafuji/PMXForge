@@ -91,11 +91,11 @@ test("保存: .bak、衝突、内容と拡張子の制限", async () => {
 });
 
 test("メタ情報: 保存とその控え", async () => {
-  const home = join(dir, "meta"), path = join(home, "a.pmx.rvr.json"), slot = "/api/recovery/meta";
+  const home = join(dir, "meta"), path = join(home, "a.pmx.rvr.json"), slot = "/api/recovery/note";
   await mkdir(home);
   assert.equal((await call("GET", q(path))).json.code, "not-found");
   assert.equal((await call("PUT", q(path), {}, "{")).status, 400);
-  assert.equal((await call("PUT", q(path), { "x-expected-mtime": "0" }, "{}")).status, 200);
+  assert.equal((await call("PUT", q(path), { "x-expected-mtime": "0" }, "\uFEFF{}")).status, 200);
   assert.equal((await call("PUT", q(path), {}, '{"a":1}')).json.backup, `${path}.bak`);
   assert.equal((await call("GET", slot)).status, 404);
   assert.equal((await call("POST", slot, {}, JSON.stringify({ text: '{"b":2}' }))).status, 200);

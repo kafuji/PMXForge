@@ -2,7 +2,6 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
-import { metaPath } from "@pmxforge/core";
 import { toUserError } from "./errors.ts";
 import { checkWritable, inOrder, save } from "./files.ts";
 import { home, writeHome } from "./session.ts";
@@ -16,8 +15,8 @@ export interface Recovery {
 }
 const note = "recovery.json";
 export const recoveryFile = (): string => join(home(), "recovery.pmx");
-/** PMXに入らない編集（メタ情報）の控え。writeRecovery より先に書く */
-export const recoveryMetaFile = (): string => metaPath(recoveryFile());
+/** PMXに入らない編集の控え。writeRecovery より先に書く */
+export const recoveryNoteFile = (): string => join(home(), "recovery-note.json");
 
 export async function readRecovery(): Promise<Recovery | null> {
   try {
@@ -39,12 +38,12 @@ export function writeRecovery(path: string | null, body: Readable): Promise<Reco
 }
 
 /** 空なら、前の控えを消す */
-export const writeRecoveryMeta = (text: string): Promise<void> => inOrder(note, async () => {
-  if (text === "") { await rm(recoveryMetaFile(), { force: true }); return; }
+export const writeRecoveryNote = (text: string): Promise<void> => inOrder(note, async () => {
+  if (text === "") { await rm(recoveryNoteFile(), { force: true }); return; }
   await mkdir(home(), { recursive: true, mode: 0o700 });
-  await save(recoveryMetaFile(), Buffer.from(text), { backup: false }).catch((e) => { throw toUserError(e, recoveryMetaFile()); });
+  await save(recoveryNoteFile(), Buffer.from(text), { backup: false }).catch((e) => { throw toUserError(e, recoveryNoteFile()); });
 });
 
 export const clearRecovery = (): Promise<void> => inOrder(note, async () => {
-  for (const file of [join(home(), note), recoveryFile(), recoveryMetaFile()]) await rm(file, { force: true });
+  for (const file of [join(home(), note), recoveryFile(), recoveryNoteFile()]) await rm(file, { force: true });
 });

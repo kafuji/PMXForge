@@ -12,7 +12,7 @@ import { agentInfo, listAgents } from "./agents.ts";
 import { answerAssistant, closeAssistant, runAssistant } from "./assistant.ts";
 import { UserError, toUserError } from "./errors.ts";
 import { checkReadable, copyTextures, imageTypes, listDirectory, resolveTexture, saveFile } from "./files.ts";
-import { clearRecovery, readRecovery, recoveryFile, recoveryMetaFile, writeRecovery, writeRecoveryMeta } from "./recovery.ts";
+import { clearRecovery, readRecovery, recoveryFile, recoveryNoteFile, writeRecovery, writeRecoveryNote } from "./recovery.ts";
 import { createRelay } from "./relay.ts";
 import type { Relay } from "./relay.ts";
 import { mcpCommand } from "./self.ts";
@@ -168,10 +168,10 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       case "GET /api/recovery/file":
         if (!await readRecovery()) throw new UserError(404, "not-found", "復元できる編集はありません");
         return sendFile(res, recoveryFile(), "application/octet-stream", "no-store");
-      case "GET /api/recovery/meta":
-        if (!existsSync(recoveryMetaFile())) throw new UserError(404, "not-found", "メタ情報の控えはありません");
-        return sendFile(res, recoveryMetaFile(), "application/json", "no-store");
-      case "POST /api/recovery/meta": await writeRecoveryMeta(String((await readJson(req, 16 << 20)).text ?? "")); return sendJson(res, 200, { ok: true });
+      case "GET /api/recovery/note":
+        if (!existsSync(recoveryNoteFile())) throw new UserError(404, "not-found", "PMXに入らない編集の控えはありません");
+        return sendFile(res, recoveryNoteFile(), "application/json", "no-store");
+      case "POST /api/recovery/note": await writeRecoveryNote(String((await readJson(req, 16 << 20)).text ?? "")); return sendJson(res, 200, { ok: true });
       case "PUT /api/recovery": return sendJson(res, 200, await writeRecovery(q.get("path"), req));
       case "DELETE /api/recovery": await clearRecovery(); return sendJson(res, 200, { ok: true });
       case "GET /api/settings": return sendJson(res, 200, await readSettings());

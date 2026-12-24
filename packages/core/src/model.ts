@@ -55,7 +55,14 @@ export interface PmxVertices {
   readonly edgeScales: Float32Array;
 }
 
+/**
+ * 材質の目印。改名、並べ替え、コピーをしても、開いたときのどの材質かが分かる。ファイルには入らない。
+ * { ...x } で引き継がれ、JSON や structuredClone を通すと消える。
+ */
+export const origin: unique symbol = Symbol("origin");
+
 export interface PmxMaterial {
+  readonly [origin]?: object;
   readonly name: string;
   readonly nameEn: string;
   readonly diffuse: Vec4;
