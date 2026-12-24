@@ -93,14 +93,22 @@ export const recovery = {
   clear: () => api("recovery", { method: "DELETE" }),
 };
 
-export const getStatus = async (): Promise<{ mcpCommand: string; assistant: boolean }> => (await api("status")).json();
+/** 「AI」の欄から動かせるエージェント。項目の意味は server/src/agents.ts */
+export interface AgentInfo {
+  readonly id: string; readonly label: string; readonly sendsTo: string; readonly found: boolean;
+  readonly setup?: { readonly url: string; readonly commands: readonly string[] };
+}
+export interface ServerInfo { readonly mcpCommand: string; readonly agents: readonly AgentInfo[] }
+export const getStatus = async (): Promise<ServerInfo> => (await api("status")).json();
 
 export type AssistantEvent =
   | { type: "session"; id: string } | { type: "text"; text: string } | { type: "tool"; name: string }
+  | { type: "ask"; id: string; title: string; detail: string }
   | { type: "done"; ok: boolean; error?: string };
 export async function runAssistant(body: unknown, signal: AbortSignal, onEvent: (e: AssistantEvent) => void): Promise<void> {
   await readLines(await api("assistant", { method: "POST", body: JSON.stringify(body), signal }), (line) => onEvent(line as AssistantEvent));
 }
+export const answerAssistant = (id: string, allow: boolean) => api("assistant/answer", { method: "POST", body: JSON.stringify({ id, allow }) });
 /** 1行1件のJSONを、届くたびに渡す。 */
 async function readLines(res: Response, onLine: (line: unknown) => void): Promise<void> {
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();

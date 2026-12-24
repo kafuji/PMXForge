@@ -45,4 +45,22 @@ Claude Code に登録する例:
 claude mcp add pmxforge --env ELECTRON_RUN_AS_NODE=1 -- "<アプリのフォルダー>\PMX Forge.exe" "<アプリのフォルダー>\resources\app\pmxforge.mjs" mcp
 ```
 
+Codex に登録する例:
+
+```
+codex mcp add pmxforge --env ELECTRON_RUN_AS_NODE=1 -- "<アプリのフォルダー>\PMX Forge.exe" "<アプリのフォルダー>\resources\app\pmxforge.mjs" mcp
+```
+
 画面の「AI」欄と違い、この方法でつないだ AI は、モデルを開くことと、頼まれたときに保存することもできます。その AI が持っているほかの道具（ファイルやコマンド）は、PMX Forge では制限できません。
+
+## 「AI」の欄に、ほかのエージェントを足す
+
+Claude Code、Codex、Antigravity、GitHub Copilot CLI、Gemini CLI、Cursor CLI、OpenCode は、入れてサインインするだけで選べます。そのほかのものは、[ACP（Agent Client Protocol）](https://agentclientprotocol.com)に対応していれば、`C:\Users\<名前>\.pmxforge\agents.json` に書くと選べるようになります。
+
+```json
+[{ "name": "Goose", "command": "C:\\Tools\\goose.exe", "args": ["acp"], "env": {} }]
+```
+
+1. `command` は、実行ファイルの完全なパス。`args` と `env` は省ける。
+2. 書いたら、アプリを開き直す。
+3. ここに書いたプログラムは、あなたの権限で動く。信頼できるものだけを書く。

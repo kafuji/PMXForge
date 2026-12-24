@@ -264,7 +264,7 @@ test("アプリが終わると、動いているAIも子プロセスごと止ま
   `, "x"], { env: { ...process.env, PMXFORGE_CLAUDE: claude }, stdio: ["ignore", "ignore", "inherit"] });
   await new Promise((ok) => app.once("exit", ok));
   const [pid, ...args] = (await readFile(log, "utf8")).split(" ");
-  assert.match(args.join(" "), /--disallowedTools \S*save_model/);
+  assert.match(args.join(" "), /--tools .*--allowedTools mcp__pmxforge/);
   const alive = () => { try { return process.kill(Number(pid), 0); } catch { return false; } };
   for (let i = 0; i < 60 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(alive(), false);

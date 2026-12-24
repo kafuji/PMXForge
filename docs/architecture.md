@@ -187,7 +187,8 @@ class Viewport {
 | `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |
 | `GET /api/list?dir=絶対パス` | フォルダーの一覧（省略時はドライブとホーム） |
 | `WS /ws` | サーバー→画面 `{ id, method, params }`、画面→サーバー `{ id, result }` / `{ id, error }`。通知は `{ event, data }` |
-| `POST /api/assistant` | `{ text, context, sessionId? }` をこのPCの Claude Code に渡し、経過を1行1件のJSON（session, text, tool, done）で返す。使わせる道具は編集画面のMCPだけで、保存はさせない |
+| `POST /api/assistant` | `{ agent, text, context, sessionId? }` を選んだエージェントに渡し、経過を1行1件のJSON（session, text, tool, ask, done）で返す。渡す道具は `mcp --panel` のものだけで、保存はさせない |
+| `POST /api/assistant/answer` | `{ id, allow }`。ask（編集画面の外に触れる許可の確認）への、人間の答え |
 | `POST /api/agent` | `{ method, params }` を画面へ中継し、結果を返す |
 
 画面が受け付ける method:
@@ -209,6 +210,13 @@ class Viewport {
 | `texture` | `{ index, maxSize? }` → `{ path, width, height, mimeType, base64 }` |
 | `waitForRequest` | `{ timeoutMs }` → `{ request: { id, text, selection } \| null }` |
 | `replyRequest` | `{ id, text, done }` → `{}` |
+
+### 「AI」の欄のエージェント
+
+1. 選べるものと探し方は `server/src/agents.ts` の一覧に書く。足すときは、ACPに対応していれば、ここに1行足すだけでよい。
+2. Claude Code（`claude -p`）と Codex（`codex exec`）は、`assistant.ts` が1回ごとに起動する。自分の道具を外せるので、ACPより囲いが固い。Codex には利用者の設定を読ませず、モデルの選択だけを引き継ぐ。
+3. そのほかは、`acp.ts` が Agent Client Protocol で話す。最後に使った1つは、会話を続けるために動かしたままにする。
+4. 許可の確認には、編集画面の道具だと確かに言えるものだけ自動で答える。名前が紛らわしいものは人間に聞く。「ずっと許可」は選ばない（相手の設定に残るため）。
 
 ### AIのスクリプト
 
