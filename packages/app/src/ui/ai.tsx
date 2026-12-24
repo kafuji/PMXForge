@@ -53,7 +53,7 @@ export function AiPanel() {
         <textarea rows={3} placeholder={model ? "AIに頼む" : "先にモデルを開いてください"} disabled={!model} value={text} onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
         <span className="tools">
-          <IconButton icon="pin" label={withKey("ai.point", "3Dビューで、AIに伝える所を指す")} text="指す" active={pointing} disabled={!model} onClick={() => runCommand(command("ai.point"))} />
+          <IconButton icon="pin" label={withKey("ai.point", "3Dビューで、AIに伝える所を円形ブラシで塗って指す")} text="指す" active={pointing} disabled={!model} onClick={() => runCommand(command("ai.point"))} />
           <IconButton icon="camera" label="今の画面を、指した所の番号ごと画像にして添える" text="画像" disabled={!model} onClick={() => runCommand(command("ai.shot"))} />
         </span>
         <IconButton icon="send" label="送る（Enter）" className="send" disabled={text.trim() === "" || busy !== null || !model} onClick={send} />

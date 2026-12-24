@@ -36,7 +36,11 @@ export class ModelView {
   private readonly wire: THREE.Mesh;
   private readonly normals: THREE.LineSegments;
   /** 指した範囲の頂点。頂点の配列は geometry と共有し、番号だけを別に持つ */
-  private readonly marks: THREE.Points;
+  private readonly marks = new THREE.Group();
+  private readonly markPoints: THREE.Points;
+  /** 3つの頂点がすべて塗られた面 */
+  private readonly markFaces: THREE.Mesh;
+  private marksDirty = false;
   private marked: readonly number[] = [];
   private readonly hidden = new Set<number>();
   private shading: Shading = "material";
@@ -61,6 +65,7 @@ export class ModelView {
   private readonly hiddenMaterial = new THREE.RawShaderMaterial({ visible: false });
   private readonly normalMaterial: THREE.RawShaderMaterial;
   private readonly markMaterial: THREE.RawShaderMaterial;
+  private readonly markFill: THREE.RawShaderMaterial;
 
   constructor(anisotropy: number, invalidate: () => void) {
     this.textures = new TextureStore(anisotropy, () => { this.texturesDirty = true; invalidate(); });
@@ -81,8 +86,8 @@ export class ModelView {
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
       side: THREE.DoubleSide, uniforms: { bones: this.boneTexture, resolution: this.shared.resolution, color: { value: new THREE.Vector4() } },
     });
-    this.markMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3, vertexShader: markVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
+    const markMaterial = () => new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: markVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       uniforms: { bones: this.boneTexture, resolution: this.shared.resolution, color: { value: new THREE.Vector4() } },
     });
 
@@ -91,9 +96,13 @@ export class ModelView {
     this.wire = new THREE.Mesh(this.geometry, []);
     this.pick = new THREE.Mesh(this.geometry, []);
     this.normals = new THREE.LineSegments(new THREE.BufferGeometry(), this.normalMaterial);
-    this.marks = new THREE.Points(new THREE.BufferGeometry(), this.markMaterial);
-    [this.main, this.edge, this.wire, this.normals, this.marks].forEach((object, i) => { object.renderOrder = i; });
-    for (const object of [this.main, this.edge, this.wire, this.normals, this.marks, this.pick]) object.frustumCulled = false;
+    this.markMaterial = markMaterial();
+    this.markFill = markMaterial();
+    this.markPoints = new THREE.Points(new THREE.BufferGeometry(), this.markMaterial);
+    this.markFaces = new THREE.Mesh(new THREE.BufferGeometry(), this.markFill);
+    this.marks.add(this.markFaces, this.markPoints);
+    [this.main, this.edge, this.wire, this.normals, this.markFaces, this.markPoints].forEach((object, i) => { object.renderOrder = i; });
+    for (const object of [this.main, this.edge, this.wire, this.normals, this.markFaces, this.markPoints, this.pick]) object.frustumCulled = false;
     this.wire.visible = this.normals.visible = this.marks.visible = false;
     // PMXは左手系なので、ここだけでZを反転する
     this.root.scale.z = this.pickRoot.scale.z = -1;
@@ -108,6 +117,7 @@ export class ModelView {
     this.wireColor.value.set(...theme.wire, theme.wireAlpha);
     this.normalMaterial.uniforms.color.value.set(...theme.normal, 0.7);
     this.markMaterial.uniforms.color.value.set(...theme.mark, 0.9);
+    this.markFill.uniforms.color.value.set(...theme.mark, 0.32);
   }
 
   setTarget(width: number, height: number): void {
@@ -153,6 +163,7 @@ export class ModelView {
         index.version = old.version + 1; // ワイヤーフレーム用の番号を作り直させる
         this.geometry.setIndex(index);
       }
+      this.marksDirty = true;
     }
     if (before.materials !== after.materials) {
       const countsChanged = before.materials.length !== after.materials.length
@@ -217,21 +228,30 @@ export class ModelView {
 
   setMarked(vertices: readonly number[]): void {
     this.marked = vertices;
-    this.buildMarks();
+    this.marksDirty = true;
   }
   private buildMarks(): void {
-    const geometry = this.marks.geometry, count = this.model?.vertices.count ?? 0;
-    // 頂点の配列は本体と共有しているので、外してから捨てる
-    for (const name of Object.keys(geometry.attributes)) geometry.deleteAttribute(name);
-    geometry.dispose();
-    const indices = this.marked.filter((v) => v < count);
-    this.marks.geometry = new THREE.BufferGeometry();
-    this.marks.visible = indices.length > 0;
-    if (indices.length === 0) return;
-    for (const [name, attribute] of Object.entries(this.geometry.attributes)) this.marks.geometry.setAttribute(name, attribute);
-    this.marks.geometry.setIndex(indices);
+    this.marksDirty = false;
+    const count = this.model?.vertices.count ?? 0, points = this.marked.filter((v) => v < count);
+    this.marks.visible = points.length > 0;
+    const chosen = new Uint8Array(count), faces: number[] = [], indices = points.length > 0 ? this.model!.indices : [];
+    for (const v of points) chosen[v] = 1;
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+      if (chosen[a] && chosen[b] && chosen[c]) faces.push(a, b, c);
+    }
+    for (const [object, index] of [[this.markPoints, points], [this.markFaces, faces]] as const) {
+      // 頂点の配列は本体と共有しているので、外してから捨てる
+      for (const name of Object.keys(object.geometry.attributes)) object.geometry.deleteAttribute(name);
+      object.geometry.dispose();
+      object.geometry = new THREE.BufferGeometry();
+      object.visible = index.length > 0;
+      if (index.length === 0) continue;
+      for (const [name, attribute] of Object.entries(this.geometry.attributes)) object.geometry.setAttribute(name, attribute);
+      object.geometry.setIndex(index);
+    }
   }
-  /** 印の点を出さずに描く */
+  /** 印を出さずに描く */
   withoutMarks(draw: () => void): void {
     const before = this.marks.visible;
     this.marks.visible = false;
@@ -259,6 +279,7 @@ export class ModelView {
       this.texturesDirty = false;
       this.bindTextures();
     }
+    if (this.marksDirty) this.buildMarks();
     this.syncArrays(runtime);
     this.syncBones(runtime);
     const elapsed = now - this.highlightStart;
@@ -313,9 +334,10 @@ export class ModelView {
     this.textures.clear();
     this.geometry.dispose();
     this.normals.geometry.dispose();
-    this.setMarked([]);
+    this.marked = [];
+    this.buildMarks();
     for (const set of this.sets) disposeSet(set);
-    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.normalMaterial, this.markMaterial]) item.dispose();
+    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.normalMaterial, this.markMaterial, this.markFill]) item.dispose();
   }
 
   private isDrawn(index: number): boolean {
@@ -339,7 +361,7 @@ export class ModelView {
     this.updateTextures();
     if (model && this.runtime) this.updateMaterialValues();
     if (this.normals.visible) this.buildNormals();
-    this.buildMarks();
+    this.marksDirty = true;
   }
 
   private updateGroups(): void {

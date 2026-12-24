@@ -122,8 +122,8 @@ class Viewport {
   setSelection(selection: { target: Collection; indices: readonly number[] } | null, mirrored?: readonly number[]): void; // mirrored は、ミラー編集で一緒に変わるもの
   /** 画面に出さず、選べないようにする。材質・ボーン・剛体・ジョイントのそれぞれで覚える */
   setHidden(target: PickTarget, indices: ReadonlySet<number>): void;
-  /** 入れている間は、左ボタンで選ばずに、AIに伝える所を指す */
-  onMark: ((mark: Mark | null) => void) | null;
+  /** 入れている間は、左ボタンで選ばずに、円形ブラシでAIに伝える所を塗る。どの印に足すかは app/src/focus.ts の paint が決める */
+  onBrush: ((stroke: BrushStroke) => void) | null;
   setMarks(marks: readonly { number: number; mark: Mark }[]): void;
   setGizmo(mode: "none" | "translate" | "rotate" | "scale" | "all", space: "local" | "world"): void;
   /** G・R・S の変形を始める。できなければ理由を返す。始めたら終わるまで、キーは key に渡す */

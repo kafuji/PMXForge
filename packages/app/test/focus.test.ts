@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { applyCommands, readPmx, verticesOfMaterials } from "@pmxforge/core";
-import type { Mark } from "@pmxforge/render";
-import { describeMark, followMarks, focusText, lookWords, markSign, nextNumber, screenRight } from "../src/focus.ts";
+import type { BrushStroke, Mark } from "@pmxforge/render";
+import { describeMark, followMarks, focusText, lookWords, markSign, nextNumber, paint, screenRight } from "../src/focus.ts";
 
 const model = readPmx(await readFile(new URL("../../../samples/teruteru/teruteru.pmx", import.meta.url)));
 const noItems = { bones: [], rigidBodies: [], joints: [] };
@@ -24,7 +24,7 @@ test("指した範囲を、材質と、動かしているボーンと、近い�
   const { label, detail } = describeMark(model, area) as { label: string; detail: any };
   assert.ok(label.startsWith(model.materials[material].name));
   assert.deepEqual(detail.materials, [{ index: material, name: model.materials[material].name, vertices: vertices.length }]);
-  assert.equal(detail.visibleVertices, vertices.length);
+  assert.equal(detail.paintedVertices, vertices.length);
   assert.ok(detail.weightedTo.length > 0 && detail.nearRigidBodies.length > 0);
 });
 
@@ -43,4 +43,19 @@ test("外したものは、AIに渡す文に書かない", () => {
   assert.equal(focusText({ marks: [], images: 0 }), "");
   const text = focusText({ selection: null, view: { from: "x" }, marks: [{ number: "①", label: "髪" }], images: 1 });
   for (const part of ["何も選択していません", "見ている画面", "①", "view_attachments"]) assert.ok(text.includes(part), part);
+});
+
+test("ブラシ: 離れた所は次の番号、印の上からは同じ番号に足し、消し切ると外れる", () => {
+  const stroke = (vertices: number[], more: Partial<BrushStroke> = {}): BrushStroke => ({ erase: false, first: vertices, vertices, materials: [material], items: noItems, hit: null, passed: [], ...more });
+  const [a, b, c, d] = vertices, one = paint(model, [], stroke([a, b])), two = paint(model, one, stroke([d]));
+  assert.deepEqual(two.map((m) => m.number), [1, 2]);
+  const more = paint(model, two, stroke([b, c]));
+  assert.deepEqual(more.map(({ mark }) => mark.kind === "area" && mark.vertices), [[a, b, c], [d]]);
+  const less = paint(model, more, stroke([a, d], { erase: true }));
+  assert.deepEqual(less.map(({ number, mark }) => [number, mark.kind === "area" && mark.vertices]), [[1, [b, c]]]);
+  const bone: Mark = { kind: "item", target: "bones", index: 2 }, picked = paint(model, less, stroke([], { hit: bone }));
+  assert.equal(picked.length, 2);
+  assert.equal(paint(model, picked, stroke([], { hit: bone })), picked);
+  assert.equal(paint(model, picked, stroke([], { erase: true, passed: [2] })).length, 1);
+  assert.equal(paint(model, one, stroke([])), one);
 });

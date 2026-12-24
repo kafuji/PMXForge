@@ -4,7 +4,7 @@ import {
   itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
-import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Mark, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
@@ -16,7 +16,7 @@ import type { Keymap } from "./keymap.ts";
 import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
 import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
-import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, nextNumber, screenRight } from "./focus.ts";
+import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
@@ -218,7 +218,9 @@ export function startStage(container: HTMLElement): () => void {
   v.onPick = onPick;
   v.onGizmo = onGizmo;
   v.onBox = onBox;
+  v.brushRadius = stored("brush-radius", 40);
   v.onMenu = (event) => {
+    if (state.pointing) { setPointing(false); return; }
     if (!state.model) return;
     // 選んでいないものの上なら、それを選んでからメニューを出す。何もない所では、今の選択のまま
     const hit = v.pick(event.clientX, event.clientY), s = state.selection;
@@ -986,20 +988,24 @@ function setMarks(marks: readonly NumberedMark[]): void {
 /** 提案を試しに表示している間は、番号をそのモデルに合わせる */
 function showMarks(): void { if (state.model) stage.viewport.setMarks(followMarks(state.model, displayedModel()!, state.marks)); }
 
-/** 3Dビューでクリックするか囲んだ所を、印にする。始めている間は、左ボタンで選ばない。 */
+/** 3Dビューで、円形ブラシで塗った所を印にする。始めている間は、左ボタンで選ばない。 */
 export function setPointing(pointing: boolean): void {
+  if (state.pointing) store("brush-radius", Math.round(stage.viewport.brushRadius));
   set({ pointing });
-  stage.viewport.onMark = pointing ? addMark : null;
+  stage.viewport.onBrush = pointing ? onBrush : null;
+  stage.viewport.invalidate();
   if (pointing) showEditor("ai");
 }
-function addMark(mark: Mark | null): void {
-  if (!mark) { toast("モデルの上をクリックするか、囲んでください"); return; }
+function onBrush(stroke: BrushStroke): void {
   if (displayedModel() !== state.model) { toast("変更案を承認するか却下してから、指してください"); return; }
-  const number = nextNumber(state.marks);
-  if (number > maxMarks) { toast(`印は${maxMarks}個までです`); return; }
-  setMarks([...state.marks, { number, mark }]);
-  writeSign(markSign(number));
+  const before = state.marks, marks = paint(state.model!, before, stroke);
+  if (marks === before) { if (!stroke.erase && !stroke.hit) toast("モデルの上を塗ってください"); return; }
+  if (marks.length > before.length && marks.at(-1)!.number > maxMarks) { toast(`印は${maxMarks}個までです`); return; }
+  setMarks(marks);
+  for (const { number } of before) if (!marks.some((m) => m.number === number)) eraseSign(number);
+  if (marks.length > before.length) writeSign(markSign(marks.at(-1)!.number));
 }
+const eraseSign = (number: number) => setDraft(state.draft.replaceAll(markSign(number), ""));
 /** 入力欄のカーソルの所に印の番号を書き、続けて打てるようにする。 */
 function writeSign(sign: string): void {
   const find = () => document.querySelector<HTMLTextAreaElement>(".compose textarea");
@@ -1008,7 +1014,7 @@ function writeSign(sign: string): void {
   requestAnimationFrame(() => { const box = find(); box?.focus(); box?.setSelectionRange(end, end); });
 }
 export function removeMark(number: number): void {
-  setDraft(state.draft.replaceAll(markSign(number), ""));
+  eraseSign(number);
   setMarks(state.marks.filter((m) => m.number !== number));
 }
 export const leaveOut = (what: keyof EditorState["without"]) => set({ without: { ...state.without, [what]: true } });

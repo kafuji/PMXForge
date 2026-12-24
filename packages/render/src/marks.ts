@@ -6,6 +6,14 @@ const css = (rgb: readonly number[]) => `rgb(${rgb.map((v) => Math.round(v * 255
 /** 札の色の上で読める、数字と縁の色 */
 const ink = ([r, g, b]: readonly number[]) => (r * 0.3 + g * 0.59 + b * 0.11 > 0.55 ? "#161616" : "#fff");
 
+type Point = { readonly x: number; readonly y: number };
+/** 点が、線分 a-b から radius 以内にあるか */
+export function nearSegment(p: Point, a: Point, b: Point, radius: number): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
+  const t = length > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
+  return (p.x - a.x - dx * t) ** 2 + (p.y - a.y - dy * t) ** 2 <= radius * radius;
+}
+
 export class MarkBadges {
   readonly root = document.createElement("div");
 

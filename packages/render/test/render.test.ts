@@ -7,6 +7,7 @@ import { decodeDds, decodeTga } from "../src/decode.ts";
 import { Extent } from "../src/extent.ts";
 import { edgeLength } from "../src/model-view.ts";
 import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
+import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
@@ -166,4 +167,12 @@ test("描く範囲: 戦艦から妖精まで、モデルを切らずに詰める
     assert.ok(orbit.distance <= 0.4 && inside.near > 0 && inside.near < orbit.distance * 0.05 && inside.far > 4 * scale, `中 ${orbit.distance} ${inside.near}〜${inside.far}`);
     assert.deepEqual(clipRange(orbit.camera, [front, back], extent.size, { near: 2, far: 1 }), { near: 2, far: 2.001 });
   }
+});
+
+test("ブラシ: 速く動かしても、通った所をすべて塗る", () => {
+  const a = { x: 0, y: 0 }, b = { x: 100, y: 0 };
+  assert.ok(nearSegment({ x: 50, y: 9 }, a, b, 10));
+  assert.ok(!nearSegment({ x: 50, y: 11 }, a, b, 10));
+  assert.ok(!nearSegment({ x: 111, y: 0 }, a, b, 10));
+  assert.ok(nearSegment({ x: 6, y: 8 }, a, a, 10));
 });

@@ -8,8 +8,12 @@ export interface PointerHooks {
   readonly menu: (event: PointerEvent) => void;
   /** 範囲選択の枠。done で確定し、area が null なら取り消し */
   readonly box: (area: BoxArea | null, done: boolean, event: PointerEvent | null) => void;
-  /** 左ボタンを、ギズモの取っ手の上でも選択に使うか（指す操作のあいだ） */
-  readonly pointing: () => boolean;
+  /** 円形ブラシを使っているか。左ボタンで塗り、ホイールで太さを変える */
+  readonly brushing: () => boolean;
+  readonly brush: (phase: "start" | "move" | "end" | "cancel", x: number, y: number, erase: boolean) => void;
+  readonly brushSize: (factor: number) => void;
+  /** カーソルの位置。外に出たら null */
+  readonly hover: (at: { x: number; y: number } | null) => void;
   readonly changed: () => void;
 }
 export interface PointerControl {
@@ -20,7 +24,7 @@ export interface PointerControl {
   dispose(): void;
 }
 
-type Mode = "orbit" | "pan" | "zoom" | "box" | "gizmo" | "none";
+type Mode = "orbit" | "pan" | "zoom" | "box" | "brush" | "gizmo" | "none";
 
 /**
  * 左クリックで選択、左ドラッグで範囲選択。中ドラッグで視点の移動、右ドラッグかAlt+左ドラッグで回転。
@@ -73,7 +77,7 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
     const p = local(event);
     pointers.set(event.pointerId, p);
     element.setPointerCapture(event.pointerId);
-    if (pointers.size > 1) { moved = true; if (mode === "box") hooks.box(null, true, null); mode = "none"; return; }
+    if (pointers.size > 1) { moved = true; if (mode === "box") hooks.box(null, true, null); if (mode === "brush") hooks.brush("cancel", p.x, p.y, false); mode = "none"; return; }
     start = p;
     moved = false;
     button = event.button;
@@ -81,7 +85,8 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
     else if (button === 1) { event.preventDefault(); mode = viewMode(event); }
     else if (button === 2) mode = viewMode(event);
     else if (event.altKey) mode = viewMode(event);
-    else if (!boxNext && !hooks.pointing() && gizmo.grab(p.x, p.y)) { mode = "gizmo"; hooks.changed(); }
+    else if (hooks.brushing()) { mode = "brush"; hooks.brush("start", p.x, p.y, event.shiftKey); hooks.changed(); }
+    else if (!boxNext && gizmo.grab(p.x, p.y)) { mode = "gizmo"; hooks.changed(); }
     else mode = "box";
   }, options);
   // 中ボタンの自動スクロールを止める
@@ -89,8 +94,9 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
 
   element.addEventListener("pointermove", (event) => {
     const last = pointers.get(event.pointerId), next = local(event);
+    hooks.hover(next);
     if (!last) {
-      if (!gizmo.active) setCursor(boxNext || hooks.pointing() ? "crosshair" : gizmo.hover(next.x, next.y) ? "grab" : "");
+      if (!gizmo.active) setCursor(boxNext || hooks.brushing() ? "crosshair" : gizmo.hover(next.x, next.y) ? "grab" : "");
       return;
     }
     const height = element.clientHeight || 1;
@@ -104,6 +110,7 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
       else if (mode === "zoom") camera.zoom(Math.exp(dy * 0.006), 0, 0, height);
       else if (mode === "orbit") camera.orbit(dx, dy, height);
       else if (mode === "gizmo") gizmo.move(next.x, next.y, { ctrl: event.ctrlKey, shift: event.shiftKey });
+      else if (mode === "brush") hooks.brush("move", next.x, next.y, false);
       else if (mode === "box") hooks.box(area(next), false, event);
     } else if (pointers.size === 2) {
       const other = [...pointers].find(([id]) => id !== event.pointerId)![1];
@@ -122,6 +129,7 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
     boxNext = false;
     setCursor("");
     if (finished === "gizmo") { if (cancelled) gizmo.cancel(); else gizmo.commit(); return; }
+    if (finished === "brush") { const p = local(event); hooks.brush(cancelled ? "cancel" : "end", p.x, p.y, false); hooks.changed(); return; }
     if (finished === "box" && moved) { hooks.box(cancelled ? null : area(local(event)), true, event); return; }
     if (cancelled || moved) return;
     if (button === 0) hooks.click(event);
@@ -129,11 +137,13 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
   };
   element.addEventListener("pointerup", (event) => release(event, false), options);
   element.addEventListener("pointercancel", (event) => release(event, true), options);
+  element.addEventListener("pointerleave", () => hooks.hover(null), options);
   element.addEventListener("contextmenu", (event) => event.preventDefault(), options);
   element.addEventListener("wheel", (event) => {
     event.preventDefault();
     const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1);
     // トラックパッドのピンチは ctrlKey 付きの小さな値で届く
+    if (hooks.brushing() && !event.ctrlKey) { hooks.brushSize(pixels < 0 ? 1.1 : 1 / 1.1); return; }
     const factor = Math.exp(Math.max(-240, Math.min(240, pixels)) * (event.ctrlKey ? 0.008 : 0.0016));
     camera.zoom(factor, ...fromCenter(local(event)), element.clientHeight || 1);
     hooks.changed();
@@ -146,6 +156,7 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
       boxNext = false;
       setCursor("");
       if (dragging) { mode = "none"; hooks.box(null, true, null); }
+      if (mode === "brush") { mode = "none"; hooks.brush("cancel", 0, 0, false); return true; }
       if (mode === "gizmo") { mode = "none"; gizmo.cancel(); return true; }
       return waiting || dragging;
     },

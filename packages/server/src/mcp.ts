@@ -107,7 +107,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
 コードは async 関数の本体。return した値が result に、console.log が logs に返る。使えるもの:
 - model: 書き換えてよい写し。例: model.vertices.positions[i*3+1] += 0.1 / model.bones[3].parent = 2 / model.materials.push({ name: "x" })（省いた項目は初期値）
 - apply(commands): 編集コマンドを写しに当てる。要素の削除・並べ替えで、参照している番号も付け替えるときはこれを使う（配列を直接 splice すると、番号は付け替わらない）
-- query(options), validate(), selection（画面の選択）, marks（人間が3Dビューで指した所。marks[1].vertices は①の頂点の番号。点ならいちばん近い1つ、範囲なら画面から見えていたものだけなので、裏側も要るときは材質や位置から広げる）, await texture(番号) → { width, height, data: RGBA } か null
+- query(options), validate(), selection（画面の選択）, marks（人間が3Dビューで指した所。marks[1].vertices は①の頂点の番号。点ならいちばん近い1つ、範囲なら人間がブラシで塗った、見えていたものだけなので、裏側も要るときは材質や位置から広げる）, await texture(番号) → { width, height, data: RGBA } か null
 - pmx: faceRanges(model)（材質ごとの面の範囲）, verticesOfMaterials(model, [材質番号]), sidePairs(model, "bones")（左右の組）, mirrorName など
 データの並びは get_schema の target: "script"。ファイルと通信は使えない。乱数や時刻に頼らず、対象は名前や条件で選ぶ。左右のミラー編集は加わらないので、必要なら両側を書く。`,
     inputSchema: {

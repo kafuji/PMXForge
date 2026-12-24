@@ -1,7 +1,7 @@
 /** 利用者が画面のどこに注目しているかを、AIに渡す言葉と番号に直す。画面にもモデルの状態にも触れない。 */
 import { collectionLabels, faceRanges, followItems, itemName, verticesOfMaterials } from "@pmxforge/core";
 import type { PmxModel, Vec3 } from "@pmxforge/core";
-import type { Look, Mark } from "@pmxforge/render";
+import type { BrushStroke, Look, Mark, MarkItems } from "@pmxforge/render";
 
 export const maxMarks = 20;
 /** 文の中で印を指す文字。①から⑳ */
@@ -21,6 +21,47 @@ export function followMarks(before: PmxModel, after: PmxModel, marks: readonly N
     const follow = (target: keyof typeof mark.items) => followItems(before, after, target, mark.items[target]);
     return [{ number, mark: { ...mark, materials: followItems(before, after, "materials", mark.materials), items: { bones: follow("bones"), rigidBodies: follow("rigidBodies"), joints: follow("joints") } } }];
   });
+}
+
+const targets = ["bones", "rigidBodies", "joints"] as const;
+type AreaMark = Exclude<Mark, { kind: "item" }>;
+const eachTarget = (pick: (target: keyof MarkItems) => readonly number[]): MarkItems => ({ bones: pick("bones"), rigidBodies: pick("rigidBodies"), joints: pick("joints") });
+
+/** 塗った頂点とボーンなどから、印を作り直す。among は、頂点を持ちうる材質。何も残らなければ null */
+function areaMark(model: PmxModel, vertices: readonly number[], items: MarkItems, among: readonly number[]): AreaMark | null {
+  if (vertices.length === 0) return targets.some((t) => items[t].length > 0) ? { kind: "area", materials: [], vertices, anchor: null, items } : null;
+  const chosen = new Set(vertices), ranges = faceRanges(model), { positions } = model.vertices;
+  const materials = [...new Set(among)].filter((m) => { for (let k = ranges[m][0]; k < ranges[m][1]; k++) if (chosen.has(model.indices[k])) return true; return false; }).sort((a, b) => a - b);
+  const center = [0, 1, 2].map((k) => vertices.reduce((sum, v) => sum + positions[v * 3 + k], 0) / vertices.length);
+  let vertex = vertices[0], nearest = Infinity;
+  for (const v of vertices) {
+    const d = Math.hypot(...center.map((c, k) => positions[v * 3 + k] - c));
+    if (d < nearest) { nearest = d; vertex = v; }
+  }
+  return { kind: "area", materials, vertices, anchor: { vertex, offset: [0, 0, 0] }, items };
+}
+
+/** 1筆を印に加える。付いている印の上から塗り始めたら、その印に足し、そうでなければ次の番号の印にする。 */
+export function paint(model: PmxModel, marks: readonly NumberedMark[], stroke: BrushStroke): readonly NumberedMark[] {
+  const { erase, hit, items, passed } = stroke, painted = new Set(stroke.vertices);
+  if (erase) {
+    return marks.flatMap(({ number, mark }): NumberedMark[] => {
+      const under = passed.includes(number);
+      if (mark.kind === "item") return under ? [] : [{ number, mark }];
+      if (mark.kind === "point") return under || painted.has(mark.vertices[0]) ? [] : [{ number, mark }];
+      const vertices = mark.vertices.filter((v) => !painted.has(v)), left = eachTarget((t) => mark.items[t].filter((i) => !items[t].includes(i)));
+      if (vertices.length === mark.vertices.length && targets.every((t) => left[t].length === mark.items[t].length)) return [{ number, mark }];
+      const next = areaMark(model, vertices, left, mark.materials);
+      return next ? [{ number, mark: next }] : [];
+    });
+  }
+  const append = (mark: Mark) => [...marks, { number: nextNumber(marks), mark }];
+  if (hit) return hit.kind === "item" && marks.some(({ mark: m }) => m.kind === "item" && m.target === hit.target && m.index === hit.index) ? marks : append(hit);
+  const start = new Set(stroke.first), base = marks.findLast(({ mark }) => mark.kind !== "item" && mark.vertices.some((v) => start.has(v)));
+  const old = base?.mark as AreaMark | undefined, union = (a: readonly number[], b: readonly number[]) => [...new Set([...a, ...b])];
+  const mark = areaMark(model, union(old?.vertices ?? [], stroke.vertices), eachTarget((t) => union(old?.items[t] ?? [], items[t])), union(old?.materials ?? [], stroke.materials));
+  if (!mark) return marks;
+  return base ? marks.map((m) => (m === base ? { number: base.number, mark } : m)) : append(mark);
 }
 
 // ---- 視点 ----
@@ -93,7 +134,7 @@ export function describeMark(model: PmxModel, mark: Mark): MarkInfo {
   return { label, detail: {
     kind: mark.kind, materials, ...(place ? { place: `材質「${first.name}」の中で${place}（左右はモデル自身の左右）` } : {}),
     ...(at ? { position: vec(at) } : {}),
-    ...(mark.kind === "point" ? { nearestVertex: vertices[0] } : bounds ? { visibleVertices: vertices.length, bounds: { min: vec(bounds.min), max: vec(bounds.max) } } : {}),
+    ...(mark.kind === "point" ? { nearestVertex: vertices[0] } : bounds ? { paintedVertices: vertices.length, bounds: { min: vec(bounds.min), max: vec(bounds.max) } } : {}),
     ...(bones.length > 0 ? { weightedTo: bones } : {}), ...(bodies.length > 0 ? { nearRigidBodies: named("rigidBodies", bodies) } : {}),
     ...(Object.keys(inside).length > 0 ? { insideFrame: inside } : {}),
   } };

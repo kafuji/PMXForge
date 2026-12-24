@@ -87,7 +87,8 @@ function TopBar() {
 function StatusBar() {
   const model = useEditor((s) => s.model), transform = useEditor((s) => s.transform !== null), pointing = useEditor((s) => s.pointing), maximized = useEditor((s) => s.maximized !== null);
   const hints: [string, string][] = transform ? [["左クリック", "確定"], ["右クリック", "取り消し"], ["X Y Z", "軸を固定"], ["数字", "量を指定"]]
-    : [["左", pointing ? "AIに伝える所を指す" : "選択"], ["中", "パン"], ["右", "回転"], ["ホイール", "拡大"], ...(maximized ? keysOf("area.maximize").slice(0, 1).map((k): [string, string] => [showKey(k), "元の大きさに戻す"]) : [])];
+    : pointing ? [["左", "AIに伝える所を塗る"], ["Shift+左", "消す"], ["ホイール", "ブラシの大きさ"], ["右クリック", "終わる"], ["右ドラッグ", "回転"], ["Ctrl+ホイール", "拡大"]]
+    : [["左", "選択"], ["中", "パン"], ["右", "回転"], ["ホイール", "拡大"], ...(maximized ? keysOf("area.maximize").slice(0, 1).map((k): [string, string] => [showKey(k), "元の大きさに戻す"]) : [])];
   return (
     <footer className="status">
       {hints.map(([key, text]) => <span key={key}><b>{key}</b>{text}</span>)}

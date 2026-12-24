@@ -57,7 +57,7 @@ export function ViewArea() {
             <IconButton icon="eye" label={`視点（${keysOf("pie.view").map(showKey).join(" か ")}）`} onClick={(e) => openPie("view", e.clientX, e.clientY, null)} />
           </div>
           {transform ? <div className="banner transform">{transform}</div>
-            : pointing ? <div className="banner">AIに伝える所を、クリックするか囲む（Esc で終わる）</div>
+            : pointing ? <div className="banner">AIに伝える所を塗る（離れた所は次の番号になります）</div>
             : proposal && !proposal.broken && <div className="banner">{previewing ? "AIの変更案を表示中" : "変更前を表示中"}: {proposal.label}</div>}
           <Transport />
         </> : <Welcome />}
