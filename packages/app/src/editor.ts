@@ -4,7 +4,7 @@ import {
   itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
-import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Mark, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
@@ -16,6 +16,8 @@ import type { Keymap } from "./keymap.ts";
 import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
 import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, nextNumber, screenRight } from "./focus.ts";
+import type { Focus, NumberedMark } from "./focus.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
 import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
@@ -53,8 +55,11 @@ export interface Proposal {
   readonly broken: string | null;
 }
 export type ChatMessage =
-  | { readonly id: number; readonly from: "user" | "ai"; readonly text: string; readonly context?: string }
+  | { readonly id: number; readonly from: "user" | "ai"; readonly text: string; readonly context?: string; readonly images?: readonly string[] }
   | { readonly id: number; readonly from: "event"; readonly text: string };
+
+export interface Shot { readonly id: number; readonly url: string; readonly blob: Blob }
+const nothingWithout = { selection: false, view: false };
 
 export interface EditorState {
   readonly model: PmxModel | null;
@@ -111,6 +116,16 @@ export interface EditorState {
   readonly chat: readonly ChatMessage[];
   /** AIへの依頼の書きかけ */
   readonly draft: string;
+  /** 3Dビューで、AIに伝える所を指しているあいだ */
+  readonly pointing: boolean;
+  /** 次の依頼に添える、指した所 */
+  readonly marks: readonly NumberedMark[];
+  /** 次の依頼に添える、画面の画像 */
+  readonly shots: readonly Shot[];
+  /** 次の依頼に添えないもの */
+  readonly without: { readonly selection: boolean; readonly view: boolean };
+  /** どちらから見ているか */
+  readonly looking: string;
   readonly aiBusy: string | null;
   /** MCPでつないだAIが、依頼を受け取りに来たことがあるか */
   readonly outsideAi: boolean;
@@ -158,7 +173,7 @@ let state: EditorState = {
   shading: "material",
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
-  proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", aiBusy: null, outsideAi: false,
+  proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, loading: null, toast: null, update: null, about: false,
   clip: null, theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
@@ -212,6 +227,7 @@ export function startStage(container: HTMLElement): () => void {
   };
   v.onTransform = (transform) => set({ transform });
   v.onViewState = (view) => set({ view });
+  v.onLook = (look) => { const looking = lookWords(look); if (looking !== state.looking) set({ looking }); };
   v.setGizmo(state.gizmo, state.gizmoSpace);
   v.setShading(state.shading);
   for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
@@ -309,6 +325,8 @@ async function loadModel(name: string, read: () => Promise<{ bytes: Uint8Array; 
     if (doc?.model !== before && !await mayDiscard()) return false;
     if (id !== opening) return false;
     settleProposal("rejected", "別のモデルが開かれました");
+    dropAttachments();
+    current = null;
     doc = new PmxDocument(model, restored ? null : model);
     doc.subscribe(onDocumentChange);
     set({
@@ -466,6 +484,8 @@ function onDocumentChange(): void {
     model, dirty: doc.dirty, revision: state.revision + 1, report: null, toast: state.toast?.action ? null : state.toast,
     selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden),
   });
+  if (state.marks.length > 0) set({ marks: followMarks(before, model, state.marks) });
+  if (current) current = { ...current, marks: followMarks(before, model, current.marks) };
   if (state.proposal) refreshProposal();
   syncStage();
   syncWatch();
@@ -490,6 +510,7 @@ function syncStage(): void {
   stage.show(model);
   showHidden(hideTargets);
   showSelection();
+  showMarks();
 }
 /** 提案を試しに表示している間は、番号をそのモデルに合わせる */
 function showHidden(targets: readonly PickTarget[]): void {
@@ -631,7 +652,7 @@ const inOrder = (indices: Iterable<number>) => [...new Set(indices)].sort((a, b)
 export function setSelection(target: EditTarget, indices: Iterable<number>): void {
   commitInput();
   const selection = { target, indices: inOrder(indices) };
-  set({ selection, ...onTab(target), overlays: overlaysFor(target) });
+  set({ selection, ...onTab(target), overlays: overlaysFor(target), without: { ...state.without, selection: false } });
   showSelection();
 }
 export function selectTextures(indices: Iterable<number>): void {
@@ -956,7 +977,89 @@ export function draftFix(problems: readonly string[]): void {
   focusAi();
 }
 
-interface Request { id: string; text: string; selection: unknown }
+// ---- 依頼に添えるもの（選択、視点、指した所、画像） ----
+
+function setMarks(marks: readonly NumberedMark[]): void {
+  set({ marks });
+  showMarks();
+}
+/** 提案を試しに表示している間は、番号をそのモデルに合わせる */
+function showMarks(): void { if (state.model) stage.viewport.setMarks(followMarks(state.model, displayedModel()!, state.marks)); }
+
+/** 3Dビューでクリックするか囲んだ所を、印にする。始めている間は、左ボタンで選ばない。 */
+export function setPointing(pointing: boolean): void {
+  set({ pointing });
+  stage.viewport.onMark = pointing ? addMark : null;
+  if (pointing) showEditor("ai");
+}
+function addMark(mark: Mark | null): void {
+  if (!mark) { toast("モデルの上をクリックするか、囲んでください"); return; }
+  if (displayedModel() !== state.model) { toast("変更案を承認するか却下してから、指してください"); return; }
+  const number = nextNumber(state.marks);
+  if (number > maxMarks) { toast(`印は${maxMarks}個までです`); return; }
+  setMarks([...state.marks, { number, mark }]);
+  writeSign(markSign(number));
+}
+/** 入力欄のカーソルの所に印の番号を書き、続けて打てるようにする。 */
+function writeSign(sign: string): void {
+  const find = () => document.querySelector<HTMLTextAreaElement>(".compose textarea");
+  const at = find()?.selectionEnd ?? state.draft.length, end = at + sign.length;
+  setDraft(state.draft.slice(0, at) + sign + state.draft.slice(at));
+  requestAnimationFrame(() => { const box = find(); box?.focus(); box?.setSelectionRange(end, end); });
+}
+export function removeMark(number: number): void {
+  setDraft(state.draft.replaceAll(markSign(number), ""));
+  setMarks(state.marks.filter((m) => m.number !== number));
+}
+export const leaveOut = (what: keyof EditorState["without"]) => set({ without: { ...state.without, [what]: true } });
+
+const maxShots = 4;
+/** 今の画面を、指した所の印ごと画像にして添える。 */
+export async function attachShot(): Promise<void> {
+  const { source } = state;
+  if (state.shots.length >= maxShots) throw new Error(`画像は${maxShots}枚までです`);
+  const { clientWidth, clientHeight } = stage.viewport.canvas, scale = Math.min(2, 1280 / Math.max(clientWidth, clientHeight));
+  const blob = await stage.viewport.screenshot({ width: clientWidth * scale, height: clientHeight * scale, overlays: true, marks: true });
+  if (state.source === source) set({ shots: [...state.shots, { id: ++serial, url: URL.createObjectURL(blob), blob }] });
+}
+export function removeShot(id: number): void {
+  const shot = state.shots.find((s) => s.id === id);
+  if (shot) URL.revokeObjectURL(shot.url);
+  set({ shots: state.shots.filter((s) => s.id !== id) });
+}
+function dropAttachments(): void {
+  setPointing(false);
+  setMarks([]);
+  for (const { id } of state.shots) removeShot(id);
+  set({ without: nothingWithout });
+}
+
+function viewContext(): unknown {
+  const { model, hidden, shading, motion, motionOn, physics, view } = state, { look } = stage.viewport;
+  if (!model) return null;
+  const vec = (v: readonly number[]) => v.map((x) => Math.round(x * 100) / 100), seen = stage.viewport.visibleMaterials();
+  return {
+    from: state.looking, screenRight: screenRight(look), camera: vec(look.position), lookAt: vec(look.target), projection: view.orthographic ? "平行投影" : "透視投影",
+    visibleMaterials: seen.slice(0, 15).map(({ index, share }) => ({ index, name: model.materials[index].name, share: Math.round(share * 100) / 100 })),
+    ...(seen.length > 15 ? { otherVisibleMaterials: seen.length - 15 } : {}),
+    ...(hidden.materials.size > 0 ? { hiddenByUser: [...hidden.materials].slice(0, 30).map((index) => ({ index, name: model.materials[index].name })) } : {}),
+    ...(shading === "material" ? {} : { shading }),
+    pose: motion && motionOn ? `モーション「${motion.name}」の ${stage.time.toFixed(1)}秒` : physics ? "初期姿勢（物理は動作中）" : "初期姿勢",
+  };
+}
+
+interface Request { readonly id: string; readonly text: string; readonly selection: unknown; readonly view: unknown; readonly marks: readonly NumberedMark[]; readonly shots: readonly Blob[] }
+/** AIがいま取り組んでいる依頼。スクリプトや画像の道具が、ここから読む */
+let current: Request | null = null;
+const working = (): Request | null => (state.aiBusy !== null ? current : null);
+/** AIに見せる、指した所と画像。依頼の途中ならその依頼のもの、そうでなければ画面で用意しているもの */
+const attached = () => { const now = working(); return { marks: now?.marks ?? state.marks, shots: now?.shots ?? state.shots.map((s) => s.blob) }; };
+const describeMarks = (marks: readonly NumberedMark[]): Focus["marks"] =>
+  marks.map(({ number, mark }) => { const { label, detail } = describeMark(state.model!, mark); return { number: markSign(number), label, ...detail }; });
+/** 指した所と画像を、AIに渡す形にする */
+const focusOf = ({ selection, view, marks, shots }: Request): Focus => ({ selection, view, marks: describeMarks(marks), images: shots.length });
+const forOutside = (r: Request) => ({ id: r.id, text: r.text, ...focusOf(r) });
+
 const requests: Request[] = [];
 let requestWaiter: ((r: Request) => void) | null = null;
 let assistantSession: string | undefined, assistantAbort: AbortController | null = null;
@@ -990,11 +1093,20 @@ export function answerPermission(allow: boolean): void {
 
 /** 外部のAIが待ち受けていれば渡し、いなければ選んだエージェントを動かす。 */
 export async function askAi(text: string): Promise<void> {
-  const { summary, selection } = selectionContext();
-  const request = { id: String(++serial), text, selection };
-  addChat({ from: "user", text, context: summary });
+  const { summary, selection } = selectionContext(), { without, marks, shots, looking, model } = state;
+  const request: Request = {
+    id: String(++serial), text, selection: without.selection ? undefined : selection, view: without.view ? undefined : viewContext(), marks, shots: shots.map((s) => s.blob),
+  };
+  addChat({
+    from: "user", text, images: shots.map((s) => s.url),
+    context: [without.selection ? "" : summary, without.view ? "" : looking, ...marks.map((m) => `${markSign(m.number)} ${describeMark(model!, m.mark).label}`)].filter(Boolean).join("、"),
+  });
+  // 画像のURLは、会話の欄で使い続ける
+  set({ shots: [] });
+  dropAttachments();
   if (requestWaiter) {
     set({ aiBusy: "作業中" });
+    current = request;
     requestWaiter(request);
     return;
   }
@@ -1005,11 +1117,12 @@ export async function askAi(text: string): Promise<void> {
     return;
   }
   const abort = assistantAbort = new AbortController();
+  current = request;
   set({ aiBusy: "考えています" });
   try {
     await runAssistant({
       agent: agent.id, text, sessionId: assistantSession,
-      context: selection ? `画面で選択中: ${JSON.stringify(selection)}` : "画面では何も選択していません。",
+      context: focusText(focusOf(request)),
     }, abort.signal, (e) => {
       if (e.type === "session") assistantSession = e.id;
       if (e.type === "text") addChat({ from: "ai", text: e.text });
@@ -1030,7 +1143,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", view_texture: "テクスチャを見ています", test_physics: "物理を試しています", validate_model: "検証しています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1092,15 +1205,16 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "runScript": return remoteScript(p, signal);
     case "texture": return remoteTexture(p);
+    case "attachments": return { images: await Promise.all(attached().shots.map(toBase64)) };
     case "waitForRequest": {
       set({ aiBusy: null, outsideAi: true });
       const queued = requests.shift();
-      if (queued) { set({ aiBusy: "作業中" }); return { request: queued }; }
+      if (queued) { current = queued; set({ aiBusy: "作業中" }); return { request: forOutside(queued) }; }
       const request = await wait<Request | null>(p.timeoutMs ?? 30000, signal, null, (finish) => {
         requestWaiter = finish;
         return () => { if (requestWaiter === finish) requestWaiter = null; };
       });
-      return { request };
+      return { request: request && forOutside(request) };
     }
     case "replyRequest":
       addChat({ from: "ai", text: String(p.text) });
@@ -1120,7 +1234,8 @@ async function toBase64(blob: Blob): Promise<{ mimeType: string; base64: string 
 /** スクリプトをモデルの写しに対して動かし、変わった所があれば提案にする。 */
 async function remoteScript(p: { code: string; label?: string; reason?: string; dryRun?: boolean; timeoutMs?: number }, signal: AbortSignal): Promise<unknown> {
   const model = needModel(), { source } = state;
-  const { draft, result, logs } = await runScript({ code: String(p.code), model, selection: selectionContext().selection }, (path) => source!.load(path), Math.min(p.timeoutMs ?? 60_000, 110_000), signal);
+  const marks = Object.fromEntries(attached().marks.map(({ number, mark }) => [number, { ...describeMark(model, mark).detail, vertices: mark.kind === "item" ? [] : [...mark.vertices] }]));
+  const { draft, result, logs } = await runScript({ code: String(p.code), model, selection: remoteSelection(), marks }, (path) => source!.load(path), Math.min(p.timeoutMs ?? 60_000, 110_000), signal);
   const output = { result, ...(logs ? { logs } : {}) }, command = replaceWith(model, draft);
   if (!command) return { ...output, status: "unchanged" };
   const problems = newProblems(model, command.to).filter((x) => x.severity !== "info").slice(0, 20).map((x) => `${x.target} ${x.index}: ${x.message}`);
@@ -1142,14 +1257,18 @@ async function remoteTexture(p: { index: number; maxSize?: number }): Promise<un
   return { path, width, height, ...await toBase64(await canvas.convertToBlob({ type: "image/png" })) };
 }
 
+/** 利用者が依頼から外した選択は、AIに見せない */
+const hidesSelection = () => { const now = working(); return now !== null && now.selection === undefined; };
+const remoteSelection = () => (hidesSelection() ? null : selectionContext().selection);
 function remoteState(): unknown {
-  const { model, source, dirty, revision, selection, proposal } = state;
+  const { model, source, dirty, revision, proposal } = state, selection = hidesSelection() ? null : state.selection, { marks, shots } = attached(), now = working();
   return {
     path: source?.path ?? null, name: model?.info.name ?? null, dirty, revision,
     counts: model && { vertices: model.vertices.count, faces: model.indices.length / 3, ...Object.fromEntries(collections.map((c) => [c, getCollection(model, c).length])) },
     selection: selection && model && {
       ...selection, names: selection.indices.slice(0, 50).map((i) => itemName(selection.target, getCollection(model, selection.target)[i])),
     },
+    ...(model ? { view: now ? now.view : viewContext(), marks: describeMarks(marks), attachedImages: shots.length } : {}),
     mirrorEditing: state.mirror,
     pendingProposal: proposal && { id: proposal.id, label: proposal.label },
     history: doc?.history.slice(-10).map((h) => ({ label: h.label, author: h.author })) ?? [],

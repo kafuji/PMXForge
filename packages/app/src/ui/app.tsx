@@ -2,7 +2,7 @@ import { collectionLabels, collections } from "@pmxforge/core";
 import { useEffect, useState } from "react";
 import { command, commandForKey, keysOf, runCommand, withKey } from "../commands.ts";
 import {
-  attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, stage, undo, useEditor,
+  attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, setPointing, stage, undo, useEditor,
 } from "../editor.ts";
 import { readCsv } from "../csv.ts";
 import { collectDropped, desktop } from "../server.ts";
@@ -85,9 +85,9 @@ function TopBar() {
 }
 
 function StatusBar() {
-  const model = useEditor((s) => s.model), transform = useEditor((s) => s.transform !== null), maximized = useEditor((s) => s.maximized !== null);
+  const model = useEditor((s) => s.model), transform = useEditor((s) => s.transform !== null), pointing = useEditor((s) => s.pointing), maximized = useEditor((s) => s.maximized !== null);
   const hints: [string, string][] = transform ? [["左クリック", "確定"], ["右クリック", "取り消し"], ["X Y Z", "軸を固定"], ["数字", "量を指定"]]
-    : [["左", "選択"], ["中", "パン"], ["右", "回転"], ["ホイール", "拡大"], ...(maximized ? keysOf("area.maximize").slice(0, 1).map((k): [string, string] => [showKey(k), "元の大きさに戻す"]) : [])];
+    : [["左", pointing ? "AIに伝える所を指す" : "選択"], ["中", "パン"], ["右", "回転"], ["ホイール", "拡大"], ...(maximized ? keysOf("area.maximize").slice(0, 1).map((k): [string, string] => [showKey(k), "元の大きさに戻す"]) : [])];
   return (
     <footer className="status">
       {hints.map(([key, text]) => <span key={key}><b>{key}</b>{text}</span>)}
@@ -123,6 +123,7 @@ function useShortcuts(): void {
           return;
         }
       }
+      if (e.key === "Escape" && getState().pointing) { e.preventDefault(); setPointing(false); return; }
       const el = e.target as HTMLElement, key = keyName(e);
       const typing = el.matches("input:not([type=range]):not([type=color]), textarea, select"), c = commandForKey(key);
       // 文字を入力しているあいだは、保存など、文字にならないものだけを受け付ける

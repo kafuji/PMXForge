@@ -5,7 +5,7 @@ import type { GizmoMode, Overlay, PickTarget, Shading, TransformKind, ViewName }
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
-  isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel,
+  isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, setPointing,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, PieName } from "./editor.ts";
 import { copyItems, importCsv, paste } from "./csv.ts";
@@ -239,6 +239,8 @@ export const commands: readonly Command[] = [
     showEditor("ai");
     requestAnimationFrame(() => document.querySelector<HTMLElement>(".compose textarea")?.focus());
   } },
+  { id: "ai.point", label: "AIに伝える所を指す", icon: "pin", keys: ["c"], enabled: has, checked: () => getState().pointing, run: () => setPointing(!getState().pointing) },
+  { id: "ai.shot", label: "AIへの依頼に、今の画面の画像を添える", icon: "camera", enabled: has, run: () => { showEditor("ai"); return attempt(attachShot); } },
   { id: "texture.reload", label: "テクスチャを読み直す", icon: "reset", enabled: has, run: () => attempt(reloadTextures) },
   { id: "texture.watch", label: "テクスチャの更新を監視", icon: "eye", enabled: () => getState().source?.watch != null, checked: () => getState().watching, run: () => setWatching(!getState().watching) },
   { id: "view.clip", label: "描く範囲（クリップ）…", icon: "view", enabled: has, run: () => setPreferences("view") },

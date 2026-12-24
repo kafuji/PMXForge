@@ -15,7 +15,7 @@ import { callEditor, env } from "./session.ts";
 const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見ている編集画面で一緒に編集するためのツール。モデルの正本は画面側にあり、人間も同時に編集する。
 
 進め方:
-1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。
+1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。「ここ」「①」は marks（人間が3Dビューで指した所。材質、位置、近いボーンや剛体が入っている）を、「右側」「手前」は view（人間が見ている向き）を手がかりにする。attachedImages が1以上なら、view_attachments で画像を見る。
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
 3. 変更する。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
 4. 見た目の変更は screenshot、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
@@ -68,7 +68,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   });
 
   server.registerTool("get_state", {
-    description: "開いているモデルのパス、要素数、未保存か、人間が選択中の要素、承認待ちの提案、最近の編集履歴を返す。作業の最初に呼ぶ。mirrorEditing が true の間は、左右の片側だけを変える提案にも、反対側への同じ変更が自動で加わる（両側を書けば、そのまま使う）。",
+    description: "開いているモデルのパス、要素数、未保存か、人間が選択中の要素、承認待ちの提案、最近の編集履歴、人間が見ている向き（view）、人間が指した所（marks）、添えた画像の数を返す。作業の最初に呼ぶ。mirrorEditing が true の間は、左右の片側だけを変える提案にも、反対側への同じ変更が自動で加わる（両側を書けば、そのまま使う）。",
     annotations: { readOnlyHint: true },
   }, async (extra) => text(await callEditor("getState", {}, extra.signal)));
 
@@ -107,7 +107,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
 コードは async 関数の本体。return した値が result に、console.log が logs に返る。使えるもの:
 - model: 書き換えてよい写し。例: model.vertices.positions[i*3+1] += 0.1 / model.bones[3].parent = 2 / model.materials.push({ name: "x" })（省いた項目は初期値）
 - apply(commands): 編集コマンドを写しに当てる。要素の削除・並べ替えで、参照している番号も付け替えるときはこれを使う（配列を直接 splice すると、番号は付け替わらない）
-- query(options), validate(), selection（画面の選択）, await texture(番号) → { width, height, data: RGBA } か null
+- query(options), validate(), selection（画面の選択）, marks（人間が3Dビューで指した所。marks[1].vertices は①の頂点の番号。点ならいちばん近い1つ、範囲なら画面から見えていたものだけなので、裏側も要るときは材質や位置から広げる）, await texture(番号) → { width, height, data: RGBA } か null
 - pmx: faceRanges(model)（材質ごとの面の範囲）, verticesOfMaterials(model, [材質番号]), sidePairs(model, "bones")（左右の組）, mirrorName など
 データの並びは get_schema の target: "script"。ファイルと通信は使えない。乱数や時刻に頼らず、対象は名前や条件で選ぶ。左右のミラー編集は加わらないので、必要なら両側を書く。`,
     inputSchema: {
@@ -133,6 +133,15 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   }, async (args, extra) => {
     const { base64, mimeType, ...about } = await callEditor("texture", args, extra.signal);
     return { content: [{ type: "text", text: JSON.stringify(about) }, { type: "image", data: base64, mimeType }] };
+  });
+
+  server.registerTool("view_attachments", {
+    description: "人間が依頼に添えた、画面の画像を返す。番号の札は、marks の①②と同じ所を指す。",
+    annotations: { readOnlyHint: true },
+  }, async (extra) => {
+    const { images } = await callEditor("attachments", {}, extra.signal) as { images: { base64: string; mimeType: string }[] };
+    if (images.length === 0) return text("添えた画像はありません");
+    return { content: images.map(({ base64, mimeType }) => ({ type: "image" as const, data: base64, mimeType })) };
   });
 
   server.registerTool("wait_for_decision", {
@@ -194,7 +203,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   }, async ({ path }, extra) => text(await callEditor("save", path === undefined ? {} : { path: resolve(path) }, extra.signal)));
 
   if (!panel) server.registerTool("wait_for_user_request", {
-    description: "人間が編集画面に書いた依頼を待つ。request が null なら時間切れなので、続けるならもう一度呼ぶ。受け取ったら作業し、同じ id で reply_to_user を呼ぶ。",
+    description: "人間が編集画面に書いた依頼を待つ。request が null なら時間切れなので、続けるならもう一度呼ぶ。受け取ったら作業し、同じ id で reply_to_user を呼ぶ。marks は依頼の文の①②が指す所。images が1以上なら view_attachments で見る。",
     inputSchema: { waitSeconds: waitSeconds(50) },
   }, async ({ waitSeconds: wait }, extra) => text(await callEditor("waitForRequest", { timeoutMs: wait * 1000 }, extra.signal)));
 

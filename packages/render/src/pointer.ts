@@ -8,6 +8,8 @@ export interface PointerHooks {
   readonly menu: (event: PointerEvent) => void;
   /** 範囲選択の枠。done で確定し、area が null なら取り消し */
   readonly box: (area: BoxArea | null, done: boolean, event: PointerEvent | null) => void;
+  /** 左ボタンを、ギズモの取っ手の上でも選択に使うか（指す操作のあいだ） */
+  readonly pointing: () => boolean;
   readonly changed: () => void;
 }
 export interface PointerControl {
@@ -79,7 +81,7 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
     else if (button === 1) { event.preventDefault(); mode = viewMode(event); }
     else if (button === 2) mode = viewMode(event);
     else if (event.altKey) mode = viewMode(event);
-    else if (!boxNext && gizmo.grab(p.x, p.y)) { mode = "gizmo"; hooks.changed(); }
+    else if (!boxNext && !hooks.pointing() && gizmo.grab(p.x, p.y)) { mode = "gizmo"; hooks.changed(); }
     else mode = "box";
   }, options);
   // 中ボタンの自動スクロールを止める
@@ -88,7 +90,7 @@ export function attachPointer(element: HTMLElement, camera: OrbitCamera, gizmo: 
   element.addEventListener("pointermove", (event) => {
     const last = pointers.get(event.pointerId), next = local(event);
     if (!last) {
-      if (!gizmo.active) setCursor(boxNext ? "crosshair" : gizmo.hover(next.x, next.y) ? "grab" : "");
+      if (!gizmo.active) setCursor(boxNext || hooks.pointing() ? "crosshair" : gizmo.hover(next.x, next.y) ? "grab" : "");
       return;
     }
     const height = element.clientHeight || 1;

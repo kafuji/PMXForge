@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { faceRanges } from "@pmxforge/core";
 import type { PmxModel, PmxVertices } from "@pmxforge/core";
 import {
-  MaterialSlot, edgeFragment, edgeVertex, flatFragment, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
+  MaterialSlot, edgeFragment, edgeVertex, flatFragment, markVertex, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
 } from "./shaders.ts";
 import type { Theme } from "./theme.ts";
 import { TextureStore, createSharedToons } from "./textures.ts";
@@ -35,6 +35,9 @@ export class ModelView {
   private readonly pick: THREE.Mesh;
   private readonly wire: THREE.Mesh;
   private readonly normals: THREE.LineSegments;
+  /** 指した範囲の頂点。頂点の配列は geometry と共有し、番号だけを別に持つ */
+  private readonly marks: THREE.Points;
+  private marked: readonly number[] = [];
   private readonly hidden = new Set<number>();
   private shading: Shading = "material";
   private wireOverlay = false;
@@ -57,6 +60,7 @@ export class ModelView {
   private readonly wireColor = { value: new THREE.Vector4() };
   private readonly hiddenMaterial = new THREE.RawShaderMaterial({ visible: false });
   private readonly normalMaterial: THREE.RawShaderMaterial;
+  private readonly markMaterial: THREE.RawShaderMaterial;
 
   constructor(anisotropy: number, invalidate: () => void) {
     this.textures = new TextureStore(anisotropy, () => { this.texturesDirty = true; invalidate(); });
@@ -77,18 +81,23 @@ export class ModelView {
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
       side: THREE.DoubleSide, uniforms: { bones: this.boneTexture, resolution: this.shared.resolution, color: { value: new THREE.Vector4() } },
     });
+    this.markMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: markVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
+      uniforms: { bones: this.boneTexture, resolution: this.shared.resolution, color: { value: new THREE.Vector4() } },
+    });
 
     this.main = new THREE.Mesh(this.geometry, []);
     this.edge = new THREE.Mesh(this.geometry, []);
     this.wire = new THREE.Mesh(this.geometry, []);
     this.pick = new THREE.Mesh(this.geometry, []);
     this.normals = new THREE.LineSegments(new THREE.BufferGeometry(), this.normalMaterial);
-    [this.main, this.edge, this.wire, this.normals].forEach((object, i) => { object.renderOrder = i; });
-    for (const object of [this.main, this.edge, this.wire, this.normals, this.pick]) object.frustumCulled = false;
-    this.wire.visible = this.normals.visible = false;
+    this.marks = new THREE.Points(new THREE.BufferGeometry(), this.markMaterial);
+    [this.main, this.edge, this.wire, this.normals, this.marks].forEach((object, i) => { object.renderOrder = i; });
+    for (const object of [this.main, this.edge, this.wire, this.normals, this.marks, this.pick]) object.frustumCulled = false;
+    this.wire.visible = this.normals.visible = this.marks.visible = false;
     // PMXは左手系なので、ここだけでZを反転する
     this.root.scale.z = this.pickRoot.scale.z = -1;
-    this.root.add(this.main, this.edge, this.wire, this.normals);
+    this.root.add(this.main, this.edge, this.wire, this.normals, this.marks);
     this.pickRoot.add(this.pick);
     this.root.visible = this.pickRoot.visible = false;
   }
@@ -98,6 +107,7 @@ export class ModelView {
     this.shared.ghost.value.set(...theme.ghost);
     this.wireColor.value.set(...theme.wire, theme.wireAlpha);
     this.normalMaterial.uniforms.color.value.set(...theme.normal, 0.7);
+    this.markMaterial.uniforms.color.value.set(...theme.mark, 0.9);
   }
 
   setTarget(width: number, height: number): void {
@@ -205,6 +215,29 @@ export class ModelView {
     this.shared.highlightGain.value = gain;
   }
 
+  setMarked(vertices: readonly number[]): void {
+    this.marked = vertices;
+    this.buildMarks();
+  }
+  private buildMarks(): void {
+    const geometry = this.marks.geometry, count = this.model?.vertices.count ?? 0;
+    // 頂点の配列は本体と共有しているので、外してから捨てる
+    for (const name of Object.keys(geometry.attributes)) geometry.deleteAttribute(name);
+    geometry.dispose();
+    const indices = this.marked.filter((v) => v < count);
+    this.marks.geometry = new THREE.BufferGeometry();
+    this.marks.visible = indices.length > 0;
+    if (indices.length === 0) return;
+    for (const [name, attribute] of Object.entries(this.geometry.attributes)) this.marks.geometry.setAttribute(name, attribute);
+    this.marks.geometry.setIndex(indices);
+  }
+  /** 印の点を出さずに描く */
+  withoutMarks(draw: () => void): void {
+    const before = this.marks.visible;
+    this.marks.visible = false;
+    try { draw(); } finally { this.marks.visible = before; }
+  }
+
   /** 線の補助表示の有無を一時的に変えて描く */
   withLines(visible: boolean, draw: () => void): void {
     const before = [this.wire.visible, this.normals.visible];
@@ -234,35 +267,40 @@ export class ModelView {
     return gain > 0;
   }
 
+  /** 今の姿勢での頂点の位置（PMX座標）。壊れた頂点なら null。SDEFも、ふつうのウェイトで計算する */
+  skinned(v: number, out: THREE.Vector3): THREE.Vector3 | null {
+    const { boneIndices, boneWeights } = this.model!.vertices, { skinMatrices, morphedPositions } = this.runtime!;
+    const boneCount = skinMatrices.length / 16;
+    const px = morphedPositions[v * 3], py = morphedPositions[v * 3 + 1], pz = morphedPositions[v * 3 + 2];
+    let x = 0, y = 0, z = 0, total = 0;
+    for (let b = v * 4; b < v * 4 + 4; b++) {
+      const w = boneWeights[b];
+      if (!w) continue;
+      total += w;
+      const bone = boneIndices[b];
+      if (bone < 0 || bone >= boneCount) { x += px * w; y += py * w; z += pz * w; continue; }
+      const m = bone * 16;
+      x += w * (skinMatrices[m] * px + skinMatrices[m + 4] * py + skinMatrices[m + 8] * pz + skinMatrices[m + 12]);
+      y += w * (skinMatrices[m + 1] * px + skinMatrices[m + 5] * py + skinMatrices[m + 9] * pz + skinMatrices[m + 13]);
+      z += w * (skinMatrices[m + 2] * px + skinMatrices[m + 6] * py + skinMatrices[m + 10] * pz + skinMatrices[m + 14]);
+    }
+    return total && Number.isFinite(x + y + z) ? out.set(x, y, z) : null;
+  }
+
   /** PMX座標での範囲。indices を渡せばその材質だけ、なければ見えている材質すべて */
   bounds(indices: readonly number[] | null, box: THREE.Box3): THREE.Box3 {
     box.makeEmpty();
     const { runtime, model } = this;
     if (!runtime || !model) return box;
     const wanted = indices ? new Set(indices) : null;
-    const { boneIndices, boneWeights, count } = model.vertices;
-    const { skinMatrices, morphedPositions } = runtime;
-    const boneCount = skinMatrices.length / 16;
+    const { count } = model.vertices;
     const point = new THREE.Vector3();
     faceRanges(model).forEach(([start, end], i) => {
       if (wanted ? !wanted.has(i) : !this.isDrawn(i)) return;
       for (let k = start; k < end; k++) {
         const v = model.indices[k];
         if (v >= count) continue;
-        const px = morphedPositions[v * 3], py = morphedPositions[v * 3 + 1], pz = morphedPositions[v * 3 + 2];
-        let x = 0, y = 0, z = 0, total = 0;
-        for (let b = v * 4; b < v * 4 + 4; b++) {
-          const w = boneWeights[b];
-          if (!w) continue;
-          total += w;
-          const bone = boneIndices[b];
-          if (bone < 0 || bone >= boneCount) { x += px * w; y += py * w; z += pz * w; continue; }
-          const m = bone * 16;
-          x += w * (skinMatrices[m] * px + skinMatrices[m + 4] * py + skinMatrices[m + 8] * pz + skinMatrices[m + 12]);
-          y += w * (skinMatrices[m + 1] * px + skinMatrices[m + 5] * py + skinMatrices[m + 9] * pz + skinMatrices[m + 13]);
-          z += w * (skinMatrices[m + 2] * px + skinMatrices[m + 6] * py + skinMatrices[m + 10] * pz + skinMatrices[m + 14]);
-        }
-        if (total && Number.isFinite(x + y + z)) box.expandByPoint(point.set(x, y, z));
+        if (this.skinned(v, point)) box.expandByPoint(point);
       }
     });
     if (box.isEmpty() && !wanted && model.materials.length && this.hidden.size) {
@@ -275,8 +313,9 @@ export class ModelView {
     this.textures.clear();
     this.geometry.dispose();
     this.normals.geometry.dispose();
+    this.setMarked([]);
     for (const set of this.sets) disposeSet(set);
-    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.normalMaterial]) item.dispose();
+    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.normalMaterial, this.markMaterial]) item.dispose();
   }
 
   private isDrawn(index: number): boolean {
@@ -300,6 +339,7 @@ export class ModelView {
     this.updateTextures();
     if (model && this.runtime) this.updateMaterialValues();
     if (this.normals.visible) this.buildNormals();
+    this.buildMarks();
   }
 
   private updateGroups(): void {

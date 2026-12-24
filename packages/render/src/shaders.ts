@@ -286,21 +286,26 @@ void main() {
 export const pickVertex = skinning + /* glsl */`
 in vec2 uv;
 out vec2 vUv;
+out float vDepth;
 void main() {
   vec3 p, n;
   skin(p, n);
   vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  vec4 view = modelViewMatrix * vec4(p, 1.0);
+  vDepth = -view.z;
+  gl_Position = projectionMatrix * view;
 }`;
 
+/** 材質の番号（1から）と、カメラからの奥行きを、小数の画像に書く */
 export const pickFragment = materialHeader + /* glsl */`
 uniform float id;
 in vec2 vUv;
+in float vDepth;
 out vec4 result;
 void main() {
   float a = hasTexture ? diffuse.a * texture(map, vUv).a : diffuse.a;
   if (a < 0.1 && diffuse.a > 0.1) discard;
-  result = vec4(mod(id, 256.0), mod(floor(id / 256.0), 256.0), floor(id / 65536.0), 255.0) / 255.0;
+  result = vec4(id, vDepth, 0.0, 1.0);
 }`;
 
 /** 面の上に描く線が面に埋もれないよう、深度だけを画面の数画素分だけ手前に寄せる */
@@ -342,6 +347,16 @@ void main() {
   vec4 root = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   float unit = projectionMatrix[1][1] * resolution.y * 0.5 / max(root.w, 1e-4);
   gl_Position = closer(modelViewMatrix * vec4(p + n * end * min(0.3, 24.0 / unit), 1.0));
+}`;
+
+/** 指した範囲の頂点に打つ点 */
+export const markVertex = skinning + closer + /* glsl */`
+uniform vec2 resolution;
+void main() {
+  vec3 p, n;
+  skin(p, n);
+  gl_Position = closer(modelViewMatrix * vec4(p, 1.0));
+  gl_PointSize = max(3.0, resolution.y / 200.0);
 }`;
 
 export const wireFragment = /* glsl */`

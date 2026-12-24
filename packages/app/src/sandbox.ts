@@ -6,7 +6,7 @@
 import * as pmx from "@pmxforge/core";
 import type { Command, PmxModel, QueryOptions } from "@pmxforge/core";
 
-export interface SandboxInput { readonly code: string; readonly model: PmxModel; readonly selection: unknown }
+export interface SandboxInput { readonly code: string; readonly model: PmxModel; readonly selection: unknown; readonly marks: unknown }
 export type SandboxOutput =
   | { readonly type: "texture"; readonly id: number; readonly path: string }
   | { readonly type: "done"; readonly model: unknown; readonly result: string | null; readonly logs: string }
@@ -53,12 +53,12 @@ const Script = (async () => {}).constructor as new (...args: string[]) => (...ar
 // new Function は、引数の並びと本文の前に2行を足す。その次に "use strict" の1行を置く
 const headLines = 3;
 
-async function run({ code, model, selection }: SandboxInput): Promise<void> {
+async function run({ code, model, selection, marks }: SandboxInput): Promise<void> {
   // CSPが効いていなければ（開発用のサーバーなど）、囲いにならないので動かさない
   if (await fetch(location.origin).then(() => true, () => false)) throw new Error("スクリプトを安全に動かす準備ができていません。アプリをビルドしたもので開いてください");
   const draft = model as unknown as Record<string, unknown>;
   const tools = {
-    model: draft, selection,
+    model: draft, selection, marks,
     // sidePairs は配列ごとに答えを覚えるので、書き換えた後も合うように写しで調べる
     pmx: { ...pmx, sidePairs: (m: PmxModel, target: pmx.MirrorTarget) => pmx.sidePairs({ ...m, [target]: [...m[target]] }, target) },
     apply: (commands: Command | Command[]) => thaw(draft, pmx.applyCommands(draft as unknown as PmxModel, Array.isArray(commands) ? commands : [commands])),
