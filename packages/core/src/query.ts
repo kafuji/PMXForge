@@ -164,7 +164,7 @@ export function jsonSafe(value: unknown): unknown {
 // ---- 項目の説明 ----
 
 /** AI向けの説明文。target を省略するとコマンドの書き方と項目名の一覧、指定するとその項目の詳細を返す。 */
-export function describeSchema(target?: Collection | "info" | "commands"): string {
+export function describeSchema(target?: Collection | "info" | "commands" | "script"): string {
   if (target === undefined) {
     const names = collections.filter((c) => c !== "textures")
       .map((c) => `- ${c}（${collectionLabels[c]}）: ${Object.keys(itemFields[c as Exclude<Collection, "textures">]).join(", ")}`);
@@ -174,11 +174,12 @@ export function describeSchema(target?: Collection | "info" | "commands"): strin
     ].join("\n");
   }
   if (target === "commands") return commandHelp;
+  if (target === "script") return scriptHelp;
   if (target === "textures") {
     return "# textures（テクスチャ）\nPMXから見た相対パスの文字列。変更は { op: \"renameTexture\", index, path }、追加は { op: \"insert\", target: \"textures\", items: [\"tex\\\\a.png\"] }。使われていないものは { op: \"cleanup\", remove: [\"textures\"] } で消せる";
   }
   if (target !== "info" && !collections.includes(target)) {
-    throw new CommandError(`不明な対象です: ${JSON.stringify(target)}（使える対象: ${[...collections, "info", "commands"].join(", ")}）`);
+    throw new CommandError(`不明な対象です: ${JSON.stringify(target)}（使える対象: ${[...collections, "info", "commands", "script"].join(", ")}）`);
   }
   const fields: FieldMap = target === "info" ? infoFields : itemFields[target];
   const readOnly = target === "info" ? [] : readOnlyPaths[target] ?? [];
@@ -208,6 +209,29 @@ function describeField(key: string, f: Field): string {
   }
 }
 
+const scriptHelp = `# run_script の model（写し。すべて書き換えられる）
+- header: { version: 2 | 2.1, encoding: 0 UTF-16 | 1 UTF-8, additionalUvCount: 0〜4 }。indexSizes と extraGlobals は変えられない
+- info: { name, nameEn, comment, commentEn }
+- vertices: 頂点ごとの値を、項目別に1本の型付き配列で持つ。i 番目の頂点は:
+  - positions [i*3 〜 +2]、normals [i*3 〜 +2]、uvs [i*2 〜 +1]、additionalUvs [i*4*additionalUvCount 〜]、edgeScales [i]
+  - weightTypes [i]: 0 BDEF1, 1 BDEF2, 2 BDEF4, 3 SDEF, 4 QDEF（2.1）
+  - boneIndices [i*4 〜 +3]（使わない枠は -1）、boneWeights [i*4 〜 +3]。BDEF1 は重み 1、BDEF2 と SDEF の2個目は 1 - 1個目 に自動でそろう
+  - sdef: SDEFの頂点がなければ null。あれば [i*9 〜 +8] = C, R0, R1
+  - count: 頂点の数。増減するときは、すべての配列を同じ数の新しい配列に替える（普通の配列でもよい）。頂点を消したら、indices と頂点・UVモーフの番号も直す
+- indices: 面の頂点番号。3個で1面。材質の順に並び、materials[k].indexCount 個ずつを使う。範囲は pmx.faceRanges(model)[k] = [始まり, 終わり]。indexCount の合計は indices の長さに合わせる
+- textures: パスの文字列の配列
+- materials, bones, morphs, displayFrames, rigidBodies, joints: 要素の配列。項目は get_schema の各対象。flags は数値（ビットは pmx.itemFields.materials.flags.bits など）
+- morphs の頂点・UVの offsets: { indices: Int32Array, values: Float32Array（頂点は1件3個、UVは4個） }
+- tail: 2.1 のソフトボディなどの、解釈していないデータ
+# 注意
+- 要素を直接消したり並べ替えたりすると、ほかからの番号は付け替わらない。apply([{ op: "remove" | "move" | ... }]) なら付け替わる
+- 使われなくなった頂点は apply([{ op: "cleanup", remove: ["vertices"] }]) で消せる
+- 頂点を大きく動かしたら、法線も直す。左手系で、面の表は頂点番号の順に時計回り
+# 例: 名前に「裾」が入る材質の頂点を、外側へ 5% 広げる
+const ids = model.materials.flatMap((m, k) => m.name.includes("裾") ? [k] : []);
+for (const v of pmx.verticesOfMaterials(model, ids)) { model.vertices.positions[v*3] *= 1.05; model.vertices.positions[v*3+2] *= 1.05; }
+return ids.length;`;
+
 const commandHelp = `# 編集コマンド（JSONの配列で渡し、上から順に全部適用される。1つでも誤りがあれば何も変わらない）
 - { op: "update", target, where, changes: [{ path, action?, value }] } 値の変更。action は set（省略時）/ add / mul
 - { op: "updateInfo", changes } モデル名・コメント
@@ -216,7 +240,7 @@ const commandHelp = `# 編集コマンド（JSONの配列で渡し、上から�
 - { op: "remove", target, where } 削除。他からの参照番号は自動で付け替わる
 - { op: "move", target, where, to } 並べ替え
 - { op: "mergeMaterials", where } 材質の結合（先頭の設定が残る）
-- { op: "updateEdgeScale", materials?: where | indices?: [番号], action?, value } 頂点ごとの輪郭の倍率。対象を省くと全頂点。頂点で変えられるのはこれだけ（位置・法線・UVと面は編集できない）
+- { op: "updateEdgeScale", materials?: where | indices?: [番号], action?, value } 頂点ごとの輪郭の倍率。対象を省くと全頂点。ほかの頂点の値と面は、編集画面につないだAIだけが run_script で変えられる
 - { op: "cleanup", remove: ["vertices", "textures"] } 未使用の頂点・テクスチャを消す
 # where（書いた条件をすべて満たすもの）
 { all: true } / { indices: [0, 3] } / { names: ["髪"] } / { match: "^髪" }（名前の正規表現）/ { conditions: [{ path: "mass", cmp: ">", value: 1 }] }（cmp: == != < <= > >=）

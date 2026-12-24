@@ -5,13 +5,13 @@ import { UserError } from "./errors.ts";
 
 export const editorMethods = [
   "getState", "open", "save", "query", "propose", "waitProposal", "undo", "validate", "select",
-  "screenshot", "physicsTest", "waitForRequest", "replyRequest",
+  "screenshot", "physicsTest", "waitForRequest", "replyRequest", "runScript", "texture",
 ] as const;
 export type EditorMethod = (typeof editorMethods)[number];
 
 export const maxWaitMs = 10 * 60_000;
 const waitMethods: readonly string[] = ["waitProposal", "waitForRequest"];
-const slowMethods: readonly string[] = ["open", "save", "physicsTest"];
+const slowMethods: readonly string[] = ["open", "save", "physicsTest", "runScript"];
 
 export function timeoutFor(method: string, params: unknown): number {
   if (waitMethods.includes(method)) {

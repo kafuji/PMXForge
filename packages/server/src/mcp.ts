@@ -17,7 +17,7 @@ const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見�
 進め方:
 1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
-3. propose_edit で変更する。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
+3. 変更する。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
 4. 見た目の変更は screenshot、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
 5. reply_to_user で、何をどう変えたかを短く伝える。
 
@@ -40,6 +40,13 @@ const text = (value: unknown): { content: Content[] } => ({ content: [{ type: "t
 function diffLines(diff: unknown): string[] {
   if (!Array.isArray(diff)) return [];
   return diff.every((x) => typeof x === "string") ? diff : summarizeDiff(diff as DiffEntry[]);
+}
+
+/** 承認待ちの提案なら、頼まれた秒数だけ人間の判断を待つ。 */
+async function settled(result: Record<string, unknown>, waitSeconds: number, signal: AbortSignal): Promise<Record<string, unknown>> {
+  if (result.status !== "pending") return result;
+  const after = waitSeconds > 0 ? { ...result, ...await callEditor("waitProposal", { proposalId: result.proposalId, timeoutMs: waitSeconds * 1000 }, signal) } : result;
+  return after.status === "pending" ? { ...after, next: "人間の承認待ち。wait_for_decision で結果を待つ" } : after;
 }
 
 export function createMcpServer(): McpServer {
@@ -73,8 +80,8 @@ export function createMcpServer(): McpServer {
   }, async (args, extra) => text(await callEditor("query", args, extra.signal)));
 
   server.registerTool("get_schema", {
-    description: "編集できる項目の名前・意味・範囲・フラグと、編集コマンドの書き方を返す。target を省くと全体の案内、\"commands\" はコマンドの書き方だけ。",
-    inputSchema: { target: z.enum([...collections, "info", "commands"]).optional() },
+    description: "編集できる項目の名前・意味・範囲・フラグと、編集コマンドの書き方を返す。target を省くと全体の案内、\"commands\" はコマンドの書き方だけ、\"script\" は run_script で扱うモデル全体のデータの並び。",
+    inputSchema: { target: z.enum([...collections, "info", "commands", "script"]).optional() },
     annotations: { readOnlyHint: true },
   }, async (args) => text(describeSchema(args.target)));
 
@@ -89,12 +96,40 @@ export function createMcpServer(): McpServer {
     },
   }, async ({ waitSeconds: wait, ...args }, extra) => {
     const r = await callEditor("propose", args, extra.signal);
-    let result = { status: r.status, proposalId: r.proposalId, diff: diffLines(r.diff) } as Record<string, unknown>;
-    if (r.status === "pending" && wait > 0) {
-      result = { ...result, ...await callEditor("waitProposal", { proposalId: r.proposalId, timeoutMs: wait * 1000 }, extra.signal) };
-    }
-    if (result.status === "pending") result.next = "人間の承認待ち。wait_for_decision で結果を待つ";
-    return text(result);
+    return text(await settled({ status: r.status, proposalId: r.proposalId, diff: diffLines(r.diff) }, wait, extra.signal));
+  });
+
+  server.registerTool("run_script", {
+    description: `開いているモデルの写しに対して、JavaScriptを動かす。モデルのすべてのデータ（頂点、面、UV、ウェイト、モーフの中身、材質、ボーン、物理、表示枠、ヘッダー）を自由に読み書きできる。model を書き換えると、変わった所がまとめて1つの変更案になり、propose_edit と同じく、すぐ反映されるか人間の承認待ちになる。書き換えなければ、調べるだけに使える。1つでも不正な値があれば何も変わらず、理由が返る。
+コードは async 関数の本体。return した値が result に、console.log が logs に返る。使えるもの:
+- model: 書き換えてよい写し。例: model.vertices.positions[i*3+1] += 0.1 / model.bones[3].parent = 2 / model.materials.push({ name: "x" })（省いた項目は初期値）
+- apply(commands): 編集コマンドを写しに当てる。要素の削除・並べ替えで、参照している番号も付け替えるときはこれを使う（配列を直接 splice すると、番号は付け替わらない）
+- query(options), validate(), selection（画面の選択）, await texture(番号) → { width, height, data: RGBA } か null
+- pmx: faceRanges(model)（材質ごとの面の範囲）, verticesOfMaterials(model, [材質番号]), sidePairs(model, "bones")（左右の組）, mirrorName など
+データの並びは get_schema の target: "script"。ファイルと通信は使えない。乱数や時刻に頼らず、対象は名前や条件で選ぶ。左右のミラー編集は加わらないので、必要なら両側を書く。`,
+    inputSchema: {
+      code: z.string().min(1).max(200_000),
+      label: z.string().optional().describe("変更するときに付ける、履歴に出る短い見出し。例: スカートの裾を広げる"),
+      reason: z.string().optional().describe("人間が承認を判断するための、何をどう変えるかの説明"),
+      dryRun: z.boolean().optional().describe("true なら、変更案を出さずに差分だけを返す"),
+      timeoutSeconds: z.number().min(1).max(110).default(60),
+      waitSeconds: waitSeconds(0).describe("承認待ちになったとき、判断を待つ秒数"),
+    },
+  }, async ({ waitSeconds: wait, timeoutSeconds, ...args }, extra) => {
+    const { result, logs, ...r } = await callEditor("runScript", { ...args, timeoutMs: timeoutSeconds * 1000 }, extra.signal);
+    const { content } = text(await settled({ ...r, ...(r.diff ? { diff: diffLines(r.diff) } : {}) }, wait, extra.signal));
+    // JSONに入れ子にすると読みにくく長くなるので、そのままの文字で返す
+    for (const [title, value] of [["result", result], ["logs", logs]]) if (value) content.push({ type: "text", text: `${title}:\n${value}` });
+    return { content };
+  });
+
+  server.registerTool("view_texture", {
+    description: "モデルが使うテクスチャを画像で返す。index は textures の番号。",
+    inputSchema: { index: z.number().int().min(0), maxSize: z.number().int().min(16).max(2048).default(1024).describe("長い辺の画素数。これより大きければ縮める") },
+    annotations: { readOnlyHint: true },
+  }, async (args, extra) => {
+    const { base64, mimeType, ...about } = await callEditor("texture", args, extra.signal);
+    return { content: [{ type: "text", text: JSON.stringify(about) }, { type: "image", data: base64, mimeType }] };
   });
 
   server.registerTool("wait_for_decision", {

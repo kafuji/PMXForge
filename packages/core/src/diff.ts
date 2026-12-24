@@ -1,4 +1,5 @@
 import type { PmxModel } from "./model.ts";
+import { faceRanges } from "./references.ts";
 import { collections, getCollection, itemName } from "./schema.ts";
 import type { Collection } from "./schema.ts";
 
@@ -40,12 +41,41 @@ export function diffModels(a: PmxModel, b: PmxModel): DiffEntry[] {
       summary: `頂点 ${a.vertices.count} → ${b.vertices.count}、面 ${a.indices.length / 3} → ${b.indices.length / 3}`,
     });
   } else {
-    const keys = (["positions", "normals", "uvs", "additionalUvs", "weightTypes", "boneIndices", "boneWeights", "sdef", "edgeScales"] as const)
-      .filter((k) => !sameValue(a.vertices[k], b.vertices[k]));
-    if (keys.length > 0) out.push({ kind: "geometry", summary: `頂点データを変更（${keys.join(", ")}）` });
+    out.push(...vertexChanges(a, b).map((summary) => ({ kind: "geometry", summary }) as const));
     if (!sameValue(a.indices, b.indices)) out.push({ kind: "geometry", summary: "面の並びを変更" });
   }
   for (const target of collections) diffCollection(a, b, target, out);
+  return out;
+}
+
+const vertexFields = [
+  ["頂点の位置", "positions"], ["法線", "normals"], ["UV", "uvs"], ["追加UV", "additionalUvs"],
+  ["ウェイト", "weightTypes", "boneIndices", "boneWeights", "sdef"], ["頂点の輪郭倍率", "edgeScales"],
+] as const;
+/** 頂点の値の違い。どれだけの頂点が、どの材質で変わったか */
+function vertexChanges(a: PmxModel, b: PmxModel): string[] {
+  const n = b.vertices.count, out: string[] = [];
+  for (const [label, ...keys] of vertexFields) {
+    const changed = new Uint8Array(n);
+    let whole = false;
+    for (const key of keys) {
+      const x = a.vertices[key], y = b.vertices[key];
+      if (x === y) continue;
+      if (!x || !y || x.length !== y.length) { whole = true; continue; }
+      const width = y.length / n;
+      for (let i = 0; i < y.length; i++) if (!Object.is(x[i], y[i])) changed[Math.floor(i / width)] = 1;
+    }
+    const count = changed.reduce((sum, x) => sum + x, 0);
+    if (count === 0) { if (whole) out.push(`${label}を変更`); continue; }
+    let far = 0;
+    if (keys[0] === "positions") {
+      const x = a.vertices.positions, y = b.vertices.positions;
+      for (let i = 0; i < n; i++) if (changed[i]) far = Math.max(far, Math.hypot(y[i * 3] - x[i * 3], y[i * 3 + 1] - x[i * 3 + 1], y[i * 3 + 2] - x[i * 3 + 2]));
+    }
+    const ranges = faceRanges(b), names = b.materials.flatMap(({ name }, i) => (b.indices.subarray(...ranges[i]).some((v) => changed[v] === 1) ? [`「${name}」`] : []));
+    const where = names.length === 0 ? "" : `。材質${names.slice(0, 3).join("")}${names.length > 3 ? `ほか${names.length - 3}件` : ""}`;
+    out.push(`${label}を変更（${count.toLocaleString("ja-JP")}頂点${far > 0 ? `、最大 ${Number(far.toPrecision(3))} 動く` : ""}${where}）`);
+  }
   return out;
 }
 

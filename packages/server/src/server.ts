@@ -50,6 +50,10 @@ function findAppDir(): string {
   return candidates.find((d) => existsSync(join(d, "index.html"))) ?? candidates[candidates.length - 1];
 }
 
+/** AIのスクリプトを動かすワーカー（app/src/sandbox.ts）だけに付ける。コードは動かせるが、通信も、ほかのファイルの読み込みもできない。 */
+const sandboxPolicy = "default-src 'none'; script-src 'unsafe-eval'";
+const isSandbox = (name: string): boolean => /^\/assets\/sandbox-[\w-]+\.js$/.test(name);
+
 const staticTypes: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json", ".wasm": "application/wasm", ".svg": "image/svg+xml",
@@ -195,7 +199,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       res.end("<!doctype html><meta charset=utf-8><title>画面がありません</title><p>編集画面がまだビルドされていません。リポジトリで <code>npm run build</code> を実行してから、開き直してください。");
       return;
     }
-    res.setHeader("content-security-policy", [
+    res.setHeader("content-security-policy", isSandbox(name) ? sandboxPolicy : [
       "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:",
       "font-src 'self' data:", "media-src 'self' blob:", "worker-src 'self' blob:",
       `connect-src 'self' blob: data: ws://127.0.0.1:${port} ws://localhost:${port}`,

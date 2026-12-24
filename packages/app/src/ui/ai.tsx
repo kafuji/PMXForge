@@ -54,6 +54,7 @@ function ProposalCard() {
       {p.reason && <p>{p.reason}</p>}
       {p.broken ? <p className="warning">その後の編集により、このままでは適用できません: {p.broken}</p> : <>
         <ul>{p.diff.map((d, i) => <li key={i}>{d}</li>)}</ul>
+        {p.code !== null && <details><summary>AIが書いたスクリプト</summary><pre>{p.code}</pre></details>}
         <span className="segments"><button type="button" className={previewing ? "active" : ""} onClick={() => setPreviewing(true)}>変更後</button><button type="button" className={previewing ? "" : "active"} onClick={() => setPreviewing(false)}>変更前</button></span>
       </>}
       <input className="text" placeholder="却下するときの理由（任意）" value={comment} onChange={(e) => setComment(e.target.value)} />
