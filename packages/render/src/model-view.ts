@@ -2,18 +2,19 @@ import * as THREE from "three";
 import { faceRanges } from "@pmxforge/core";
 import type { PmxModel, PmxVertices } from "@pmxforge/core";
 import {
-  MaterialSlot, edgeFragment, edgeVertex, flatFragment, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, wireVertex,
+  MaterialSlot, edgeFragment, edgeVertex, flatFragment, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
 } from "./shaders.ts";
 import type { Theme } from "./theme.ts";
 import { TextureStore, createSharedToons } from "./textures.ts";
-import type { EvaluatedMaterialView, RuntimeView, TextureSource } from "./types.ts";
+import type { EvaluatedMaterialView, RuntimeView, Shading, TextureSource } from "./types.ts";
 
 interface MaterialSet {
-  /** main・edge・pick が共有する値。書き換えるだけで表示に反映される */
+  /** main・edge・pick・wire が共有する値。書き換えるだけで表示に反映される */
   readonly values: Float32Array;
   readonly main: THREE.RawShaderMaterial;
   readonly edge: THREE.RawShaderMaterial;
   readonly pick: THREE.RawShaderMaterial;
+  readonly wire: THREE.RawShaderMaterial;
 }
 
 const boneTextureWidth = 1024;
@@ -35,6 +36,8 @@ export class ModelView {
   private readonly wire: THREE.Mesh;
   private readonly normals: THREE.LineSegments;
   private readonly hidden = new Set<number>();
+  private shading: Shading = "material";
+  private wireOverlay = false;
 
   private positionsVersion = -1;
   private uvsVersion = -1;
@@ -51,7 +54,7 @@ export class ModelView {
   private readonly white: THREE.DataTexture;
   private readonly boneTexture: { value: THREE.DataTexture };
   private readonly shared;
-  private readonly wireMaterial: THREE.RawShaderMaterial;
+  private readonly wireColor = { value: new THREE.Vector4() };
   private readonly hiddenMaterial = new THREE.RawShaderMaterial({ visible: false });
   private readonly normalMaterial: THREE.RawShaderMaterial;
 
@@ -67,13 +70,13 @@ export class ModelView {
       accent: { value: new THREE.Vector3() },
       highlightGain: { value: 0 },
       resolution: { value: new THREE.Vector2(1, 1) },
+      ghost: { value: new THREE.Vector3() },
+      shading: { value: shadingCode.material },
     };
-    const lineMaterial = (vertexShader: string, wireframe: boolean) => new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3, vertexShader, fragmentShader: flatFragment, wireframe, transparent: true, depthWrite: false,
+    this.normalMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
       side: THREE.DoubleSide, uniforms: { bones: this.boneTexture, resolution: this.shared.resolution, color: { value: new THREE.Vector4() } },
     });
-    this.wireMaterial = lineMaterial(wireVertex, true);
-    this.normalMaterial = lineMaterial(normalVertex, false);
 
     this.main = new THREE.Mesh(this.geometry, []);
     this.edge = new THREE.Mesh(this.geometry, []);
@@ -92,7 +95,8 @@ export class ModelView {
 
   setTheme(theme: Theme): void {
     this.shared.accent.value.set(...theme.selected);
-    this.wireMaterial.uniforms.color.value.set(...theme.wire, theme.wireAlpha);
+    this.shared.ghost.value.set(...theme.ghost);
+    this.wireColor.value.set(...theme.wire, theme.wireAlpha);
     this.normalMaterial.uniforms.color.value.set(...theme.normal, 0.7);
   }
 
@@ -146,6 +150,7 @@ export class ModelView {
       if (countsChanged) this.updateGroups();
       this.syncMaterialCount();
     }
+    if (before.indices !== after.indices || before.materials !== after.materials) this.measureEdges();
     if (before.materials !== after.materials || before.textures !== after.textures) this.updateTextures();
     if (before.morphs !== after.morphs) {
       this.morphRanges = null;
@@ -169,12 +174,27 @@ export class ModelView {
   }
 
   setOverlay(name: "wireframe" | "normals", visible: boolean): void {
-    if (name === "wireframe") this.wire.visible = visible;
-    else {
+    if (name === "wireframe") {
+      this.wireOverlay = visible;
+      this.applyVisibility();
+    } else {
       this.normals.visible = visible;
       if (visible) this.buildNormals();
       else { this.normals.geometry.dispose(); this.normals.geometry = new THREE.BufferGeometry(); }
     }
+  }
+
+  setShading(shading: Shading): void {
+    this.shading = shading;
+    this.shared.shading.value = shadingCode[shading];
+    this.applyVisibility();
+  }
+
+  /** 画面での見え方に関わらず、本来の材質で描く */
+  withMaterials(draw: () => void): void {
+    const before = this.shading;
+    this.setShading("material");
+    try { draw(); } finally { this.setShading(before); }
   }
 
   /** 画面写真のあいだだけ選択の強調を消す */
@@ -256,7 +276,7 @@ export class ModelView {
     this.geometry.dispose();
     this.normals.geometry.dispose();
     for (const set of this.sets) disposeSet(set);
-    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.wireMaterial, this.normalMaterial]) item.dispose();
+    for (const item of [...this.sharedToons, this.white, this.boneTexture.value, this.normalMaterial]) item.dispose();
   }
 
   private isDrawn(index: number): boolean {
@@ -276,6 +296,7 @@ export class ModelView {
       this.updateGroups();
     }
     this.syncMaterialCount();
+    this.measureEdges();
     this.updateTextures();
     if (model && this.runtime) this.updateMaterialValues();
     if (this.normals.visible) this.buildNormals();
@@ -284,6 +305,12 @@ export class ModelView {
   private updateGroups(): void {
     this.geometry.clearGroups();
     faceRanges(this.model!).forEach(([start, end], i) => this.geometry.addGroup(start, end - start, i));
+  }
+
+  private measureEdges(): void {
+    if (!this.model) return;
+    const { model } = this;
+    faceRanges(model).forEach(([start, end], i) => { this.sets[i].wire.uniforms.edgeLength.value = edgeLength(model, start, end); });
   }
 
   private syncMaterialCount(): void {
@@ -315,6 +342,10 @@ export class ModelView {
         ...common, transparent: false, vertexShader: pickVertex, fragmentShader: pickFragment,
         uniforms: { bones: this.boneTexture, m, map, id: { value: index + 1 } },
       }),
+      wire: new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: wireVertex, fragmentShader: wireFragment, wireframe: true, transparent: true, depthWrite: false,
+        side: THREE.DoubleSide, uniforms: { ...this.shared, m, color: this.wireColor, edgeLength: { value: 0 } },
+      }),
     };
   }
 
@@ -344,16 +375,21 @@ export class ModelView {
 
   private applyVisibility(): void {
     const materials = this.model?.materials ?? [];
-    const wires: THREE.Material[] = [];
+    const wires: THREE.Material[] = [], { shading } = this;
+    this.wire.visible = this.wireOverlay || shading === "wireframe";
     this.sets.forEach((set, i) => {
       const drawn = this.isDrawn(i) && materials[i].indexCount > 0;
       const side = materials[i].flags & 1 ? THREE.DoubleSide : THREE.FrontSide;
-      set.main.visible = set.pick.visible = drawn;
+      set.pick.visible = drawn;
+      set.main.visible = drawn && shading !== "wireframe";
       // MMDと同じく、不透明度0でも輪郭は描く（輪郭だけを線として見せる材質がある）
-      set.edge.visible = !this.hidden.has(i) && materials[i].indexCount > 0 && (materials[i].flags & 0x10) !== 0
+      set.edge.visible = shading === "material" && !this.hidden.has(i) && materials[i].indexCount > 0 && (materials[i].flags & 0x10) !== 0
         && set.values[MaterialSlot.EdgeSize] > 0 && set.values[MaterialSlot.EdgeColor + 3] > 0;
-      set.main.side = set.pick.side = side;
-      wires.push(drawn ? this.wireMaterial : this.hiddenMaterial);
+      set.pick.side = side;
+      // 裏向きの面や、手前の面に隠れた中身も見せる
+      set.main.side = shading === "facing" || shading === "xray" ? THREE.DoubleSide : side;
+      set.main.depthWrite = shading !== "xray";
+      wires.push(drawn ? set.wire : this.hiddenMaterial);
     });
     this.wire.material = wires;
   }
@@ -441,6 +477,7 @@ function disposeSet(set: MaterialSet): void {
   set.main.dispose();
   set.edge.dispose();
   set.pick.dispose();
+  set.wire.dispose();
 }
 
 /** 先頭の1本は単位行列。番号 -1 のボーンが使う */
@@ -492,6 +529,21 @@ function createAttributes(vertices: PmxVertices, runtime: RuntimeView, instanced
     });
   }
   return list;
+}
+
+/** 面の範囲にある辺の、平均の長さ。多いときは間引いて測る */
+export function edgeLength({ vertices, indices }: Pick<PmxModel, "vertices" | "indices">, start: number, end: number): number {
+  const { positions, count } = vertices, step = Math.max(1, Math.floor((end - start) / 3 / 1000)) * 3;
+  let total = 0, edges = 0;
+  for (let i = start; i + 2 < end; i += step) {
+    for (let k = 0; k < 3; k++) {
+      const a = indices[i + k], b = indices[i + (k + 1) % 3];
+      if (a >= count || b >= count) continue;
+      const length = Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1], positions[a * 3 + 2] - positions[b * 3 + 2]);
+      if (Number.isFinite(length)) { total += length; edges++; }
+    }
+  }
+  return edges ? total / edges : 0;
 }
 
 type Ranges = readonly { start: number; count: number }[];

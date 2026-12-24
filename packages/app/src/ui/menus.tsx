@@ -33,7 +33,7 @@ export function MenuList({ items, onDone }: { items: readonly MenuItem[]; onDone
             setTimeout(() => (c ? runCommand(c) : (item as MenuEntry).run()));
           }}>
             {checked ? <Icon name="tick" size={14} /> : entry.icon ? <Icon name={entry.icon} size={14} /> : <span className="no-icon" />}
-            <span className="name">{entry.label.replace(/^[^:：]{1,3}: /, "")}</span>{key && <kbd>{showKey(key)}</kbd>}
+            <span className="name">{entry.label.replace(/^(?:[^:：]{1,3}|シェーディング): /, "")}</span>{key && <kbd>{showKey(key)}</kbd>}
           </button>
         );
       })}
