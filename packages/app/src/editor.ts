@@ -4,7 +4,7 @@ import {
   itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
-import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Overlay, PickResult, PickTarget, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
@@ -35,7 +35,7 @@ const mapHidden = (each: (target: PickTarget) => ReadonlySet<number>): Hidden =>
   ({ materials: each("materials"), bones: each("bones"), rigidBodies: each("rigidBodies"), joints: each("joints") });
 const nothingHidden = mapHidden(() => new Set());
 
-export type PieName = "view" | "target" | "display" | "action" | "tool" | "physics";
+export type PieName = "view" | "target" | "display" | "action" | "tool" | "physics" | "shading";
 /** key は開いたキー。押したまま方向を選んで離すと、その項目を実行する */
 export interface OpenPie { readonly name: PieName; readonly x: number; readonly y: number; readonly key: string | null }
 
@@ -75,6 +75,7 @@ export interface EditorState {
   /** 画面から隠しているもの。編集画面だけの状態で、モデルの値（ボーンの「表示」など）とは別 */
   readonly hidden: Hidden;
   readonly overlays: Readonly<Record<Overlay, boolean>>;
+  readonly shading: Shading;
   readonly gizmo: GizmoMode;
   readonly gizmoSpace: GizmoSpace;
   /** ミラー編集。名前で左右の組になるものへ、同じ編集を反転して加える */
@@ -150,6 +151,7 @@ let state: EditorState = {
   layout, maximized: null, closedPanels: stored<string[]>("closed-panels", [], allText),
   model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
+  shading: "material",
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), chat: [], draft: "", aiBusy: null, outsideAi: false,
@@ -207,6 +209,7 @@ export function startStage(container: HTMLElement): () => void {
   v.onTransform = (transform) => set({ transform });
   v.onViewState = (view) => set({ view });
   v.setGizmo(state.gizmo, state.gizmoSpace);
+  v.setShading(state.shading);
   for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
   return () => v.dispose();
 }
@@ -694,6 +697,15 @@ export function toggleOverlay(name: Overlay): void {
   set({ overlays: { ...state.overlays, [name]: on } });
   stage.viewport.setOverlay(name, on);
 }
+/** 材質のほかに、最後に使った見え方 */
+let lastShading: Shading = "solid";
+export function setShading(shading: Shading): void {
+  if (shading !== "material") lastShading = shading;
+  set({ shading });
+  stage.viewport.setShading(shading);
+}
+/** 材質と、最後に使った見え方を行き来する */
+export const swapShading = () => setShading(state.shading === "material" ? lastShading : "material");
 export function setGizmo(gizmo: GizmoMode, gizmoSpace = state.gizmoSpace): void {
   store("gizmo", gizmo);
   store("gizmo-space", gizmoSpace);

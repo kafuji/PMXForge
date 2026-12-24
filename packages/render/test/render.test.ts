@@ -5,6 +5,7 @@ import { Box3, Matrix4, Ray, Vector2, Vector3 } from "three";
 import { clipRange, OrbitCamera } from "../src/camera.ts";
 import { decodeDds, decodeTga } from "../src/decode.ts";
 import { Extent } from "../src/extent.ts";
+import { edgeLength } from "../src/model-view.ts";
 import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
 import { hitShape } from "../src/overlays.ts";
 import { Transform } from "../src/transform.ts";
@@ -49,6 +50,13 @@ function dds(width: number, height: number, fourCC: string, body: number[], bits
   bytes.set(body, 128);
   return bytes;
 }
+
+test("辺の長さ: 平均を測り、壊れた番号は飛ばす", () => {
+  const vertices = { count: 3, positions: new Float32Array([0, 0, 0, 3, 0, 0, 0, 4, 0]) } as PmxModel["vertices"], indices = new Uint32Array([0, 1, 2, 0, 1, 99]);
+  assert.equal(edgeLength({ vertices, indices }, 0, 3), 4);
+  assert.equal(edgeLength({ vertices, indices }, 3, 6), 3);
+  assert.equal(edgeLength({ vertices, indices }, 0, 0), 0);
+});
 
 test("DDS: DXT1・DXT5・無圧縮", () => {
   // 赤 > 青 の4色。1行目が 0,1,2,3

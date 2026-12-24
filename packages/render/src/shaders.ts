@@ -1,9 +1,14 @@
+import type { Shading } from "./types.ts";
+
 /** 材質1つ分の値。uniform vec4 m[11] の並び。 */
 export const MaterialSlot = {
   Diffuse: 0, Specular: 4, Ambient: 8, EdgeSize: 11, EdgeColor: 12, TextureTint: 16, TextureAdd: 20,
   SphereTint: 24, SphereAdd: 28, ToonTint: 32, ToonAdd: 36, HasTexture: 40, SphereMode: 41, HasToon: 42, Highlight: 43,
   Length: 44,
 } as const;
+
+/** uniform int shading の値 */
+export const shadingCode: Readonly<Record<Shading, number>> = { material: 0, texture: 1, solid: 2, normals: 3, zebra: 4, facing: 5, xray: 6, wireframe: 7 };
 
 const skinning = /* glsl */`
 precision highp float;
@@ -102,6 +107,15 @@ void skin(out vec3 p, out vec3 n) {
 }
 `;
 
+/** 頂点から目への向き（PMXの座標系） */
+const eyeFrom = /* glsl */`
+uniform vec3 cameraPosition;
+uniform bool isOrthographic;
+vec3 eyeFrom(vec3 p) {
+  return isOrthographic ? vec3(modelViewMatrix[0].z, modelViewMatrix[1].z, modelViewMatrix[2].z) : cameraPosition * vec3(1.0, 1.0, -1.0) - p;
+}
+`;
+
 const materialHeader = /* glsl */`
 precision highp float;
 precision highp int;
@@ -123,24 +137,26 @@ uniform vec4 m[11];
 uniform sampler2D map;
 `;
 
-export const meshVertex = skinning + /* glsl */`
+export const meshVertex = skinning + eyeFrom + /* glsl */`
 in vec2 uv;
 in vec4 uv1;
-uniform vec3 cameraPosition;
-uniform bool isOrthographic;
 out vec2 vUv;
 out vec2 vUv1;
 out vec3 vNormal;
 out vec3 vEye;
 out vec2 vSphere;
+out vec3 vViewNormal;
+out vec3 vViewEye;
 void main() {
   vec3 p, n;
   skin(p, n);
   vUv = uv;
   vUv1 = uv1.xy;
   vNormal = n;
-  vEye = isOrthographic ? vec3(modelViewMatrix[0].z, modelViewMatrix[1].z, modelViewMatrix[2].z) : cameraPosition * vec3(1.0, 1.0, -1.0) - p;
-  vSphere = (mat3(modelViewMatrix) * n).xy;
+  vEye = eyeFrom(p);
+  vViewNormal = mat3(modelViewMatrix) * n;
+  vViewEye = mat3(modelViewMatrix) * vEye;
+  vSphere = vViewNormal.xy;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
@@ -151,22 +167,64 @@ uniform vec3 lightDirection;
 uniform vec3 lightColor;
 uniform vec3 accent;
 uniform float highlightGain;
+uniform int shading; // shadingCode の値
+uniform vec3 ghost;
 in vec2 vUv;
 in vec2 vUv1;
 in vec3 vNormal;
 in vec3 vEye;
 in vec2 vSphere;
+in vec3 vViewNormal;
+in vec3 vViewEye;
 out vec4 result;
-void main() {
-  vec3 n = normalize(vNormal);
-  vec3 eye = normalize(vEye);
-  float light = dot(n, -lightDirection);
+
+vec4 baseColor() {
   vec4 color = clamp(vec4(ambient.rgb + diffuse.rgb * lightColor, diffuse.a), 0.0, 1.0);
   if (hasTexture) {
     vec4 t = texture(map, vUv);
     t.rgb = mix(vec3(1.0), t.rgb * textureTint.rgb + textureAdd.rgb, clamp(textureTint.a + textureAdd.a, 0.0, 1.0));
     color *= t;
   }
+  return color;
+}
+
+/** 目の向きを z とした法線。画面の端でも、正面を向く面が同じ色になる */
+vec3 facingNormal() {
+  vec3 z = normalize(vViewEye);
+  vec3 x = normalize(vec3(z.z, 0.0, -z.x));
+  vec3 n = normalize(vViewNormal);
+  return vec3(dot(n, x), dot(n, cross(z, x)), dot(n, z));
+}
+
+/** 確認用の表示。材質の色や光の設定には左右されない */
+vec4 inspect() {
+  vec4 base = baseColor();
+  float cover = hasTexture ? texture(map, vUv).a : 1.0;
+  if (shading == 1) return vec4(hasTexture ? texture(map, vUv).rgb : base.rgb, base.a);
+  vec3 n = facingNormal();
+  // 縁ほど濃くして、重なった形を見分けられるようにする
+  if (shading == 6) return vec4(mix(base.rgb, ghost, 0.5), cover * mix(0.1, 0.6, pow(1.0 - abs(n.z), 2.0)));
+  // クリックで選べる所と合わせる
+  if (base.a < 0.1 && diffuse.a > 0.1) discard;
+  if (shading == 3) return vec4(n * 0.5 + 0.5, 1.0);
+  if (shading == 4) {
+    float at = 2.0 * n.z * n.y * 3.5; // 映り込む向きの縦の成分
+    float width = max(fwidth(at), 1e-4);
+    float stripe = clamp((abs(fract(at) - 0.5) - 0.25) / width + 0.5, 0.0, 1.0);
+    stripe = mix(stripe, 0.5, clamp(width - 0.5, 0.0, 1.0)); // 縞が画素より細かい所は、ちらつくので灰色にする
+    return vec4(vec3(mix(0.1, 0.92, stripe) * mix(0.55, 1.0, abs(n.z))), 1.0);
+  }
+  if (shading == 5) return vec4((gl_FrontFacing ? vec3(0.36, 0.56, 0.95) : vec3(0.95, 0.27, 0.22)) * mix(0.4, 1.0, abs(n.z)), 1.0);
+  if (!gl_FrontFacing) n = -n;
+  float key = max(dot(n, normalize(vec3(-0.45, 0.65, 0.62))), 0.0);
+  float fill = max(dot(n, normalize(vec3(0.8, -0.1, 0.5))), 0.0);
+  float shine = pow(max(dot(n, normalize(vec3(-0.25, 0.36, 0.9))), 0.0), 40.0);
+  return vec4(vec3(0.15, 0.155, 0.17) + key * vec3(0.62, 0.61, 0.59) + fill * vec3(0.12, 0.14, 0.17) + shine * 0.12, 1.0);
+}
+
+vec4 material(vec3 n, vec3 eye) {
+  float light = dot(n, -lightDirection);
+  vec4 color = baseColor();
   if (sphereMode > 0) {
     vec4 s = texture(sphereMap, sphereMode == 3 ? vUv1 : vSphere * vec2(0.5, -0.5) + 0.5);
     float base = sphereMode == 2 ? 0.0 : 1.0;
@@ -180,6 +238,13 @@ void main() {
   }
   vec3 h = normalize(eye - lightDirection);
   color.rgb += pow(max(dot(h, n), 1e-4), max(specular.a, 0.0)) * specular.rgb * lightColor;
+  return color;
+}
+
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 eye = normalize(vEye);
+  vec4 color = shading == 0 ? material(n, eye) : inspect();
   if (color.a < 0.004) discard;
   float mark = highlight * highlightGain;
   if (mark > 0.0) {
@@ -247,10 +312,24 @@ vec4 closer(vec4 view) {
 }
 `;
 
-export const wireVertex = skinning + closer + /* glsl */`
+/**
+ * 線だけの表示では、向こう側を向く面の線を薄くして、前後を見分けられるようにする。
+ * 画面での辺が短い所も薄くして、細かいメッシュが塗りつぶしにならないようにする。
+ */
+export const wireVertex = skinning + eyeFrom + closer + /* glsl */`
+uniform int shading;
+uniform vec2 resolution;
+uniform float edgeLength; // 材質の辺の、だいたいの長さ
+out float vFade;
 void main() {
   vec3 p, n;
   skin(p, n);
+  vFade = 1.0;
+  if (shading == 7) {
+    float w = (projectionMatrix * modelViewMatrix * vec4(p, 1.0)).w;
+    float pixels = edgeLength * projectionMatrix[1][1] * resolution.y * 0.5 / max(w, 1e-4);
+    vFade = mix(0.3, 1.0, smoothstep(-0.3, 0.5, dot(n, normalize(eyeFrom(p))))) * clamp(pixels / 12.0, 0.12, 1.6);
+  }
   gl_Position = closer(modelViewMatrix * vec4(p, 1.0));
 }`;
 
@@ -263,6 +342,21 @@ void main() {
   vec4 root = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   float unit = projectionMatrix[1][1] * resolution.y * 0.5 / max(root.w, 1e-4);
   gl_Position = closer(modelViewMatrix * vec4(p + n * end * min(0.3, 24.0 / unit), 1.0));
+}`;
+
+export const wireFragment = /* glsl */`
+precision highp float;
+precision highp int;
+uniform vec4 m[11];
+uniform vec4 color;
+uniform vec3 accent;
+uniform float highlightGain;
+uniform int shading;
+in float vFade;
+out vec4 result;
+void main() {
+  float mark = shading == 7 ? m[10].w * highlightGain : 0.0;
+  result = mix(vec4(color.rgb, color.a * vFade), vec4(accent, 0.9), mark);
 }`;
 
 export const flatFragment = /* glsl */`
