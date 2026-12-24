@@ -1,6 +1,8 @@
 import { cliName } from "@pmxforge/core";
-import { useEffect, useRef, useState } from "react";
-import { agentOf, answerPermission, askAi, attempt, describeSelection, findAi, setAgent, setAutoApply, setDraft, setPreviewing, settleProposal, stopAi, toast, useEditor } from "../editor.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { command, runCommand, withKey } from "../commands.ts";
+import { agentOf, answerPermission, askAi, attempt, describeSelection, findAi, leaveOut, removeMark, removeShot, setAgent, setAutoApply, setDraft, setPreviewing, settleProposal, stopAi, toast, useEditor } from "../editor.ts";
+import { describeMark, markSign } from "../focus.ts";
 import type { AgentInfo } from "../server.ts";
 import { AreaHeader } from "./areas.tsx";
 import { IconButton } from "./controls.tsx";
@@ -10,7 +12,7 @@ const examples = ["選んだ剛体の揺れを、もう少し柔らかくして"
 export function AiPanel() {
   const chat = useEditor((s) => s.chat), proposal = useEditor((s) => s.proposal), busy = useEditor((s) => s.aiBusy);
   const auto = useEditor((s) => s.autoApply), info = useEditor((s) => s.serverInfo), connection = useEditor((s) => s.connection);
-  const selection = useEditor((s) => s.selection), model = useEditor((s) => s.model);
+  const model = useEditor((s) => s.model), pointing = useEditor((s) => s.pointing);
   const text = useEditor((s) => s.draft), outside = useEditor((s) => s.outsideAi);
   const agent = useEditor(agentOf), permission = useEditor((s) => s.permission);
   const missing = connection !== "none" && agent && !agent.found && !outside;
@@ -36,7 +38,8 @@ export function AiPanel() {
           {examples.map((e) => <button key={e} type="button" onClick={() => setDraft(e)}>{e}</button>)}
           {connection === "none" && <p className="note">AIを使うには、アプリか <code>{cliName} open</code> から開いてください。</p>}
         </div>}
-        {chat.map((m) => <div key={m.id} className={`message ${m.from}`}>{m.from === "user" && m.context && <span className="context">{m.context}</span>}{m.text}</div>)}
+        {chat.map((m) => <div key={m.id} className={`message ${m.from}`}>{m.from === "user" && m.context && <span className="context">{m.context}</span>}{m.text}
+          {m.from === "user" && m.images && m.images.length > 0 && <span className="shots">{m.images.map((url) => <img key={url} src={url} alt="添えた画面" />)}</span>}</div>)}
         {permission && <section className="permission" aria-label="AIからの確認">
           <h3>AIが、モデルの編集以外の操作をしようとしています</h3><p>{permission.title}</p>
           {permission.detail && <pre>{permission.detail}</pre>}
@@ -46,14 +49,36 @@ export function AiPanel() {
       </div>
       {proposal && <ProposalCard />}
       <div className="compose">
-        {model && selection && selection.indices.length > 0 && <span className="context">対象: {describeSelection(selection)}</span>}
+        {model && <Attached />}
         <textarea rows={3} placeholder={model ? "AIに頼む" : "先にモデルを開いてください"} disabled={!model} value={text} onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+        <span className="tools">
+          <IconButton icon="pin" label={withKey("ai.point", "3Dビューで、AIに伝える所を円形ブラシで塗って指す")} text="指す" active={pointing} disabled={!model} onClick={() => runCommand(command("ai.point"))} />
+          <IconButton icon="camera" label="今の画面を、指した所の番号ごと画像にして添える" text="画像" disabled={!model} onClick={() => runCommand(command("ai.shot"))} />
+        </span>
         <IconButton icon="send" label="送る（Enter）" className="send" disabled={text.trim() === "" || busy !== null || !model} onClick={send} />
       </div>
       {agent?.found && <p className="note sent-to">送った文と、AIが調べたモデルの内容や画面の画像は、{agent.sendsTo} に送られます。</p>}
     </>
   );
+}
+
+/** 依頼に添えるもの。× で外せる */
+function Attached() {
+  const model = useEditor((s) => s.model)!, selection = useEditor((s) => s.selection), without = useEditor((s) => s.without);
+  const looking = useEditor((s) => s.looking), marks = useEditor((s) => s.marks), shots = useEditor((s) => s.shots);
+  const named = useMemo(() => marks.map(({ number, mark }) => ({ number, label: describeMark(model, mark).label })), [marks, model]);
+  return (
+    <div className="attached" role="group" aria-label="依頼に添えるもの">
+      {!without.selection && selection && selection.indices.length > 0 && <Tag label={`対象: ${describeSelection(selection)}`} onRemove={() => leaveOut("selection")} />}
+      {!without.view && <Tag label={`視点: ${looking}`} title="カメラの位置と、見えている材質を伝えます。左右はモデル自身の左右です" onRemove={() => leaveOut("view")} />}
+      {named.map((m) => <Tag key={`m${m.number}`} mark label={`${markSign(m.number)} ${m.label}`} title="材質、位置、近いボーンや剛体を伝えます" onRemove={() => removeMark(m.number)} />)}
+      {shots.map((s) => <span key={s.id} className="shot"><img src={s.url} alt="添える画面" /><IconButton icon="close" label="この画像を外す" onClick={() => removeShot(s.id)} /></span>)}
+    </div>
+  );
+}
+function Tag({ label, title = label, mark = false, onRemove }: { label: string; title?: string; mark?: boolean; onRemove: () => void }) {
+  return <span className={`tag ${mark ? "mark" : ""}`} title={title}><span>{label}</span><IconButton icon="close" label={`「${label}」を添えない`} onClick={onRemove} /></span>;
 }
 
 function ProposalCard() {

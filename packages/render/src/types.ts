@@ -47,6 +47,38 @@ export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" 
 export type Shading = "material" | "texture" | "solid" | "normals" | "zebra" | "facing" | "xray" | "wireframe";
 export type PickTarget = "materials" | "bones" | "rigidBodies" | "joints";
 export interface PickResult { target: PickTarget; index: number }
+/** 利用者がAIに伝えるために、画面で指した所。items は、塗った所に中心が入っているボーンなど */
+export type Mark =
+  | { readonly kind: "item"; readonly target: "bones" | "rigidBodies" | "joints"; readonly index: number }
+  | {
+    readonly kind: "point" | "area";
+    /** 指した所に見えている材質 */
+    readonly materials: readonly number[];
+    /** 点なら、いちばん近い頂点1つ。範囲なら、塗った頂点 */
+    readonly vertices: readonly number[];
+    /** 印を出す所。頂点の番号と、そこからのずれ（今の姿勢で）。面が見えていなければ null で、items の最初のものに出す */
+    readonly anchor: { readonly vertex: number; readonly offset: Vec3 } | null;
+    readonly items: MarkItems;
+  };
+export type MarkItems = Readonly<Record<"bones" | "rigidBodies" | "joints", readonly number[]>>;
+/** 円形ブラシの1筆。見えている所だけを塗る */
+export interface BrushStroke {
+  /** Shift を押しながら塗って、消す */
+  readonly erase: boolean;
+  /** 塗り始めの円に入った頂点。どの印の続きかを決めるのに使う */
+  readonly first: readonly number[];
+  readonly vertices: readonly number[];
+  /** 塗った頂点を持ちうる、見えている材質 */
+  readonly materials: readonly number[];
+  readonly items: MarkItems;
+  /** 動かさずに離したときの、カーソルの下。ボーンなどの上か、円に頂点が入らなかった面の上 */
+  readonly hit: Mark | null;
+  /** 円の通った所にある印の番号 */
+  readonly passed: readonly number[];
+}
+/** 今の視点。PMXの座標で、角度はラジアン。yaw は正面が0で、モデルの左へ回ると増える */
+export interface Look { readonly position: Vec3; readonly target: Vec3; readonly yaw: number; readonly pitch: number }
+
 /** left・right はモデルから見た左右 */
 export type ViewName = "front" | "back" | "left" | "right" | "top" | "bottom" | "three-quarter";
 /** all は移動・回転・大きさの取っ手をまとめて出す */
@@ -75,5 +107,7 @@ export interface ScreenshotOptions {
   view?: string;
   /** 補助表示と確認用の見え方を、画面のとおりに入れる。省略時は本来の材質だけ */
   overlays?: boolean;
+  /** 指した所の印と番号を入れる */
+  marks?: boolean;
   background?: "theme" | "transparent";
 }

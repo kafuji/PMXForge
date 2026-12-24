@@ -18,7 +18,7 @@ const shadings = (["material", "texture", "solid", "normals", "zebra", "facing",
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
-  ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "edit.delete"]],
+  ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
 ];
 
@@ -32,7 +32,7 @@ export function ViewArea() {
   const box = useRef<HTMLDivElement>(null);
   const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror);
   const proposal = useEditor((s) => s.proposal), previewing = useEditor((s) => s.previewing), view = useEditor((s) => s.view), transform = useEditor((s) => s.transform);
-  const connection = useEditor((s) => s.connection);
+  const connection = useEditor((s) => s.connection), pointing = useEditor((s) => s.pointing);
   useEffect(() => startStage(box.current!), []);
   return (
     <>
@@ -57,6 +57,7 @@ export function ViewArea() {
             <IconButton icon="eye" label={`視点（${keysOf("pie.view").map(showKey).join(" か ")}）`} onClick={(e) => openPie("view", e.clientX, e.clientY, null)} />
           </div>
           {transform ? <div className="banner transform">{transform}</div>
+            : pointing ? <div className="banner">AIに伝える所を塗る（離れた所は次の番号になります）</div>
             : proposal && !proposal.broken && <div className="banner">{previewing ? "AIの変更案を表示中" : "変更前を表示中"}: {proposal.label}</div>}
           <Transport />
         </> : <Welcome />}

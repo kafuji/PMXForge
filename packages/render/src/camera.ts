@@ -36,6 +36,8 @@ export class OrbitCamera {
   get orthographic(): boolean { return this.chosen || this.aligned; }
   /** 注視点までの距離 */
   get distance(): number { return this.now.distance; }
+  /** 注視点と向き（three.js の座標系） */
+  get orbitNow(): Readonly<Orbit> { return this.now; }
   get state(): ViewState { return { view: this.view, orthographic: this.orthographic }; }
 
   setOrthographic(on: boolean): void {

@@ -122,6 +122,9 @@ class Viewport {
   setSelection(selection: { target: Collection; indices: readonly number[] } | null, mirrored?: readonly number[]): void; // mirrored は、ミラー編集で一緒に変わるもの
   /** 画面に出さず、選べないようにする。材質・ボーン・剛体・ジョイントのそれぞれで覚える */
   setHidden(target: PickTarget, indices: ReadonlySet<number>): void;
+  /** 入れている間は、左ボタンで選ばずに、円形ブラシでAIに伝える所を塗る。どの印に足すかは app/src/focus.ts の paint が決める */
+  onBrush: ((stroke: BrushStroke) => void) | null;
+  setMarks(marks: readonly { number: number; mark: Mark }[]): void;
   setGizmo(mode: "none" | "translate" | "rotate" | "scale" | "all", space: "local" | "world"): void;
   /** G・R・S の変形を始める。できなければ理由を返す。始めたら終わるまで、キーは key に渡す */
   beginTransform(kind: "translate" | "rotate" | "scale"): string | null;
@@ -195,7 +198,7 @@ class Viewport {
 
 | method | params → result |
 | --- | --- |
-| `getState` | `{}` → `{ path, name, dirty, revision, counts, selection, mirrorEditing, pendingProposal, history }` |
+| `getState` | `{}` → `{ path, name, dirty, revision, counts, selection, view, marks, attachedImages, mirrorEditing, pendingProposal, history }` |
 | `open` | `{ path }` → getState と同じ。未保存の編集があれば error |
 | `save` | `{ path? }` → `{ path }` |
 | `query` | core の `queryItems` の引数 → 結果 |
@@ -207,8 +210,9 @@ class Viewport {
 | `screenshot` | `{ view?, width?, height? }` → `{ mimeType, base64 }` |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
+| `attachments` | `{}` → `{ images: [{ mimeType, base64 }] }`。利用者が依頼に添えた画面の画像 |
 | `texture` | `{ index, maxSize? }` → `{ path, width, height, mimeType, base64 }` |
-| `waitForRequest` | `{ timeoutMs }` → `{ request: { id, text, selection } \| null }` |
+| `waitForRequest` | `{ timeoutMs }` → `{ request: { id, text, selection, view, marks, images } \| null }` |
 | `replyRequest` | `{ id, text, done }` → `{}` |
 
 ### 「AI」の欄のエージェント
@@ -217,6 +221,13 @@ class Viewport {
 2. Claude Code（`claude -p`）と Codex（`codex exec`）は、`assistant.ts` が1回ごとに起動する。自分の道具を外せるので、ACPより囲いが固い。Codex には利用者の設定を読ませず、モデルの選択だけを引き継ぐ。
 3. そのほかは、`acp.ts` が Agent Client Protocol で話す。最後に使った1つは、会話を続けるために動かしたままにする。
 4. 許可の確認には、編集画面の道具だと確かに言えるものだけ自動で答える。名前が紛らわしいものは人間に聞く。「ずっと許可」は選ばない（相手の設定に残るため）。
+
+### AIに伝える注目箇所
+
+1. 3Dビューで指した所は `Mark`（render/src/types.ts）。画面の画素から材質の番号と奥行きを読み、見えている頂点に直す。画像ではなくモデルの番号で持つので、姿勢が変わっても、編集しても同じ所を指す。
+2. AIに渡す言葉と番号は `app/src/focus.ts` だけで作る。範囲の頂点は数だけを書き、番号はスクリプトの `marks` で渡す。
+3. 画像は文に載せず、道具（`view_attachments`）で取りに来てもらう。画像の渡し方がエージェントごとに違うため。
+4. 依頼の途中のAIには、その依頼に添えたものだけを見せる。利用者が外した選択と視点は、`getState` にも出さない。
 
 ### AIのスクリプト
 

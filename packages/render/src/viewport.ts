@@ -1,10 +1,12 @@
 import * as THREE from "three";
-import type { Collection, PmxModel } from "@pmxforge/core";
+import { verticesOfMaterials } from "@pmxforge/core";
+import type { Collection, PmxModel, Vec3 } from "@pmxforge/core";
 import { Backdrop } from "./backdrop.ts";
 import { OrbitCamera, clipRange, isViewName } from "./camera.ts";
 import type { ViewCamera } from "./camera.ts";
 import { Extent } from "./extent.ts";
 import { Gizmo } from "./gizmo.ts";
+import { MarkBadges, drawBadge, nearSegment } from "./marks.ts";
 import { ModelView } from "./model-view.ts";
 import { BodyOverlay, BoneOverlay, JointOverlay, boneHead, bodyMatrix, jointMatrix } from "./overlays.ts";
 import type { Marked, PickRay } from "./overlays.ts";
@@ -14,7 +16,7 @@ import { themes } from "./theme.ts";
 import type { ThemeName } from "./theme.ts";
 import type { Projector } from "./transform.ts";
 import type {
-  ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, TextureSource, TransformKind,
+  BrushStroke, ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Look, Mark, MarkItems, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, TextureSource, TransformKind,
   ViewAxes, ViewName, ViewState,
 } from "./types.ts";
 
@@ -23,6 +25,24 @@ THREE.ColorManagement.enabled = false;
 
 const nothing: Marked = { selected: new Set(), mirrored: new Set() };
 const none: ReadonlySet<number> = new Set();
+type Placed = { readonly id: number; readonly x: number; readonly y: number };
+/** 塗っている途中の1筆。視点は途中で変わらないので、見えている頂点の画面での位置を、始めに1度だけ調べる */
+interface Stroke {
+  readonly erase: boolean;
+  readonly surface: readonly Placed[];
+  readonly materials: readonly number[];
+  readonly items: Readonly<Record<keyof MarkItems, readonly Placed[]>>;
+  readonly marks: readonly Placed[];
+  readonly first: readonly number[];
+  readonly vertices: Set<number>;
+  readonly inside: Readonly<Record<keyof MarkItems, Set<number>>>;
+  readonly passed: Set<number>;
+  /** 始めた所にあるボーンなど。動かさずに離したら、これを指す */
+  readonly item: Mark | null;
+  moved: boolean;
+  x: number;
+  y: number;
+}
 const nothingHidden = { materials: none, bones: none, rigidBodies: none, joints: none };
 
 export class Viewport {
@@ -37,6 +57,10 @@ export class Viewport {
   onViewState: ((state: ViewState) => void) | null = null;
   /** 視点の向きが変わるたびに、X・Y・Z軸が画面でどちらを向くかを渡す */
   onAxes: ((axes: ViewAxes) => void) | null = null;
+  /** 視点が動くたびに呼ぶ */
+  onLook: ((look: Look) => void) | null = null;
+  /** 円形ブラシで1筆塗り終えたとき。入れている間は、左ボタンで選ばずに塗り、ホイールで太さを変える */
+  onBrush: ((stroke: BrushStroke) => void) | null = null;
   onFrame: ((deltaSeconds: number) => boolean) | null = null;
   readonly canvas: HTMLCanvasElement;
 
@@ -47,7 +71,7 @@ export class Viewport {
   private readonly overlayScene = new THREE.Scene();
   private readonly overlayRoot = new THREE.Group();
   private readonly pickScene = new THREE.Scene();
-  private readonly pickTarget = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  private readonly pickTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   private readonly orbit = new OrbitCamera();
   private readonly backdrop = new Backdrop();
   private readonly model: ModelView;
@@ -57,6 +81,13 @@ export class Viewport {
   private readonly gizmo: Gizmo;
   private readonly pointer: PointerControl;
   private readonly boxFrame = document.createElement("div");
+  /** 円形ブラシの半径（CSSピクセル） */
+  brushRadius = 40;
+  private readonly brushRing = document.createElement("div");
+  private brushAt: { x: number; y: number } | null = null;
+  private stroke: Stroke | null = null;
+  private readonly badges: MarkBadges;
+  private marks: readonly { readonly number: number; readonly mark: Mark }[] = [];
   private readonly overlayResolution = { value: new THREE.Vector2(1, 1) };
 
   private runtime: RuntimeView | null = null;
@@ -90,7 +121,9 @@ export class Viewport {
     this.depthBits = gl.getParameter(gl.DEPTH_BITS) as number;
     this.canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none;outline:none";
     this.boxFrame.style.cssText = "position:absolute;display:none;pointer-events:none;border:1px dashed #ffb27a;background:#ff7a2f1f";
-    container.append(this.canvas, this.boxFrame);
+    this.brushRing.style.cssText = "position:absolute;left:0;top:0;display:none;pointer-events:none;border-radius:50%;border:1.5px dashed #fff;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)";
+    this.badges = new MarkBadges();
+    container.append(this.canvas, this.badges.root, this.boxFrame, this.brushRing);
 
     const invalidate = () => this.invalidate();
     this.model = new ModelView(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()), invalidate);
@@ -113,7 +146,12 @@ export class Viewport {
 
     this.pointer = attachPointer(this.canvas, this.orbit, this.gizmo, {
       changed: invalidate,
-      click: (event) => { if (this.onPick) this.onPick(this.pick(event.clientX, event.clientY), event); },
+      brushing: () => this.onBrush !== null && this.runtime !== null,
+      brush: (phase, x, y, erase) => this.brush(phase, x, y, erase),
+      brushSize: (factor) => { this.brushRadius = Math.min(400, Math.max(4, this.brushRadius * factor)); invalidate(); },
+      hover: (at) => { this.brushAt = at; if (this.onBrush) invalidate(); },
+      click: (event) => {
+        if (this.onPick) this.onPick(this.pick(event.clientX, event.clientY), event); },
       menu: (event) => this.onMenu?.(event),
       box: (area, done, event) => {
         const { style } = this.boxFrame;
@@ -142,6 +180,7 @@ export class Viewport {
     this.runtime = runtime;
     this.hidden = nothingHidden;
     this.setSelection(null);
+    this.setMarks([]);
     const loaded = this.model.setRuntime(runtime, textures);
     this.measure(runtime?.model ?? null);
     this.framed = false;
@@ -219,9 +258,159 @@ export class Viewport {
   }
   startBoxSelect(): void { this.pointer.boxNext(); }
 
+  /** 指した所の印を出す */
+  setMarks(marks: readonly { readonly number: number; readonly mark: Mark }[]): void {
+    this.marks = marks;
+    this.showMarked();
+    this.invalidate();
+  }
+  /** 印を出す所（PMX座標、今の姿勢） */
+  private markPoint(mark: Mark): THREE.Vector3 | null {
+    const { runtime } = this;
+    if (!runtime) return null;
+    if (mark.kind !== "item" && mark.anchor) {
+      const { vertex, offset } = mark.anchor;
+      return vertex < runtime.model.vertices.count ? this.model.skinned(vertex, new THREE.Vector3())?.add(new THREE.Vector3(...offset)) ?? null : null;
+    }
+    const item = mark.kind === "item" ? mark : itemsOf(mark.items)[0];
+    return item && runtime.model[item.target][item.index] ? itemPoint(runtime, item.target, item.index, new THREE.Vector3()) : null;
+  }
+  private placedMarks(): { number: number; x: number; y: number }[] {
+    const { project } = this.projector();
+    return this.marks.flatMap(({ number, mark }) => {
+      const point = this.markPoint(mark), at = point && project(point);
+      return at ? [{ number, x: at.x, y: at.y }] : [];
+    });
+  }
+
+  /** 印の付いた頂点と、塗っている途中のものを光らせる */
+  private showMarked(): void {
+    const marked = new Set(this.marks.flatMap(({ mark }) => (mark.kind === "area" ? mark.vertices : []))), { stroke } = this;
+    for (const v of stroke?.vertices ?? []) if (stroke!.erase) marked.delete(v); else marked.add(v);
+    this.model.setMarked([...marked]);
+  }
+  private placeRing(): void {
+    const { style } = this.brushRing, r = this.brushRadius, at = this.onBrush && this.runtime ? this.brushAt : null;
+    style.display = at ? "block" : "none";
+    if (!at) return;
+    style.width = style.height = `${r * 2}px`;
+    style.transform = `translate(${at.x - r}px,${at.y - r}px)`;
+  }
+
+  private brush(phase: "start" | "move" | "end" | "cancel", x: number, y: number, erase: boolean): void {
+    if (phase === "start") { this.stroke = this.beginStroke(x, y, erase); if (!this.stroke.item) this.dab(x, y); }
+    const { stroke } = this;
+    if (!stroke) return;
+    if (phase === "move") {
+      // ボーンなどの上から塗り始めたら、始めた所も塗る
+      if (!stroke.moved) { stroke.moved = true; if (stroke.item) this.dab(stroke.x, stroke.y); }
+      this.dab(x, y);
+    }
+    // 消すときは、ボーンなどの上でも、円の中をすべて消す
+    if (phase === "end" && !stroke.moved && stroke.item && stroke.erase) this.dab(x, y);
+    if (phase === "end" || phase === "cancel") this.stroke = null;
+    if (phase === "end") {
+      const { first, vertices, materials, inside, passed, moved, item } = stroke, items = { bones: [...inside.bones], rigidBodies: [...inside.rigidBodies], joints: [...inside.joints] };
+      this.onBrush?.({
+        erase: stroke.erase, first, materials, passed: [...passed],
+        ...(!moved && item && !stroke.erase ? { vertices: [], items: { bones: [], rigidBodies: [], joints: [] }, hit: item }
+          : { vertices: [...vertices], items, hit: !moved && vertices.size === 0 ? this.surfacePoint(x, y) : null }),
+      });
+    }
+    this.showMarked();
+    this.invalidate();
+  }
+  private beginStroke(x: number, y: number, erase: boolean): Stroke {
+    const runtime = this.runtime!, { project } = this.projector(), point = new THREE.Vector3(), rect = this.canvas.getBoundingClientRect();
+    const place = (target: keyof MarkItems, overlay: { root: THREE.Object3D }): Placed[] => (!overlay.root.visible ? [] : runtime.model[target].flatMap((_, id) => {
+      const at = this.hidden[target].has(id) ? null : project(itemPoint(runtime, target, id, point));
+      return at ? [{ id, x: at.x, y: at.y }] : [];
+    }));
+    const { vertices: surface, materials } = this.visibleVertices(), hit = this.pick(x + rect.left, y + rect.top);
+    return {
+      erase, surface, materials, x, y, moved: false, vertices: new Set(), passed: new Set(),
+      first: surface.filter((v) => nearSegment(v, { x, y }, { x, y }, this.brushRadius)).map((v) => v.id),
+      items: { bones: place("bones", this.bones), rigidBodies: place("rigidBodies", this.bodies), joints: place("joints", this.joints) },
+      inside: { bones: new Set(), rigidBodies: new Set(), joints: new Set() },
+      marks: this.placedMarks().map(({ number, ...at }) => ({ id: number, ...at })),
+      item: hit && hit.target !== "materials" ? { kind: "item", target: hit.target, index: hit.index } : null,
+    };
+  }
+  private dab(x: number, y: number): void {
+    const { stroke } = this;
+    if (!stroke) return;
+    this.dabInto(stroke, x, y);
+    this.showMarked();
+  }
+  /** 前の位置からここまで、円が通った所を塗る */
+  private dabInto(stroke: Stroke, x: number, y: number): void {
+    const from = { x: stroke.x, y: stroke.y }, to = { x, y }, add = (list: readonly Placed[], into: Set<number>) => { for (const p of list) if (nearSegment(p, from, to, this.brushRadius)) into.add(p.id); };
+    add(stroke.surface, stroke.vertices);
+    add(stroke.marks, stroke.passed);
+    for (const target of ["bones", "rigidBodies", "joints"] as const) add(stroke.items[target], stroke.inside[target]);
+    stroke.x = x;
+    stroke.y = y;
+  }
+  /** 円に頂点が入らないほど大きな面では、カーソルの下の1点を指す */
+  private surfacePoint(x: number, y: number): Mark | null {
+    const { data } = this.readSurface(Math.floor(x), Math.floor(y), 1, 1, 1, 1);
+    if (!data[0]) return null;
+    const materials = [data[0] - 1], anchor = this.anchorAt(x, y, data[1], materials);
+    return anchor && { kind: "point", materials, vertices: [anchor.vertex], anchor, items: { bones: [], rigidBodies: [], joints: [] } };
+  }
+  /** 画面に見えている頂点と、その位置。ほかの面に隠れたものは除く */
+  private visibleVertices(): { vertices: Placed[]; materials: number[] } {
+    const { width, height } = this, scale = Math.min(1, 1024 / Math.max(width, height)), w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+    const { data } = this.readSurface(0, 0, width, height, w, h), seen = new Set<number>();
+    for (let i = 0; i < data.length; i += 4) if (data[i]) seen.add(data[i] - 1);
+    const materials = [...seen].sort((a, b) => a - b);
+    const { project } = this.projector(), view = this.orbit.camera.matrixWorldInverse.elements, point = new THREE.Vector3(), slack = this.extent.size * 0.004;
+    const vertices = verticesOfMaterials(this.runtime!.model, materials).flatMap((id): Placed[] => {
+      const at = this.model.skinned(id, point) && project(point);
+      if (!at) return [];
+      // 読んだ画像は下の行から並ぶ
+      const px = Math.floor(at.x * scale), py = h - 1 - Math.floor(at.y * scale);
+      if (px < 0 || py < 0 || px >= w || py >= h) return [];
+      const depth = -(view[2] * point.x + view[6] * point.y - view[10] * point.z + view[14]);
+      // 傾いた面の縁は1画素で奥行きが大きく変わるので、まわりの画素のどれかに見えていればよい
+      for (let y = Math.max(0, py - 1); y <= Math.min(h - 1, py + 1); y++) {
+        for (let x = Math.max(0, px - 1); x <= Math.min(w - 1, px + 1); x++) if (data[(y * w + x) * 4] && depth <= data[(y * w + x) * 4 + 1] + slack) return [{ id, x: at.x, y: at.y }];
+      }
+      return [];
+    });
+    return { vertices, materials };
+  }
+  /** 画面の位置と奥行きから、面の上の点にいちばん近い頂点を探す */
+  private anchorAt(x: number, y: number, depth: number, materials: readonly number[]): { vertex: number; offset: Vec3 } | null {
+    const { origin, direction } = this.projector().ray(x, y), view = this.orbit.camera.matrixWorldInverse.elements;
+    const start = -(view[2] * origin.x + view[6] * origin.y - view[10] * origin.z + view[14]), step = -(view[2] * direction.x + view[6] * direction.y - view[10] * direction.z);
+    const hit = origin.addScaledVector(direction, (depth - start) / step), point = new THREE.Vector3();
+    let vertex = -1, nearest = Infinity;
+    for (const v of verticesOfMaterials(this.runtime!.model, materials)) {
+      const d = this.model.skinned(v, point)?.distanceToSquared(hit) ?? Infinity;
+      if (d < nearest) { nearest = d; vertex = v; }
+    }
+    return vertex < 0 ? null : { vertex, offset: hit.sub(this.model.skinned(vertex, point)!).toArray() };
+  }
+
+  get look(): Look {
+    const { target, yaw, pitch } = this.orbit.orbitNow, { position } = this.orbit.camera;
+    return { position: [position.x, position.y, -position.z], target: [target.x, target.y, -target.z], yaw, pitch };
+  }
+  /** 画面に見えている材質と、それぞれがモデルの写っている所に占める割合。多い順 */
+  visibleMaterials(): { index: number; share: number }[] {
+    if (!this.runtime || this.lost || !this.width || !this.height) return [];
+    const scale = Math.min(1, 256 / Math.max(this.width, this.height)), counts = new Map<number, number>();
+    const { data } = this.readSurface(0, 0, this.width, this.height, Math.max(1, Math.round(this.width * scale)), Math.max(1, Math.round(this.height * scale)));
+    let total = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i]) { total++; counts.set(data[i] - 1, (counts.get(data[i] - 1) ?? 0) + 1); }
+    return [...counts].map(([index, count]) => ({ index, share: count / total })).sort((a, b) => b.share - a.share);
+  }
+
   setTheme(theme: ThemeName): void {
     this.theme = themes[theme];
     this.backdrop.setTheme(this.theme);
+    this.badges.setTheme(this.theme);
     this.model.setTheme(this.theme);
     this.invalidate();
   }
@@ -277,12 +466,10 @@ export class Viewport {
     const { runtime } = this;
     if (!runtime || this.lost || !this.width) return [];
     if (target === "materials") return this.pickMaterials(area);
-    const { project } = this.projector(), point = new THREE.Vector3(), matrix = new THREE.Matrix4();
+    const { project } = this.projector(), point = new THREE.Vector3();
     return runtime.model[target].flatMap((_, i) => {
       if (this.hidden[target].has(i)) return [];
-      if (target === "bones") boneHead(runtime, i, null, point);
-      else point.setFromMatrixPosition(target === "rigidBodies" ? bodyMatrix(runtime, i, matrix) : jointMatrix(runtime, i, matrix));
-      const p = project(point);
+      const p = project(itemPoint(runtime, target, i, point));
       return p && p.x >= area.x && p.x <= area.x + area.width && p.y >= area.y && p.y <= area.y + area.height ? [i] : [];
     });
   }
@@ -311,7 +498,8 @@ export class Viewport {
       for (const part of parts) part.visible = false;
       this.setTargetSize(width, height, Math.max(1, height / 1000));
       this.renderer.setRenderTarget(target);
-      const draw = () => this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
+      const plain = () => this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
+      const draw = options.marks ? plain : () => this.model.withoutMarks(plain);
       if (overlays) draw(); else this.model.withMaterials(draw);
       pixels = new Uint8Array(width * height * 4);
       this.renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
@@ -327,7 +515,10 @@ export class Viewport {
     if (transparent) unpremultiply(image.data);
     else for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
     const canvas = new OffscreenCanvas(width, height);
-    canvas.getContext("2d")!.putImageData(image, 0, 0);
+    const context = canvas.getContext("2d")!;
+    context.putImageData(image, 0, 0);
+    // 画面と同じ視点と縦横の比で撮るときだけ、位置が合う
+    if (options.marks && !view) for (const { number, x, y } of this.placedMarks()) drawBadge(context, number, x * width / this.width, y * height / this.height, Math.max(1, height / 700), this.theme);
     return canvas.convertToBlob({ type: "image/png" });
   }
 
@@ -342,6 +533,8 @@ export class Viewport {
     this.renderer.forceContextLoss();
     this.canvas.remove();
     this.boxFrame.remove();
+    this.badges.root.remove();
+    this.brushRing.remove();
   }
 
   private tick(time: number): void {
@@ -363,6 +556,8 @@ export class Viewport {
       this.reportAxes();
       this.renderer.setRenderTarget(null);
       this.draw(this.orbit.camera, true);
+      this.badges.place(this.placedMarks());
+      this.placeRing();
     }
     if (more) this.invalidate();
     if (!this.request) this.lastFrame = 0;
@@ -372,6 +567,7 @@ export class Viewport {
     const { right, up, back } = this.projector(), key = `${this.orbit.camera.quaternion.toArray()}`;
     if (key === this.axesKey) return;
     this.axesKey = key;
+    this.onLook?.(this.look);
     this.onAxes?.([[right.x, up.x, back.x], [right.y, up.y, back.y], [right.z, up.z, back.z]]);
   }
 
@@ -489,33 +685,29 @@ export class Viewport {
   }
 
   private pickMaterial(x: number, y: number): PickResult | null {
-    const [index] = this.readMaterials(Math.floor(x), Math.floor(y), 1, 1, this.pickTarget);
-    return index === undefined ? null : { target: "materials", index };
+    const { data } = this.readSurface(Math.floor(x), Math.floor(y), 1, 1, 1, 1);
+    return data[0] ? { target: "materials", index: data[0] - 1 } : null;
   }
   private pickMaterials(area: BoxArea): number[] {
     const scale = Math.min(1, 512 / Math.max(area.width, area.height, 1));
-    const target = new THREE.WebGLRenderTarget(Math.max(1, Math.round(area.width * scale)), Math.max(1, Math.round(area.height * scale)),
-      { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    try { return this.readMaterials(area.x, area.y, Math.max(1, area.width), Math.max(1, area.height), target); } finally { target.dispose(); }
+    const { data } = this.readSurface(area.x, area.y, Math.max(1, area.width), Math.max(1, area.height), Math.max(1, Math.round(area.width * scale)), Math.max(1, Math.round(area.height * scale)));
+    const found = new Set<number>();
+    for (let i = 0; i < data.length; i += 4) if (data[i]) found.add(data[i] - 1);
+    return [...found].sort((a, b) => a - b);
   }
-  /** 材質番号を色として描いて読む */
-  private readMaterials(x: number, y: number, width: number, height: number, target: THREE.WebGLRenderTarget): number[] {
+  /** 画面の一部を columns×rows の点で調べる。1点ごとに4つの数で、初めが材質の番号+1（何もなければ0）、次がカメラからの奥行き。下の行から並ぶ */
+  private readSurface(x: number, y: number, width: number, height: number, columns: number, rows: number): { data: Float32Array } {
     this.model.sync(performance.now() / 1000);
-    const camera = this.orbit.camera.clone();
+    const camera = this.orbit.camera.clone(), data = new Float32Array(columns * rows * 4);
     camera.setViewOffset(this.width, this.height, x, y, width, height);
-    const pixels = new Uint8Array(target.width * target.height * 4);
-    this.renderer.setRenderTarget(target);
+    this.pickTarget.setSize(columns, rows);
+    this.renderer.setRenderTarget(this.pickTarget);
     this.renderer.setClearColor(0, 0);
     this.renderer.clear();
     this.renderModel(this.pickScene, camera);
-    this.renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
+    this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, columns, rows, data);
     this.renderer.setRenderTarget(null);
-    const found = new Set<number>();
-    for (let i = 0; i < pixels.length; i += 4) {
-      const id = pixels[i] + pixels[i + 1] * 256 + pixels[i + 2] * 65536;
-      if (id) found.add(id - 1);
-    }
-    return [...found].sort((a, b) => a - b);
+    return { data };
   }
 
   private modelBounds(): THREE.Box3 {
@@ -550,6 +742,16 @@ export class Viewport {
 }
 
 const flip = new THREE.Vector3(1, 1, -1);
+
+const itemsOf = (items: MarkItems) =>
+  (Object.keys(items) as (keyof typeof items)[]).flatMap((target) => items[target].map((index) => ({ target, index })));
+
+/** ボーンは根元、剛体とジョイントは中心 */
+function itemPoint(runtime: RuntimeView, target: "bones" | "rigidBodies" | "joints", index: number, out: THREE.Vector3): THREE.Vector3 {
+  if (target === "bones") return boneHead(runtime, index, null, out);
+  const matrix = new THREE.Matrix4();
+  return out.setFromMatrixPosition(target === "rigidBodies" ? bodyMatrix(runtime, index, matrix) : jointMatrix(runtime, index, matrix));
+}
 
 function toThree(box: THREE.Box3): THREE.Box3 {
   if (!box.isEmpty()) [box.min.z, box.max.z] = [-box.max.z, -box.min.z];
