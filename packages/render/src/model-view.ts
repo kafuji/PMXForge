@@ -4,7 +4,9 @@ import type { PmxModel, PmxVertices } from "@pmxforge/core";
 import {
   MaterialSlot, edgeFragment, edgeVertex, flatFragment, markVertex, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
 } from "./shaders.ts";
-import { createSkinDetail, surfaceLook, surfaceRoughness, surfaceTiling } from "./surface.ts";
+import { createPattern } from "./surface-pattern.ts";
+import type { SurfacePattern } from "./surface-pattern.ts";
+import { SurfaceSlot, fillSurface, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
 import type { Theme } from "./theme.ts";
 import { TextureStore, createSharedToons } from "./textures.ts";
 import type { EvaluatedMaterialView, RuntimeView, Shading, TextureSource } from "./types.ts";
@@ -12,6 +14,8 @@ import type { EvaluatedMaterialView, RuntimeView, Shading, TextureSource } from 
 interface MaterialSet {
   /** main・edge・pick・wire が共有する値。書き換えるだけで表示に反映される */
   readonly values: Float32Array;
+  /** 材質タイプの質感の値。main だけが使う */
+  readonly look: Float32Array;
   readonly main: THREE.RawShaderMaterial;
   readonly edge: THREE.RawShaderMaterial;
   readonly pick: THREE.RawShaderMaterial;
@@ -60,7 +64,8 @@ export class ModelView {
   private readonly textures: TextureStore;
   private readonly sharedToons = createSharedToons();
   private readonly white: THREE.DataTexture;
-  private readonly skinDetail = createSkinDetail();
+  /** 材質タイプの模様。使うものだけを作る */
+  private readonly patterns = new Map<SurfacePattern, THREE.DataTexture>();
   private readonly boneTexture: { value: THREE.DataTexture };
   private readonly shared;
   private readonly wireColor = { value: new THREE.Vector4() };
@@ -84,7 +89,6 @@ export class ModelView {
       ghost: { value: new THREE.Vector3() },
       shading: { value: shadingCode.material },
       surfaces: { value: true },
-      surfaceDetail: { value: this.skinDetail },
     };
     this.normalMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
@@ -175,7 +179,10 @@ export class ModelView {
       if (countsChanged) this.updateGroups();
       this.syncMaterialCount();
     }
-    if (before.indices !== after.indices || before.materials !== after.materials) this.measureFaces();
+    // 色などを動かすたびに測り直さない
+    const sameFaces = before.indices === after.indices && before.materials.length === after.materials.length
+      && before.materials.every((m, i) => m.indexCount === after.materials[i].indexCount && m.surface === after.materials[i].surface);
+    if (!sameFaces) this.measureFaces();
     if (before.materials !== after.materials || before.textures !== after.textures) this.updateTextures();
     if (before.morphs !== after.morphs) {
       this.morphRanges = null;
@@ -342,7 +349,7 @@ export class ModelView {
     this.marked = [];
     this.buildMarks();
     for (const set of this.sets) disposeSet(set);
-    for (const item of [...this.sharedToons, this.white, this.skinDetail, this.boneTexture.value, this.normalMaterial, this.markMaterial, this.markFill]) item.dispose();
+    for (const item of [...this.sharedToons, this.white, ...this.patterns.values(), this.boneTexture.value, this.normalMaterial, this.markMaterial, this.markFill]) item.dispose();
   }
 
   private isDrawn(index: number): boolean {
@@ -378,11 +385,23 @@ export class ModelView {
     if (!this.model) return;
     const { model } = this;
     faceRanges(model).forEach(([start, end], i) => {
-      const { wire, values } = this.sets[i], look = surfaceLook(model.materials[i].surface);
+      const { main, wire, look } = this.sets[i], type = surfaceLook(model.materials[i].surface);
       wire.uniforms.edgeLength.value = edgeLength(model, start, end);
-      values[MaterialSlot.Surface] = look?.code ?? 0;
-      values[MaterialSlot.SurfaceTiling] = look ? surfaceTiling(look, model, start, end) : 0;
+      fillSurface(look, type, model, start, end);
+      main.uniforms.surfacePattern.value = type?.pattern ? this.pattern(type.pattern) : this.white;
     });
+    const flow = surfaceFlow(model);
+    for (const [name, array, size] of [["tangent", flow?.tangents, 4], ["flow", flow?.flow, 1]] as const) {
+      const old = this.geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
+      if (!array) this.geometry.deleteAttribute(name);
+      else if (old) { old.array = array; old.needsUpdate = true; } else this.geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
+    }
+  }
+
+  private pattern(name: SurfacePattern): THREE.DataTexture {
+    let texture = this.patterns.get(name);
+    if (!texture) this.patterns.set(name, texture = createPattern(name));
+    return texture;
   }
 
   private syncMaterialCount(): void {
@@ -396,15 +415,16 @@ export class ModelView {
   }
 
   private createSet(index: number): MaterialSet {
-    const values = new Float32Array(MaterialSlot.Length);
+    const values = new Float32Array(MaterialSlot.Length), look = new Float32Array(SurfaceSlot.Length);
     const m = { value: values };
     const map = { value: this.white as THREE.Texture };
     const common = { glslVersion: THREE.GLSL3, transparent: true, depthWrite: true } as const;
     return {
       values,
+      look,
       main: new THREE.RawShaderMaterial({
         ...common, vertexShader: meshVertex, fragmentShader: meshFragment,
-        uniforms: { ...this.shared, m, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
+        uniforms: { ...this.shared, m, look: { value: look }, surfacePattern: { value: this.white }, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
       }),
       edge: new THREE.RawShaderMaterial({
         ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
@@ -483,7 +503,7 @@ export class ModelView {
     if (!model) return;
     const get = (index: number, clamp: boolean) => model.textures[index] ? this.textures.get(model.textures[index], clamp) : null;
     model.materials.forEach((m, i) => {
-      const { main, values } = this.sets[i];
+      const { main, values, look } = this.sets[i];
       const map = get(m.texture, false);
       const sphere = m.sphereMode ? get(m.sphereTexture, false) : null;
       const toon = m.sharedToon ? this.sharedToons[m.toon] ?? null : get(m.toon, true);
@@ -493,8 +513,8 @@ export class ModelView {
       values[MaterialSlot.HasTexture] = map ? 1 : 0;
       values[MaterialSlot.SphereMode] = sphere ? m.sphereMode : 0;
       values[MaterialSlot.HasToon] = toon ? 1 : 0;
-      const look = surfaceLook(m.surface);
-      if (look) values[MaterialSlot.SurfaceRoughness] = surfaceRoughness(look, m.sphereMode === 2 && sphere ? this.textures.contrast(model.textures[m.sphereTexture]) : null);
+      const type = surfaceLook(m.surface);
+      if (type) look[SurfaceSlot.Roughness] = surfaceRoughness(type, m.sphereMode === 2 && sphere ? this.textures.contrast(model.textures[m.sphereTexture]) : null);
     });
   }
 

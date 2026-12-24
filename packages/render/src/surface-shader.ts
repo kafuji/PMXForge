@@ -1,0 +1,218 @@
+/**
+ * 材質タイプの質感（surface.ts）。計算は RevivR と同じくリニアの色で行い、最後に sRGB へ戻す。
+ * 式と定数は RevivR の VRToonSurfacePbr.hlsl・VRToonSurfaceDetail.hlsl・VRToonSkin.hlsl に合わせる。
+ * 光の向きは画面のほかの材質と同じ。色と強さと環境光は、RevivR で質感を確かめた場面の値。
+ * モデル自身が落とす影と、その縁のにじみは、この画面に影がないので描かない。
+ */
+export const surfaceHeader = /* glsl */`
+uniform vec4 look[7]; // SurfaceSlot の並び
+#define surfaceKind int(look[0].x)
+#define surfaceRoughness look[0].y
+#define metalness look[0].z
+#define specularWeight look[0].w
+#define surfaceIor look[1].x
+#define coatWeight look[1].y
+#define coatRoughness look[1].z
+#define isGlass (look[1].w > 0.5)
+#define fuzzWeight look[2].x
+#define fuzzRoughness look[2].y
+#define anisotropy look[2].z
+#define hairWeight look[2].w
+#define patternTiling look[3].xy
+#define patternBump look[3].z
+#define patternContrast look[3].w
+#define edgeDensity look[4].x
+#define irisFirst look[5]
+#define irisSecond look[6]
+uniform sampler2D surfacePattern;
+in vec4 vTangent;
+in float vFlow;
+`;
+
+export const surfaceShader = /* glsl */`
+const vec3 keyLight = vec3(0.94, 0.8742, 0.8261);
+const vec3 skyLight = vec3(0.1255, 0.1470, 0.2051);
+const vec3 surroundings = vec3(0.0451, 0.0685, 0.1067);
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 softened(vec3 light) { return min(light, sqrt(light)); }
+float pow5(float x) { return x * x * x * x * x; }
+vec3 safeNormalize(vec3 v) { return v / sqrt(max(dot(v, v), 1e-12)); }
+
+/** 反射の広がり。d は GGX の分母 */
+float lobe(float r, float d, float nl, float nv) {
+  return r * r / max(d * d, 1e-7) * 0.5 / max(mix(2.0 * nl * nv, nl + nv, r), 1e-4);
+}
+float ggx(float r, float nh, float nl, float nv) { return lobe(r, nh * nh * (r * r - 1.0) + 1.0, nl, nv); }
+
+/** 撮影用の光るパネル1枚の映り込み。粗いほど、輪郭が広がって薄くなる */
+float spread(float x) { x = clamp(x * 0.5 + 0.5, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
+vec3 panel(vec3 r, float blur, vec3 center, vec3 across, vec3 up, vec3 color) {
+  vec3 facing = cross(across, up);
+  float t = dot(center, facing) / dot(r, facing);
+  if (!(t > 0.0 && t < 1e4)) return vec3(0.0);
+  vec3 at = r * t - center;
+  float w = blur * t, x = dot(at, across) / dot(across, across), y = dot(at, up) / dot(up, up);
+  float wx = w / length(across), wy = w / length(up);
+  return color * (spread((1.0 - x) / wx) - spread((-1.0 - x) / wx)) * (spread((1.0 - y) / wy) - spread((-1.0 - y) / wy));
+}
+/** 映り込む景色。RevivR の材質見本と同じ配置で、主なパネルを、この画面の光と同じ側に置く */
+vec3 environment(vec3 r, float roughness) {
+  r.x = -r.x;
+  float blur = 0.1 + 4.6 * roughness * roughness;
+  return surroundings
+    + panel(r, blur, vec3(-9.0, 10.0, -15.0), vec3(5.0, 0.0, 0.0), vec3(0.0, 3.0, 0.0), vec3(1.90, 1.72, 1.46))
+    + panel(r, blur, vec3(-9.0, 14.1, -15.0), vec3(5.0, 0.0, 0.0), vec3(0.0, 0.51, 0.0), vec3(1.25, 1.13, 0.96))
+    + panel(r, blur, vec3(17.0, 4.0, -3.0), vec3(0.0, 0.0, 2.5), vec3(0.0, 7.5, 0.0), vec3(0.80, 1.13, 1.45))
+    + panel(r, blur, vec3(-17.0, 3.0, 3.0), vec3(0.0, 0.0, 5.0), vec3(0.0, 8.0, 0.0), vec3(0.58, 0.67, 0.80))
+    + panel(r, blur, vec3(2.0, -11.0, -8.0), vec3(17.0, 0.0, 0.0), vec3(0.0, 0.0, 10.0), vec3(0.11, 0.10, 0.08))
+    + panel(r, blur, vec3(0.0, 17.0, -2.0), vec3(15.0, 0.0, 0.0), vec3(0.0, 0.0, 7.0), vec3(0.45, 0.59, 0.73));
+}
+
+struct Surface {
+  vec3 albedo;
+  vec3 normal;      // 反射に使う、細かな凹凸を含む法線
+  vec3 fibre;       // 繊維に沿った向き
+  float shift;      // 毛束ごとの、二つめの反射のずれ
+  float roughness;
+  vec3 oilNormal;   // 肌だけ。キメで細かく割れるつや
+  float oilRoughness;
+  float oil;
+  float relief;
+};
+
+/** 模様を読んで、色と法線と粗さに反映する。明暗の境には、元の法線を使う */
+Surface readSurface(vec3 albedo, vec3 n, vec3 eye) {
+  Surface s = Surface(albedo, n, vec3(0.0), 0.0, surfaceRoughness, n, clamp(surfaceRoughness * 0.58, 0.23, 0.65), 0.0, 0.0);
+  vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
+  vec3 t = safeNormalize(vTangent.xyz - n * dot(n, vTangent.xyz));
+  float turn = vTangent.w < 0.0 ? -1.0 : 1.0;
+  vec3 b = cross(n, t) * turn;
+  float bumpiness = 0.0;
+  if (surfaceKind == 1) {
+    if (patternTiling.x > 0.0) {
+      // 向きと細かさを変えた2枚を重ねて、繰り返しを目立たなくする
+      const mat2 rotation = mat2(0.8, 0.6, -0.6, 0.8);
+      vec2 at = uv * patternTiling;
+      vec4 fine = texture(surfacePattern, at) - 0.5, coarse = texture(surfacePattern, rotation * at * 0.47 + 0.37) - 0.5;
+      vec2 slope = fine.rg * 0.48 + coarse.rg * rotation * 0.19;
+      s.oilNormal = safeNormalize(n + t * slope.x + b * slope.y);
+      s.oilRoughness = clamp(s.oilRoughness + (fine.b + 0.6 * coarse.b) * 0.15, 0.215, 0.7);
+      s.relief = fine.a * 0.22 + coarse.a * 0.08;
+    }
+    s.oil = 0.56 * (1.0 - smoothstep(0.65, 1.0, surfaceRoughness));
+  } else if (irisFirst.z > 0.0) {
+    // 模様は奥に、角膜は手前にあるように見せる。元の絵は動かさない
+    vec2 q = (uv - irisFirst.xy) * irisFirst.zw, other = (uv - irisSecond.xy) * irisSecond.zw;
+    if (dot(other, other) < dot(q, q)) q = other;
+    float r2 = clamp(dot(q, q), 0.0, 1.0), disc = 1.0 - smoothstep(0.65, 1.0, r2);
+    vec2 inner = q - vec2(dot(eye, t), dot(eye, b)) * ((1.0 - r2) * 0.13);
+    float striae = texture(surfacePattern, inner * 0.5 + 0.5).r - 0.5;
+    s.normal = safeNormalize(n + (t * q.x + b * q.y) * (0.49 * disc));
+    s.albedo *= 1.0 + disc * (striae * 0.63 + 0.29 * clamp(-inner.y, 0.0, 1.0) - 0.32 * r2);
+  } else if (patternTiling.x > 0.0) {
+    bool sideways = hairWeight > 0.0 && vFlow < 0.0;
+    vec3 across = sideways ? -b : t, up = sideways ? t : b;
+    vec4 p = texture(surfacePattern, (sideways ? vec2(-uv.y, uv.x) : uv) * patternTiling) - 0.5;
+    if (hairWeight > 0.0) p *= clamp(abs(vFlow) * 4.0, 0.0, 1.0);
+    s.normal = safeNormalize(n + (across * p.x + up * p.y) * patternBump);
+    bumpiness = p.b * patternBump * 0.86;
+    s.albedo *= 1.0 + p.a * patternContrast;
+    s.fibre = safeNormalize(cross(s.normal, across)) * turn;
+    s.shift = p.b * 0.19;
+  }
+  s.roughness += bumpiness * 4.0 * s.roughness * (1.0 - s.roughness);
+  float side = 1.0 - clamp(dot(n, eye), 0.0, 1.0);
+  s.albedo *= 1.0 - edgeDensity * side * (1.4 - 0.4 * side);
+  return s;
+}
+
+const float coatF0 = 0.0532544; // 屈折率 1.6
+float coatEdge(float nv) { return coatWeight * mix(coatF0, max(1.0 - coatRoughness, coatF0), pow5(1.0 - nv)); }
+
+/** 平行光1つの反射 */
+vec3 reflected(Surface s, vec3 f0, vec3 l, vec3 eye, float nv) {
+  float nl = clamp(dot(s.normal, l), 0.0, 1.0);
+  if (nl <= 0.0) return vec3(0.0);
+  vec3 h = safeNormalize(l + eye);
+  float nh = clamp(dot(s.normal, h), 0.0, 1.0), lh = clamp(dot(l, h), 0.0, 1.0);
+  float r = max(s.roughness * s.roughness, 0.0078125), grazing = pow5(1.0 - lh);
+  vec3 fresnel = mix(mix(f0, vec3(min(specularWeight, 1.0)), grazing), mix(s.albedo, vec3(1.0), grazing), metalness);
+  vec3 color;
+  if (anisotropy > 0.0) {
+    float along = dot(s.fibre, h), aspect = max(0.1, 1.0 - anisotropy);
+    float d = nh * nh * r * r + max(0.0, 1.0 - nh * nh - along * along) * aspect + along * along / aspect;
+    color = lobe(r, d, nl, nv) * nl * fresnel;
+    if (hairWeight > 0.0) {
+      float offset = abs(along) - (0.15 + s.shift) * nh;
+      vec3 tint = mix(vec3(0.27), vec3(1.0), sqrt(clamp(s.albedo, 0.0, 1.0))) * (hairWeight * 0.22 * (1.0 - s.roughness));
+      color += tint * exp2(-offset * offset * mix(100.0, 16.0, s.roughness)) * nh * nh * nl;
+    }
+  } else color = ggx(r, nh, nl, nv) * nl * fresnel;
+  if (surfaceKind == 1) color = color * 1.25 + fresnel * s.oil * ggx(s.oilRoughness * s.oilRoughness, clamp(dot(s.oilNormal, h), 0.0, 1.0), nl, nv) * nl;
+  if (fuzzWeight > 0.0) {
+    float inverse = 1.0 / max(fuzzRoughness * fuzzRoughness, 0.005);
+    color += fuzzWeight * 0.5 * (2.0 + inverse) * pow(max(1.0 - nh * nh, 0.0078125), inverse * 0.5) / (4.0 * (nl + nv - nl * nv) + 1e-4) * nl;
+  }
+  if (coatWeight > 0.0) {
+    float coat = mix(coatF0, 1.0, grazing) * coatWeight;
+    color = color * (1.0 - coat) + ggx(max(coatRoughness * coatRoughness, 0.0078125), nh, nl, nv) * nl * coat;
+  }
+  return color;
+}
+
+/** 周りの景色の反射 */
+vec3 mirrored(Surface s, vec3 f0, vec3 eye, float nv) {
+  vec3 r = reflect(-eye, s.normal);
+  float smoothness = 1.0 - s.roughness, grazing = pow5(1.0 - nv), alpha = max(s.roughness * s.roughness, 0.0078125);
+  vec3 plain = mix(f0, min(max(vec3(smoothness), f0), vec3(min(specularWeight, 1.0))), grazing);
+  vec3 color = environment(r, s.roughness) / (alpha * alpha + 1.0) * mix(plain, mix(s.albedo, max(vec3(smoothness), s.albedo), grazing), metalness);
+  color += fuzzWeight * skyLight * (1.0 - nv) * (1.0 - nv);
+  if (coatWeight > 0.0) {
+    float coat = coatEdge(nv), rough = max(coatRoughness * coatRoughness, 0.0078125);
+    color = color * (1.0 - coat) + environment(r, coatRoughness) / (rough * rough + 1.0) * coat;
+  }
+  return color;
+}
+
+/** 肌の拡散光。赤い光ほど、影の側へ深く回り込む */
+vec3 scattered(vec3 l, vec3 n, vec3 eye) {
+  const vec3 wrap = vec3(1.0, 0.56, 0.40);
+  vec3 t = clamp((dot(n, l) + wrap) / (1.0 + wrap), 0.0, 1.0);
+  float edge = 1.0 - clamp(dot(n, eye), 0.0, 1.0), back = clamp(-dot(eye, l), 0.0, 1.0);
+  return mix(t, t * t * (2.0 - t), vec3(0.06, 0.36, 0.52)) + vec3(1.1, 0.32, 0.12) * edge * edge * back * back * back;
+}
+
+vec4 typedSurface(vec3 n, vec3 eye) {
+  vec4 base = baseColor();
+  Surface s = readSurface(toLinear(base.rgb), n, eye);
+  vec3 l = -lightDirection;
+  float facing = dot(n, l), nv = max(dot(s.normal, eye), 1e-4);
+  bool isSkin = surfaceKind == 1;
+
+  vec3 irradiance = keyLight * (isSkin ? scattered(l, n, eye) : vec3(clamp(facing, 0.0, 1.0))) + skyLight;
+  vec3 level = softened(keyLight + skyLight), color = s.albedo * irradiance;
+  if (hasToon) {
+    float lit = (facing * 0.5 + 0.5) * luminance(keyLight) + luminance(skyLight);
+    vec3 shade = texture(toonMap, vec2(0.5, 1.0 - clamp(lit, 0.0, 1.0))).rgb;
+    color = s.albedo * level * toLinear(clamp(mix(vec3(1.0), shade * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0)), 0.0, 1.0));
+  }
+  if (isSkin) {
+    vec3 light = softened(irradiance);
+    light += max(level - light, 0.0) * vec3(0.23, 0.105, 0.075);
+    color = mix(color, s.albedo * light, 0.78) * (1.0 + s.relief);
+  }
+  color *= (1.0 - metalness) * (1.0 - coatEdge(nv));
+
+  float eta = (surfaceIor - 1.0) / (surfaceIor + 1.0);
+  vec3 f0 = vec3(min(eta * eta * specularWeight, 1.0));
+  vec3 shine = keyLight * reflected(s, f0, l, eye, nv) + mirrored(s, f0, eye, nv);
+  if (!isGlass) return vec4(toSrgb(color + shine), base.a);
+  // ガラスは、透けていても反射を残す。反射の分だけ不透明にして、背景に重ねる
+  vec3 seen = toSrgb(color) * base.a, extra = toSrgb(color * base.a + shine * smoothstep(0.0, 0.05, base.a)) - toSrgb(color * base.a);
+  vec3 total = min(seen + extra, 1.0);
+  float cover = max(base.a, max(total.r, max(total.g, total.b)) * step(0.004, base.a));
+  return vec4(total / max(cover, 1e-4), cover);
+}
+`;
