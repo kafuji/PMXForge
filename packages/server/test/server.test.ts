@@ -75,7 +75,7 @@ test("保存: .bak、衝突、内容と拡張子の制限", async () => {
   for (const body of ["", "PMX ", two.subarray(0, -9)]) assert.equal((await call("PUT", q(path), {}, body)).status, 400);
   assert.deepEqual(await readFile(path), two);
 
-  for (const name of ["a.exe", "a.png", "a.pmx.exe", "x.json"]) assert.equal((await call("PUT", q(join(dir, name)), {}, "PMX ")).status, 403);
+  for (const name of ["a.exe", "a.png", "a.pmx.exe", "x.json", "x.rvr.json"]) assert.equal((await call("PUT", q(join(dir, name)), {}, "PMX ")).status, 403);
   await writeFile(join(dir, "secret.key"), "x");
   assert.equal((await call("GET", q(join(dir, "secret.key")))).status, 403);
   assert.equal((await call("GET", q("a.pmx"))).status, 400);
@@ -88,6 +88,21 @@ test("保存: .bak、衝突、内容と拡張子の制限", async () => {
   }
   await rm(join(dir, "link.pmx"));
   assert.deepEqual((await readdir(dir)).sort(), ["a.pmx", "a.pmx.bak", "secret.key"]);
+});
+
+test("メタ情報: 保存とその控え", async () => {
+  const home = join(dir, "meta"), path = join(home, "a.pmx.rvr.json"), slot = "/api/recovery/note";
+  await mkdir(home);
+  assert.equal((await call("GET", q(path))).json.code, "not-found");
+  assert.equal((await call("PUT", q(path), {}, "{")).status, 400);
+  assert.equal((await call("PUT", q(path), { "x-expected-mtime": "0" }, "\uFEFF{}")).status, 200);
+  assert.equal((await call("PUT", q(path), {}, '{"a":1}')).json.backup, `${path}.bak`);
+  assert.equal((await call("GET", slot)).status, 404);
+  assert.equal((await call("POST", slot, {}, JSON.stringify({ text: '{"b":2}' }))).status, 200);
+  assert.equal((await call("GET", slot)).body.toString(), '{"b":2}');
+  await call("POST", slot, {}, '{"text":""}');
+  assert.equal((await call("GET", slot)).status, 404);
+  await rm(home, { recursive: true });
 });
 
 test("CSVの保存と、落ちて残った一時ファイルの片付け", async () => {

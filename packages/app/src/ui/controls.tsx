@@ -1,6 +1,6 @@
 /** 値の入力欄。複数の要素を選んでいるときは、値が揃っていない「混在」を null で受け取る。 */
 import { collectionLabels, getCollection, itemName } from "@pmxforge/core";
-import type { Collection, PmxModel } from "@pmxforge/core";
+import type { Choice, Collection, PmxModel } from "@pmxforge/core";
 import { bodyModeColors, groupColors } from "@pmxforge/render";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -70,6 +70,19 @@ export function Select(p: { value: number | null; label: string; options: readon
     <select aria-label={p.label} value={p.value ?? ""} onChange={(e) => p.onChange(Number(e.target.value))}>
       {(p.value === null || !p.options.some(([v]) => v === p.value)) && <option value={p.value ?? ""}>{p.value === null ? "混在" : `不明（${p.value}）`}</option>}
       {p.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
+  );
+}
+
+/** 文字列の値を、まとまりごとに並べて選ぶ。先頭は「指定なし」 */
+export function ChoiceSelect(p: { value: string | null; label: string; choices: readonly Choice[]; onChange: (v: string) => void }) {
+  const groups = [...new Set(p.choices.map((c) => c.group))], known = p.value === "" || p.choices.some((c) => c.value === p.value);
+  return (
+    <select aria-label={p.label} value={p.value ?? "\0"} onChange={(e) => p.onChange(e.target.value)}>
+      {p.value === null && <option value={"\0"} disabled>混在</option>}
+      {p.value !== null && !known && <option value={p.value}>不明（{p.value}）</option>}
+      <option value="">指定なし</option>
+      {groups.map((group) => <optgroup key={group} label={group}>{p.choices.filter((c) => c.group === group).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>)}
     </select>
   );
 }

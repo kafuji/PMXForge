@@ -3,6 +3,8 @@
  */
 import { BoneFlag } from "./model.ts";
 import type { PmxBone, PmxDisplayFrame, PmxInfo, PmxJoint, PmxMaterial, PmxModel, PmxMorph, PmxRigidBody } from "./model.ts";
+import { surfaceChoices } from "./surface.ts";
+import type { Choice } from "./surface.ts";
 
 export const collections = ["textures", "materials", "bones", "morphs", "displayFrames", "rigidBodies", "joints"] as const;
 export type Collection = (typeof collections)[number];
@@ -37,6 +39,8 @@ export type Field = FieldBase & (
   /** 0..1 の RGB / RGBA。範囲外の値も保持できる */
   | { readonly kind: "color"; readonly size: 3 | 4 }
   | { readonly kind: "enum"; readonly options: readonly (readonly [number, string])[] }
+  /** 決まった文字列から選ぶ。空の文字は「指定なし」。知らない値も保持できる */
+  | { readonly kind: "choice"; readonly choices: readonly Choice[] }
   | { readonly kind: "flags"; readonly bits: Readonly<Record<string, readonly [number, string]>>; readonly max: number }
   /** 他の一覧の番号。-1 は「なし」 */
   | { readonly kind: "ref"; readonly to: Collection }
@@ -44,7 +48,7 @@ export type Field = FieldBase & (
   | { readonly kind: "struct"; readonly nullable: boolean; readonly shape: string }
 );
 
-type Fields<T> = { readonly [K in keyof T]-?: Field };
+type Fields<T> = { readonly [K in keyof T & string]-?: Field };
 
 const text = (label: string, group?: string): Field => ({ kind: "text", label, group });
 const vec3 = (label: string, group: string, step = 0.01, angle = false): Field => ({ kind: "vec", size: 3, label, group, step, angle });
@@ -60,6 +64,10 @@ export const infoFields: Fields<PmxInfo> = {
 const material: Fields<PmxMaterial> = {
   name: text("名前", "基本"),
   nameEn: text("英名", "基本"),
+  surface: {
+    kind: "choice", choices: surfaceChoices, label: "材質タイプ", group: "質感",
+    help: "何でできているかのヒント。対応するアプリ（RevivR）が、質感の表現に使う。PMXではなく、保存したときに隣の「モデル名.pmx.rvr.json」に書く",
+  },
   diffuse: { kind: "color", size: 4, label: "拡散色", group: "色" },
   specular: { kind: "color", size: 3, label: "反射色", group: "色" },
   specularPower: { kind: "float", min: 0, step: 1, label: "反射強度", group: "色" },
@@ -185,7 +193,7 @@ export const itemDefaults: { readonly [C in Exclude<Collection, "textures" | "mo
   materials: {
     name: "新規材質", nameEn: "", diffuse: [1, 1, 1, 1], specular: [0, 0, 0], specularPower: 5, ambient: [0.5, 0.5, 0.5],
     flags: 0x1e, edgeColor: [0, 0, 0, 1], edgeSize: 1, texture: -1, sphereTexture: -1, sphereMode: 0,
-    sharedToon: true, toon: 0, memo: "", indexCount: 0,
+    sharedToon: true, toon: 0, memo: "", surface: "", indexCount: 0,
   },
   bones: {
     name: "新規ボーン", nameEn: "", position: [0, 0, 0], parent: -1, layer: 0,

@@ -55,7 +55,14 @@ export interface PmxVertices {
   readonly edgeScales: Float32Array;
 }
 
+/**
+ * 材質の目印。改名、並べ替え、コピーをしても、開いたときのどの材質かが分かる。ファイルには入らない。
+ * { ...x } で引き継がれ、JSON や structuredClone を通すと消える。
+ */
+export const origin: unique symbol = Symbol("origin");
+
 export interface PmxMaterial {
+  readonly [origin]?: object;
   readonly name: string;
   readonly nameEn: string;
   readonly diffuse: Vec4;
@@ -72,6 +79,8 @@ export interface PmxMaterial {
   readonly sharedToon: boolean;
   readonly toon: number;
   readonly memo: string;
+  /** 材質タイプ（surface.ts）。空なら指定なし。PMXには入らず、隣のメタ情報ファイル（meta.ts）に書く */
+  readonly surface: string;
   /** この材質が使う面の頂点番号の個数（3の倍数） */
   readonly indexCount: number;
 }

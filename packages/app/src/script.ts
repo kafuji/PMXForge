@@ -1,10 +1,12 @@
 /** AIのスクリプトを囲い（sandbox.ts）の中で動かす。モデルは写しを渡すので、結果を受け取るまで何も変わらない。 */
-import type { PmxModel } from "@pmxforge/core";
+import type { Claim, PmxModel } from "@pmxforge/core";
 import type { SandboxInput, SandboxOutput } from "./sandbox.ts";
 
 export interface ScriptRun {
   /** 書き換えられた写し。形はまだ確かめていない */
   readonly draft: unknown;
+  /** 写しの材質が、渡したモデルのどれだったか */
+  readonly materials: readonly Claim[];
   readonly result: string | null;
   readonly logs: string;
 }
@@ -25,7 +27,7 @@ export function runScript(input: SandboxInput, loadTexture: (path: string) => Pr
         // 読めるのは、モデルが使っているテクスチャだけ
         const image = allowed.has(data.path) ? await loadTexture(data.path).catch(() => null) : null;
         worker.postMessage({ id: data.id, image }, image ? [image] : []);
-      } else if (data.type === "done") resolve({ draft: data.model, result: data.result, logs: data.logs });
+      } else if (data.type === "done") resolve({ draft: data.model, materials: data.materials, result: data.result, logs: data.logs });
       else reject(new Error(`${data.message}${data.logs ? `\n出力:\n${data.logs}` : ""}`));
     };
     if (signal.aborted) abort();

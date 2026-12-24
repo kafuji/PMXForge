@@ -84,8 +84,8 @@ export class PmxDocument {
     return entry;
   }
 
-  /** 保存したモデルを渡す。保存中に編集が進んでいれば、未保存のままになる。 */
-  markSaved(model: PmxModel = this.current): void {
+  /** 保存したモデルを渡す。保存中に編集が進んでいれば、未保存のままになる。null は、途中で失敗して、どのモデルとも言えないとき。 */
+  markSaved(model: PmxModel | null = this.current): void {
     this.saved = model;
     this.mergeKey = null;
     this.notify();

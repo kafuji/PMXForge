@@ -2,7 +2,7 @@
  * 編集コマンド。人間の操作もAIの操作もすべてこの形で表す。
  * JSONで書ける値だけで構成し、元のモデルは変更せずに新しいモデルを返す。
  */
-import { BoneFlag } from "./model.ts";
+import { BoneFlag, origin } from "./model.ts";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, Vec3 } from "./model.ts";
 import { compactVertices, faceRanges, remapReferences, reorderMaterials } from "./references.ts";
 import { replaceParts } from "./script.ts";
@@ -293,6 +293,12 @@ function changeValue(model: PmxModel, item: unknown, fields: Fields, change: Cha
         return fail(`「${path}」は ${field.options.map(([v, l]) => `${v}(${l})`).join(", ")} のどれかです`);
       }
       return [key, change.value];
+    case "choice":
+      setOnly();
+      if (change.value !== "" && change.value !== current && !field.choices.some((x) => x.value === change.value)) {
+        return fail(`「${path}」は ""（指定なし）か、${field.choices.map((x) => x.value).join(", ")} のどれかです`);
+      }
+      return [key, change.value];
     case "flags": {
       setOnly();
       if (sub === null) return [key, integer(change.value, path, 0, field.max)];
@@ -484,7 +490,8 @@ export function createItem(model: PmxModel, target: Collection, source: unknown)
   }
   const skip = readOnlyPaths[target] ?? [];
   const changes = Object.entries(given).filter(([key]) => !skip.includes(key)).map(([path, value]) => ({ path, value }));
-  return changes.length === 0 ? base : updateItem(model, target, base, orderChanges(changes));
+  const made = changes.length === 0 ? base : updateItem(model, target, base, orderChanges(changes));
+  return target === "materials" ? { ...made as PmxMaterial, [origin]: {} } : made;
 }
 
 /** フラグは付随データより先に適用し、データの有無を最終的な正とする。 */
