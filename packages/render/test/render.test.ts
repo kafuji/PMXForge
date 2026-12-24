@@ -9,6 +9,7 @@ import { edgeLength } from "../src/model-view.ts";
 import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
+import { discContrast, surfaceLook, surfaceRoughness, surfaceTiling } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
 import type { TransformKind } from "../src/types.ts";
@@ -175,4 +176,15 @@ test("ブラシ: 速く動かしても、通った所をすべて塗る", () => 
   assert.ok(!nearSegment({ x: 50, y: 11 }, a, b, 10));
   assert.ok(!nearSegment({ x: 111, y: 0 }, a, b, 10));
   assert.ok(nearSegment({ x: 6, y: 8 }, a, a, 10));
+});
+
+test("肌の質感: 模様の細かさは面の実寸から、滑らかさはスフィアの明暗差から決める", () => {
+  const look = surfaceLook("skin")!;
+  // 1辺が1単位（8cm）の三角形が、UVの半分を使う。4cmの模様なら、UVの1あたり4回
+  const vertices = { count: 3, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 0.5, 0, 0, 0.5]) } as PmxModel["vertices"];
+  near([surfaceTiling(look, { vertices, indices: new Uint32Array([0, 1, 2, 0, 1, 99]) }, 0, 6)], [4]);
+  assert.equal(surfaceTiling(look, { vertices: { ...vertices, uvs: new Float32Array(6) }, indices: new Uint32Array([0, 1, 2]) }, 0, 3), 0);
+  near([null, 0, 1].map((contrast) => surfaceRoughness(look, contrast)), [0.498, 0.57, 0.39]);
+  assert.equal(discContrast(new Uint8Array(8 * 8 * 4).fill(200), 8, 8) < 1e-6, true);
+  assert.equal(surfaceLook("toString"), null);
 });
