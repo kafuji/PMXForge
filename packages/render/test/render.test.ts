@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { surfaceChoices } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
 import { Box3, Matrix4, Ray, Vector2, Vector3 } from "three";
 import { clipRange, OrbitCamera } from "../src/camera.ts";
@@ -10,7 +11,8 @@ import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/giz
 import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
-import { discContrast, surfaceLook, surfaceRoughness, surfaceTiling } from "../src/surface.ts";
+import { dotnetRandom } from "../src/surface-pattern.ts";
+import { SurfaceSlot, discContrast, fillSurface, irisFrames, metresPerUv, surfaceFlow, surfaceLook, surfaceRoughness } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
 import type { TransformKind } from "../src/types.ts";
@@ -186,13 +188,34 @@ test("背景の色: 格子は背景の明るさに合わせ、ボーンの色は
   assert.equal(sceneTheme("light", null), themes.light);
 });
 
-test("肌の質感: 模様の細かさは面の実寸から、滑らかさはスフィアの明暗差から決める", () => {
-  const look = surfaceLook("skin")!;
-  // 1辺が1単位（8cm）の三角形が、UVの半分を使う。4cmの模様なら、UVの1あたり4回
-  const vertices = { count: 3, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 0.5, 0, 0, 0.5]) } as PmxModel["vertices"];
-  near([surfaceTiling(look, { vertices, indices: new Uint32Array([0, 1, 2, 0, 1, 99]) }, 0, 6)], [4]);
-  assert.equal(surfaceTiling(look, { vertices: { ...vertices, uvs: new Float32Array(6) }, indices: new Uint32Array([0, 1, 2]) }, 0, 3), 0);
-  near([null, 0, 1].map((contrast) => surfaceRoughness(look, contrast)), [0.498, 0.57, 0.39]);
-  assert.equal(discContrast(new Uint8Array(8 * 8 * 4).fill(200), 8, 8) < 1e-6, true);
+test("材質タイプの質感: 選べるタイプすべてに値があり、模様の細かさは面の実寸から、滑らかさはスフィアの明暗差から決める", () => {
+  assert.deepEqual(surfaceChoices.filter((c) => !surfaceLook(c.value)), []);
   assert.equal(surfaceLook("toString"), null);
+  // 1辺が1単位（8cm）の三角形が、UVの半分を使う
+  const vertices = { count: 3, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 0.5, 0, 0, 0.5]) } as PmxModel["vertices"];
+  near([metresPerUv({ vertices, indices: new Uint32Array([0, 1, 2, 0, 1, 99]) }, 0, 6)], [0.16]);
+  near(irisFrames({ vertices, indices: new Uint32Array([0, 1, 2]) }, 0, 3)!, [0.25, 0.75, 4, 4, 0.25, 0.75, 4, 4]);
+  // UVが潰れていれば、模様と、向きのある反射を省く
+  const out = new Float32Array(SurfaceSlot.Length);
+  fillSurface(out, surfaceLook("hair"), { vertices: { ...vertices, uvs: new Float32Array(6) }, indices: new Uint32Array([0, 1, 2]) }, 0, 3);
+  near([out[SurfaceSlot.Kind], out[SurfaceSlot.Tiling], out[SurfaceSlot.Anisotropy], out[SurfaceSlot.Hair]], [2, 0, 0, 0]);
+  near([null, 0, 1].map((contrast) => surfaceRoughness(surfaceLook("skin")!, contrast)), [0.498, 0.57, 0.39]);
+  assert.ok(discContrast(new Uint8Array(8 * 8 * 4).fill(200), 8, 8) < 1e-6);
+  const random = dotnetRandom(0); // .NET の new Random(0) の最初の値
+  near([random(), random()], [0.7262432699679598, 0.8173253595909687]);
+});
+
+test("材質タイプの質感: 横長の毛束は向きを変え、UVの継ぎ目ではつやの向きを揃える", () => {
+  // 縦長の毛束と、同じ辺で接する、UVでは横倒しの毛束
+  const vertices = {
+    count: 6, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, -1, 0, 0, 0, 4, 0]), normals: new Float32Array([0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1]),
+    uvs: new Float32Array([0, 0.4, 0.1, 0.4, 0, 0, 0.5, 0.5, 0.5, 0.6, 0.9, 0.5]),
+  } as PmxModel["vertices"];
+  const model = { vertices, indices: new Uint32Array([0, 1, 2, 3, 5, 4]), materials: [{ surface: "hair", indexCount: 6 }] } as unknown as PmxModel;
+  const { tangents, flow } = surfaceFlow(model)!;
+  assert.deepEqual([...flow].map((v) => Math.sign(v)), [1, 1, 1, -1, -1, -1]);
+  near([0, 2, 3, 5].map((v) => Math.abs(flow[v])), [0.025, 0.025, 0.025, 0.025]);
+  near([0, 1, 2].map((k) => Math.abs(tangents[k])), [1, 0, 0]);
+  near([0, 1, 2].map((k) => Math.abs(tangents[12 + k])), [0, 1, 0]);
+  assert.equal(surfaceFlow({ ...model, materials: [{ surface: "", indexCount: 6 }] } as unknown as PmxModel), null);
 });

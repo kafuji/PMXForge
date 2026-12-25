@@ -1,11 +1,11 @@
+import { surfaceHeader, surfaceShader } from "./surface-shader.ts";
 import type { Shading } from "./types.ts";
 
-/** 材質1つ分の値。uniform vec4 m[12] の並び。 */
+/** 材質1つ分の値。uniform vec4 m[11] の並び。質感の値は surface.ts の SurfaceSlot */
 export const MaterialSlot = {
   Diffuse: 0, Specular: 4, Ambient: 8, EdgeSize: 11, EdgeColor: 12, TextureTint: 16, TextureAdd: 20,
   SphereTint: 24, SphereAdd: 28, ToonTint: 32, ToonAdd: 36, HasTexture: 40, SphereMode: 41, HasToon: 42, Highlight: 43,
-  Surface: 44, SurfaceRoughness: 45, SurfaceTiling: 46,
-  Length: 48,
+  Length: 44,
 } as const;
 
 /** uniform int shading の値 */
@@ -64,12 +64,13 @@ vec4 mulQuat(vec4 a, vec4 b) {
   return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
 }
 
-/** 変形後の位置と法線（PMXの座標系） */
-void skin(out vec3 p, out vec3 n) {
+/** 変形後の位置、法線、接線（PMXの座標系） */
+void skin(out vec3 p, out vec3 n, inout vec3 t) {
   mat4 m0 = boneMatrix(skinIndex.x);
   if (extra.y == 0.0) {
     p = (m0 * vec4(position, 1.0)).xyz;
     n = mat3(m0) * normal;
+    t = mat3(m0) * t;
   } else if (extra.y == 3.0) {
     mat4 m1 = boneMatrix(skinIndex.y);
     float w0 = skinWeight.x;
@@ -80,6 +81,7 @@ void skin(out vec3 p, out vec3 n) {
     vec3 c1 = sdefC + (sdefR1 - rw) * 0.5;
     p = rotate(q, position - sdefC) + (m0 * vec4(c0, 1.0)).xyz * w0 + (m1 * vec4(c1, 1.0)).xyz * w1;
     n = rotate(q, normal);
+    t = rotate(q, t);
   } else if (extra.y == 4.0) {
     vec4 real = vec4(0.0);
     vec4 dual = vec4(0.0);
@@ -98,14 +100,17 @@ void skin(out vec3 p, out vec3 n) {
     dual /= size;
     p = rotate(real, position) + 2.0 * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
     n = rotate(real, normal);
+    t = rotate(real, t);
   } else {
     mat4 m = m0 * skinWeight.x + boneMatrix(skinIndex.y) * skinWeight.y;
     if (extra.y == 2.0) m += boneMatrix(skinIndex.z) * skinWeight.z + boneMatrix(skinIndex.w) * skinWeight.w;
     p = (m * vec4(position, 1.0)).xyz;
     n = mat3(m) * normal;
+    t = mat3(m) * t;
   }
   n = dot(n, n) > 1e-12 ? normalize(n) : vec3(0.0, 1.0, 0.0);
 }
+void skin(out vec3 p, out vec3 n) { vec3 t = vec3(0.0); skin(p, n, t); }
 `;
 
 /** 頂点から目への向き（PMXの座標系） */
@@ -121,7 +126,7 @@ const materialHeader = /* glsl */`
 precision highp float;
 precision highp int;
 precision mediump sampler2D;
-uniform vec4 m[12];
+uniform vec4 m[11];
 #define diffuse m[0]
 #define specular m[1]
 #define ambient m[2]
@@ -135,9 +140,6 @@ uniform vec4 m[12];
 #define sphereMode int(m[10].y)
 #define hasToon (m[10].z > 0.5)
 #define highlight m[10].w
-#define surfaceKind int(m[11].x)
-#define surfaceRoughness m[11].y
-#define surfaceTiling m[11].z
 uniform sampler2D map;
 `;
 
@@ -151,14 +153,18 @@ out vec3 vEye;
 out vec2 vSphere;
 out vec3 vViewNormal;
 out vec3 vViewEye;
-out vec3 vPosition;
+in vec4 tangent; // UVのUの向きと、Vの向きの符号
+in float flow;
+out vec4 vTangent;
+out float vFlow;
 void main() {
-  vec3 p, n;
-  skin(p, n);
+  vec3 p, n, t = tangent.xyz;
+  skin(p, n, t);
+  vTangent = vec4(t, tangent.w);
+  vFlow = flow;
   vUv = uv;
   vUv1 = uv1.xy;
   vNormal = n;
-  vPosition = p;
   vEye = eyeFrom(p);
   vViewNormal = mat3(modelViewMatrix) * n;
   vViewEye = mat3(modelViewMatrix) * vEye;
@@ -166,87 +172,7 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
-/**
- * RevivR の肌（surface.ts）。計算は RevivR と同じくリニアの色で行い、最後に sRGB へ戻す。
- * 光の向きは画面のほかの材質と同じ。色と強さ、環境光、映り込みは、RevivR で肌を確かめた場面の値。
- * モデル自身が落とす影と、その縁のにじみは、この画面に影がないので描かない。
- */
-const skinSurface = /* glsl */`
-const vec3 keyLight = vec3(0.94, 0.8742, 0.8261);
-const vec3 skyLight = vec3(0.1255, 0.1470, 0.2051);
-const vec3 surroundings = vec3(0.0451, 0.0685, 0.1067);
-vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
-vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-vec3 softened(vec3 light) { return min(light, sqrt(light)); }
-float ggx(float r, float nh, float nl, float nv) {
-  float d = nh * nh * (r * r - 1.0) + 1.0;
-  return r * r / max(d * d, 1e-7) * 0.5 / max(mix(2.0 * nl * nv, nl + nv, r), 1e-4);
-}
-
-vec4 skinSurface(vec3 n, vec3 eye) {
-  vec4 base = baseColor();
-  vec3 albedo = toLinear(base.rgb);
-  vec3 l = -lightDirection;
-  vec3 h = normalize(l + eye);
-  float facing = dot(n, l), nl = clamp(facing, 0.0, 1.0), nv = max(dot(n, eye), 1e-4), lh = clamp(dot(l, h), 0.0, 1.0);
-
-  // キメは光沢だけに効かせ、拡散の明暗は滑らかに保つ
-  vec3 fineNormal = n;
-  float fineRoughness = clamp(surfaceRoughness * 0.58, 0.23, 0.65), relief = 0.0;
-  if (surfaceTiling > 0.0) {
-    vec2 at = vec2(vUv.x, 1.0 - vUv.y) * surfaceTiling;
-    const mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-    vec4 fine = texture(surfaceDetail, at) - 0.5;
-    vec4 coarse = texture(surfaceDetail, turn * at * 0.47 + 0.37) - 0.5;
-    vec2 slope = fine.rg * 0.48 + coarse.rg * turn * 0.19;
-    vec3 px = dFdx(vPosition), py = dFdy(vPosition);
-    vec2 ux = dFdx(at), uy = dFdy(at);
-    float turned = ux.x * uy.y - ux.y * uy.x < 0.0 ? -1.0 : 1.0;
-    vec3 t = (px * uy.y - py * ux.y) * turned, b = (py * ux.x - px * uy.x) * turned;
-    t -= n * dot(n, t);
-    if (dot(t, t) > 1e-20) {
-      t = normalize(t);
-      vec3 across = cross(n, t);
-      fineNormal = normalize(n + t * slope.x + across * (dot(across, b) < 0.0 ? -slope.y : slope.y));
-    }
-    fineRoughness = clamp(fineRoughness + (fine.b + 0.6 * coarse.b) * 0.15, 0.215, 0.7);
-    relief = fine.a * 0.22 + coarse.a * 0.08;
-  }
-
-  // 赤い光ほど、影の側へ深く回り込む
-  const vec3 wrap = vec3(1.0, 0.56, 0.40);
-  vec3 s = clamp((facing + wrap) / (1.0 + wrap), 0.0, 1.0);
-  vec3 scatter = mix(s, s * s * (2.0 - s), vec3(0.06, 0.36, 0.52));
-  float edge = 1.0 - clamp(nv, 0.0, 1.0), back = clamp(-dot(eye, l), 0.0, 1.0);
-  vec3 irradiance = keyLight * (scatter + vec3(1.1, 0.32, 0.12) * edge * edge * back * back * back) + skyLight;
-
-  vec3 level = softened(keyLight + skyLight);
-  vec3 toon = albedo * level;
-  if (hasToon) {
-    float lit = (facing * 0.5 + 0.5) * luminance(keyLight) + luminance(skyLight);
-    vec3 shade = texture(toonMap, vec2(0.5, 1.0 - clamp(lit, 0.0, 1.0))).rgb;
-    toon *= toLinear(clamp(mix(vec3(1.0), shade * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0)), 0.0, 1.0));
-  }
-  vec3 light = softened(irradiance);
-  light += max(level - light, 0.0) * vec3(0.23, 0.105, 0.075);
-  vec3 color = mix(toon, albedo * light, 0.78) * (1.0 + relief);
-
-  const float f0 = 0.0277778; // 屈折率 1.4
-  float r = max(surfaceRoughness * surfaceRoughness, 0.0078125);
-  if (nl > 0.0) {
-    float fresnel = mix(f0, 1.0, pow(1.0 - lh, 5.0));
-    float broad = ggx(r, clamp(dot(n, h), 0.0, 1.0), nl, nv);
-    float fine = ggx(fineRoughness * fineRoughness, clamp(dot(fineNormal, h), 0.0, 1.0), nl, nv);
-    float oil = 0.56 * (1.0 - smoothstep(0.65, 1.0, surfaceRoughness));
-    color += keyLight * (fresnel * nl * (broad * 1.25 + oil * fine));
-  }
-  color += surroundings * (mix(f0, max(1.0 - surfaceRoughness, f0), pow(edge, 5.0)) / (r * r + 1.0));
-  return vec4(toSrgb(color), base.a);
-}
-`;
-
-export const meshFragment = materialHeader + /* glsl */`
+export const meshFragment = materialHeader + surfaceHeader + /* glsl */`
 uniform sampler2D sphereMap;
 uniform sampler2D toonMap;
 uniform vec3 lightDirection;
@@ -262,9 +188,7 @@ in vec3 vEye;
 in vec2 vSphere;
 in vec3 vViewNormal;
 in vec3 vViewEye;
-in vec3 vPosition;
 uniform bool surfaces; // 材質タイプの質感を出すか
-uniform sampler2D surfaceDetail;
 out vec4 result;
 
 vec4 baseColor() {
@@ -330,11 +254,11 @@ vec4 material(vec3 n, vec3 eye) {
   return color;
 }
 
-${skinSurface}
+${surfaceShader}
 void main() {
   vec3 n = normalize(vNormal);
   vec3 eye = normalize(vEye);
-  vec4 color = shading != 0 ? inspect() : surfaces && surfaceKind == 1 ? skinSurface(gl_FrontFacing ? n : -n, eye) : material(n, eye);
+  vec4 color = shading != 0 ? inspect() : surfaces && surfaceKind != 0 ? typedSurface(gl_FrontFacing ? n : -n, eye) : material(n, eye);
   if (color.a < 0.004) discard;
   float mark = highlight * highlightGain;
   if (mark > 0.0) {
@@ -352,7 +276,7 @@ void main() {
  * 画角や投影のしかたが違っても、同じ大きさに写っていれば同じ太さになる。
  */
 export const edgeVertex = skinning + /* glsl */`
-uniform vec4 m[12];
+uniform vec4 m[11];
 const float thickness = 0.0042;
 const float tanHalfFov = 0.2217; // 25度
 void main() {
@@ -366,7 +290,7 @@ void main() {
 
 export const edgeFragment = /* glsl */`
 precision highp float;
-uniform vec4 m[12];
+uniform vec4 m[11];
 out vec4 result;
 void main() {
   if (m[3].a < 0.004) discard;
@@ -452,7 +376,7 @@ void main() {
 export const wireFragment = /* glsl */`
 precision highp float;
 precision highp int;
-uniform vec4 m[12];
+uniform vec4 m[11];
 uniform vec4 color;
 uniform vec3 accent;
 uniform float highlightGain;
