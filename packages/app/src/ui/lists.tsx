@@ -87,8 +87,9 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
 }
 
 const special: Partial<Record<EditTarget, readonly string[]>> = {
-  materials: ["edit.merge"], bones: ["edit.addPhysics", "edit.mirror", "select.bodies"],
+  materials: ["edit.merge"], bones: ["edit.addPhysics", "run.standard/add-bones", "edit.mirror", "select.bodies"],
   rigidBodies: ["edit.connect", "edit.mirror", "select.linked", "select.joints", "select.bones"], joints: ["edit.mirror", "select.bodies"],
+  morphs: ["run.standard/split-morphs"], displayFrames: ["run.standard/tidy-frames"],
 };
 /** 一覧の行の右クリックで出すメニュー */
 const rowMenu = (target: EditTarget): readonly MenuItem[] => [

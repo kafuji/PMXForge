@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCommands, validateModel } from "@pmxforge/core";
+import { applyCommands, jointsBetween, physicsForBones, validateModel } from "@pmxforge/core";
 import { makeModel } from "../../core/test/fixture.ts";
-import { connectedBodies, gradientCommands, jointsBetween, neutralOffset, newItem, physicsForBones, renamed, withOperation } from "../src/tools.ts";
+import { connectedBodies, gradientCommands, neutralOffset, newItem, renamed, withOperation } from "../src/tools.ts";
 
 test("段階的な変更は両端を含み、つながりは物理演算の剛体だけをたどる", () => {
   const m = makeModel();

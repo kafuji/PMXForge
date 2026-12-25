@@ -17,6 +17,7 @@ import { createRelay } from "./relay.ts";
 import type { Relay } from "./relay.ts";
 import { mcpCommand } from "./self.ts";
 import { env } from "./session.ts";
+import { addPlugin, listPlugins, maxPlugin, removePlugin } from "./plugins.ts";
 import { changeSettings, readSettings } from "./settings.ts";
 import { watchTextures } from "./watch.ts";
 
@@ -51,7 +52,7 @@ function findAppDir(): string {
   return candidates.find((d) => existsSync(join(d, "index.html"))) ?? candidates[candidates.length - 1];
 }
 
-/** AIのスクリプトを動かすワーカー（app/src/sandbox.ts）だけに付ける。コードは動かせるが、通信も、ほかのファイルの読み込みもできない。 */
+/** AIのスクリプトとプラグインを動かすワーカー（app/src/sandbox.ts）だけに付ける。コードは動かせるが、通信も、ほかのファイルの読み込みもできない。 */
 const sandboxPolicy = "default-src 'none'; script-src 'unsafe-eval'";
 const isSandbox = (name: string): boolean => /^\/assets\/sandbox-[\w-]+\.js$/.test(name);
 
@@ -177,6 +178,14 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       case "GET /api/settings": return sendJson(res, 200, await readSettings());
       case "POST /api/settings": await changeSettings(await readJson(req, 1 << 20)); return sendJson(res, 200, { ok: true });
       case "DELETE /api/settings": await changeSettings(null); return sendJson(res, 200, { ok: true });
+      case "GET /api/plugins": return sendJson(res, 200, await listPlugins());
+      case "POST /api/plugins": {
+        // JSONにすると、改行や日本語のぶん長くなる
+        const { name, code, overwrite } = await readJson(req, maxPlugin * 6 + 4096);
+        await addPlugin(name, code, overwrite === true);
+        return sendJson(res, 200, { ok: true });
+      }
+      case "DELETE /api/plugins": await removePlugin(q.get("name")); return sendJson(res, 200, { ok: true });
       case "GET /api/list": return sendJson(res, 200, await listDirectory(q.get("dir")));
       case "POST /api/assistant": return runAssistant(res, await readJson(req, 1 << 20));
       case "POST /api/assistant/answer": answerAssistant(await readJson(req, 1 << 16)); return sendJson(res, 200, { ok: true });

@@ -2,16 +2,17 @@
 import { rgb } from "@pmxforge/render";
 import { physicsPresets } from "@pmxforge/runtime";
 import type { PhysicsSettings } from "@pmxforge/runtime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { setBackground, setClip, setDisplay, setPhysicsSettings, setPreferences, setTheme, stage, textSizes, uiScales, useEditor } from "../editor.ts";
 import type { PreferencesTab } from "../editor.ts";
 import { desktop } from "../server.ts";
-import { ColorInput, IconButton, Select, toHex, useFocusReturn } from "./controls.tsx";
+import { ColorInput, FloatingWindow, Select, toHex } from "./controls.tsx";
 import { KeyPane } from "./keys.tsx";
 import { NumberInput, resolve } from "./number.tsx";
+import { PluginPane } from "./plugins.tsx";
 
-const tabs: readonly (readonly [PreferencesTab, string, () => ReactNode])[] = [["display", "表示", DisplayPane], ["view", "3Dビュー", ViewPane], ["physics", "物理", PhysicsPane], ["keys", "キー割り当て", KeyPane]];
+const tabs: readonly (readonly [PreferencesTab, string, () => ReactNode])[] = [["display", "表示", DisplayPane], ["view", "3Dビュー", ViewPane], ["physics", "物理", PhysicsPane], ["keys", "キー割り当て", KeyPane], ["plugins", "プラグイン", PluginPane]];
 
 export function Preferences() {
   const tab = useEditor((s) => s.preferences);
@@ -19,31 +20,14 @@ export function Preferences() {
 }
 
 function Window({ tab }: { tab: PreferencesTab }) {
-  const box = useRef<HTMLDialogElement>(null), [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  useFocusReturn(box);
-  useEffect(() => { box.current!.show(); box.current!.querySelector<HTMLElement>("nav .active")!.focus(); }, []);
-  // 開いたままほかを操作できるので、フォーカスがこの窓の外にあっても閉じる
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog:modal")) setPreferences(null); };
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, []);
   const Pane = tabs.find(([id]) => id === tab)![2];
   return (
-    <dialog ref={box} className="preferences" aria-label="環境設定" style={at ? { left: `min(${at.x}px, 100vw - 60px)`, top: `min(${at.y}px, 100vh - 40px)`, right: "auto" } : undefined}>
-      <header onPointerDown={(e) => {
-        if ((e.target as Element).closest("button")) return;
-        const r = box.current!.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        e.currentTarget.onpointermove = (m) => setAt({ x: Math.max(60 - r.width, m.clientX - dx), y: Math.max(0, m.clientY - dy) });
-      }} onLostPointerCapture={(e) => { e.currentTarget.onpointermove = null; }}>
-        <h2>環境設定</h2><IconButton icon="close" label="閉じる" onClick={() => setPreferences(null)} />
-      </header>
+    <FloatingWindow title="環境設定" className="preferences" focus="nav .active" onClose={() => setPreferences(null)}>
       <div>
         <nav role="tablist" aria-label="設定の種類">{tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={id === tab} className={id === tab ? "active" : ""} onClick={() => setPreferences(id)}>{label}</button>)}</nav>
         <Pane />
       </div>
-    </dialog>
+    </FloatingWindow>
   );
 }
 

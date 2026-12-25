@@ -1,6 +1,6 @@
 /** キー割り当ての確認と変更。環境設定の中に出す。 */
 import { useEffect, useMemo, useState } from "react";
-import { commandForKey, commands, keysOf } from "../commands.ts";
+import { allCommands, commandForKey, keysOf } from "../commands.ts";
 import type { Command } from "../commands.ts";
 import { attempt, getState, setKeymap, toast, useEditor } from "../editor.ts";
 import { assign } from "../keymap.ts";
@@ -12,7 +12,7 @@ import { Icon } from "./icons.tsx";
 /** 見出しと、そこに入れる操作の id の先頭 */
 const groups: readonly (readonly [string, readonly string[]])[] = [
   ["ファイル", ["file", "texture"]], ["編集と変形", ["edit", "transform"]], ["選択", ["select"]], ["視点", ["view"]], ["隠す・表示する", ["hide", "show", "shading"]], ["ツール", ["tool"]],
-  ["パイメニュー", ["pie"]], ["物理とモーション", ["physics", "motion"]], ["一覧と情報", ["tab"]], ["画面の配置", ["panel", "area"]], ["アプリとAI", ["search", "ai", "app"]],
+  ["プラグイン", ["run"]], ["パイメニュー", ["pie"]], ["物理とモーション", ["physics", "motion"]], ["一覧と情報", ["tab"]], ["画面の配置", ["panel", "area"]], ["アプリとAI", ["search", "ai", "app"]],
 ];
 const fixed: readonly (readonly [string, string])[] = [
   ["クリック", "選択（Ctrlで追加）"], ["左ドラッグ", "範囲選択（Shiftで追加、Ctrlで除外）"], ["中ドラッグ", "パン"], ["右ドラッグ、Alt+左ドラッグ、Shift+中ドラッグ", "回転"],
@@ -22,11 +22,11 @@ const fixed: readonly (readonly [string, string])[] = [
 
 /** 変えようとしているキー。index がキーの数と同じなら追加 */
 interface Slot { readonly id: string; readonly index: number }
-const setKeys = (id: string, keys: readonly string[]) => setKeymap(assign(commands, getState().keymap, id, keys));
+const setKeys = (id: string, keys: readonly string[]) => setKeymap(assign(allCommands(), getState().keymap, id, keys));
 const isChanged = (c: Command) => keysOf(c.id).join("\n") !== (c.keys ?? []).join("\n");
 
 export function KeyPane() {
-  const keymap = useEditor((s) => s.keymap);
+  const keymap = useEditor((s) => s.keymap), plugins = useEditor((s) => s.plugins);
   const [query, setQuery] = useState(""), [onlyChanged, setOnlyChanged] = useState(false);
   const [waiting, setWaiting] = useState<Slot | null>(null), [clash, setClash] = useState<(Slot & { key: string; owner: Command }) | null>(null);
 
@@ -55,8 +55,8 @@ export function KeyPane() {
   const shown = useMemo(() => {
     const words = fold(query).split(/\s+/).filter(Boolean);
     const match = (c: Command) => (!onlyChanged || isChanged(c)) && words.every((w) => fold(`${c.label} ${keysOf(c.id).map(showKey).join(" ")}`).includes(w));
-    return groups.map(([title, prefixes]) => [title, commands.filter((c) => prefixes.includes(c.id.split(".")[0]) && match(c))] as const).filter(([, list]) => list.length > 0);
-  }, [query, onlyChanged, keymap]);
+    return groups.map(([title, prefixes]) => [title, allCommands().filter((c) => prefixes.includes(c.id.split(".")[0]) && match(c))] as const).filter(([, list]) => list.length > 0);
+  }, [query, onlyChanged, keymap, plugins]);
 
   return (
     <div className="pane keys">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commands, keysOf, runCommand } from "../commands.ts";
+import { allCommands, keysOf, runCommand } from "../commands.ts";
 import { setSearchOpen, useEditor } from "../editor.ts";
 import { showKey } from "../keys.ts";
 import { fold, useFocusReturn } from "./controls.tsx";
@@ -20,6 +20,8 @@ const otherWords: Readonly<Record<string, string>> = {
   "tab.materials": "マテリアル 色", "tab.bones": "骨", "tab.rigidBodies": "物理 リジッドボディ 当たり判定 コライダー", "tab.joints": "物理 拘束 ばね", "tab.morphs": "表情 シェイプキー", "tab.displayFrames": "グループ 枠",
   "tab.textures": "画像", "tab.check": "エラー 警告 チェック 点検", "tab.history": "ヒストリー", "texture.reload": "画像 更新 リロード", "texture.watch": "画像 自動 リロード",
   "edit.copy": "PMX Editor CSV クリップボード", "edit.copyFields": "PMX Editor CSV 一部", "edit.paste": "ペースト PMX Editor CSV", "edit.pasteNew": "ペースト PMX Editor CSV 複製", "file.importCsv": "インポート PMX Editor", "file.exportCsv": "エクスポート PMX Editor",
+  "run.standard/check-bones": "プラグイン チェッカー 修復 名前 親 検査", "run.standard/add-bones": "プラグイン 上半身2 腕捩 手捩 グルーブ 腰 足D 足先EX 肩P 調整用",
+  "run.standard/split-morphs": "プラグイン まばたき ウィンク 分割 表情", "run.standard/tidy-frames": "プラグイン 登録 整理 並べ替え", "app.plugins": "追加 アドオン 拡張",
   "app.about": "バージョン ライセンス 情報", "app.update": "アップデート 新しい版", "app.report": "バグ 不具合 要望", "app.readme": "ヘルプ マニュアル 説明",
   "app.preferences": "設定 オプション", "app.keymap": "ショートカット キーボード", "app.theme": "ダーク ライト テーマ 配色", "app.scaleUp": "文字 拡大", "app.scaleDown": "文字 縮小", "panel.reset": "ウィンドウ 配置 元に戻す",
 };
@@ -36,7 +38,7 @@ function Body() {
   useEffect(() => { box.current?.showModal(); }, []);
   const found = useMemo(() => {
     const words = fold(query).split(/\s+/).filter(Boolean);
-    return commands.filter((c) => (query === "" ? !c.hidden : true) && words.every((w) => fold(`${c.label} ${otherWords[c.id] ?? ""} ${keysOf(c.id).map(showKey).join(" ")}`).includes(w)));
+    return allCommands().filter((c) => (query === "" ? !c.hidden : true) && words.every((w) => fold(`${c.label} ${otherWords[c.id] ?? ""} ${keysOf(c.id).map(showKey).join(" ")}`).includes(w)));
   }, [query]);
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: "nearest" }); }, [at]);
   const run = (i: number) => {

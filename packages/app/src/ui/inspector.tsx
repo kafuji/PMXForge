@@ -271,6 +271,7 @@ const actions: Partial<Record<EditTarget, readonly [string, string][]>> = {
   rigidBodies: [["select.linked", "つながりを選択"], ["select.joints", "ジョイントへ"], ["edit.connect", "ジョイントでつなぐ"], ["edit.mirror", "反対側へ写す"]],
   joints: [["select.bodies", "剛体へ"], ["edit.mirror", "反対側へ写す"]],
   bones: [["select.bodies", "剛体へ"], ["edit.addPhysics", "揺れものにする"], ["edit.mirror", "反対側へ写す"]],
+  morphs: [["run.standard/split-morphs", "左右に分ける"]],
 };
 function Actions({ target }: { target: EditTarget }) {
   const list = actions[target];

@@ -131,6 +131,33 @@ export function Popover(p: { anchor: HTMLElement | { x: number; y: number }; ins
   return createPortal(<div ref={box} className="popover" tabIndex={-1} style={{ width: p.width && `calc(${p.width} * var(--u))`, ...at }} onKeyDown={(e) => e.nativeEvent.stopPropagation()}>{p.children}</div>, document.body);
 }
 
+/** 開いたままほかを操作できる窓。見出しをつかんで動かせる。focus は、開いたときにフォーカスを置く所。 */
+export function FloatingWindow(p: { title: string; className: string; focus?: string; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDialogElement>(null), [at, setAt] = useState<{ x: number; y: number } | null>(null), close = useRef(p.onClose);
+  close.current = p.onClose;
+  useFocusReturn(box);
+  useEffect(() => { box.current!.show(); (p.focus ? box.current!.querySelector<HTMLElement>(p.focus) : null)?.focus(); }, []);
+  // フォーカスがこの窓の外にあっても閉じる
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog:modal")) close.current(); };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+  return (
+    <dialog ref={box} className={`floating ${p.className}`} aria-label={p.title} style={at ? { left: `min(${at.x}px, 100vw - 60px)`, top: `min(${at.y}px, 100vh - 40px)`, right: "auto" } : undefined}>
+      <header onPointerDown={(e) => {
+        if ((e.target as Element).closest("button")) return;
+        const r = box.current!.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.onpointermove = (m) => setAt({ x: Math.max(60 - r.width, m.clientX - dx), y: Math.max(0, m.clientY - dy) });
+      }} onLostPointerCapture={(e) => { e.currentTarget.onpointermove = null; }}>
+        <h2>{p.title}</h2><IconButton icon="close" label="閉じる" onClick={p.onClose} />
+      </header>
+      {p.children}
+    </dialog>
+  );
+}
+
 /** 見えている行だけを描く。 */
 export function VirtualList(p: {
   count: number; row: (i: number) => ReactNode; reveal?: readonly number[]; label: string; height?: number;

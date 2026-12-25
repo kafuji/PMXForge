@@ -1,11 +1,11 @@
 /** デスクトップアプリ。編集画面を自分の窓で開き、画面が使うサーバーも同じプロセスで動かす。 */
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, screen, session, shell } from "electron";
 import type { Rectangle } from "electron";
 import { appId, appName as name, repository } from "@pmxforge/core";
-import { clearRecovery, editorUrl, home, serveApp } from "@pmxforge/server";
+import { clearRecovery, editorUrl, home, pluginFolder, serveApp } from "@pmxforge/server";
 import { startUpdater } from "./updater.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -122,6 +122,11 @@ async function start(): Promise<void> {
   handle("create-shortcut", () => {
     const ok = process.platform === "win32" && shell.writeShortcutLink(join(app.getPath("desktop"), `${name}.lnk`), { target: process.execPath, cwd: dirname(process.execPath) });
     if (!ok) throw new Error("ショートカットを作れませんでした");
+  });
+  handle("open-plugin-folder", async () => {
+    mkdirSync(pluginFolder(), { recursive: true });
+    const problem = await shell.openPath(pluginFolder());
+    if (problem) throw new Error(`フォルダーを開けませんでした: ${problem}`);
   });
 
   const cancelRestart = startUpdater(w, handle);

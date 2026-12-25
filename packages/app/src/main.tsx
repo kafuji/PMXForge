@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { applyDisplay, startConnection } from "./editor.ts";
+import { applyDisplay, attempt, startConnection } from "./editor.ts";
+import { loadPlugins } from "./plugins.ts";
 import { desktop, initialPath } from "./server.ts";
 import { resetSettings } from "./settings.ts";
 import { App } from "./ui/app.tsx";
@@ -26,4 +27,4 @@ createRoot(document.getElementById("root")!, {
 }).render(<App />);
 const initial = initialPath();
 // 最初の描画で表示領域ができてから、指定のモデルを開く。
-requestAnimationFrame(() => setTimeout(() => startConnection(initial)));
+requestAnimationFrame(() => setTimeout(() => { startConnection(initial); attempt(loadPlugins); }));

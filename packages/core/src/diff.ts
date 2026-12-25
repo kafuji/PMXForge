@@ -1,5 +1,5 @@
 import type { PmxModel } from "./model.ts";
-import { faceRanges } from "./references.ts";
+import { faceRanges, remapReferences } from "./references.ts";
 import { collections, getCollection, itemName } from "./schema.ts";
 import type { Collection } from "./schema.ts";
 
@@ -30,8 +30,16 @@ function changedValues(a: object, b: object): ValueChange[] {
     .map((path) => ({ path, before: (a as never)[path], after: (b as never)[path] }));
 }
 
-/** 2つのモデルの違い。要素の対応は、同じ名前の同じ出現順で取り、残りは番号で取る。 */
-export function diffModels(a: PmxModel, b: PmxModel): DiffEntry[] {
+/** 2つのモデルの違い。要素の対応は、同じ名前の同じ出現順で取り、残りは番号で取る。追加や並べ替えで番号がずれただけの参照は、違いに数えない。 */
+export function diffModels(before: PmxModel, b: PmxModel): DiffEntry[] {
+  const pairs = Object.fromEntries(collections.map((c) => [c, pairItems(before, b, c)])) as Record<Collection, Int32Array>;
+  let a = before;
+  for (const target of collections) {
+    const list = getCollection(before, target), map = new Int32Array(list.length).fill(-1);
+    pairs[target].forEach((from, i) => { if (from >= 0) map[from] = i; });
+    // 消した要素を指していた参照は、行き先が変わったことも見せる
+    if (!map.includes(-1) && map.some((to, i) => to !== i)) a = remapReferences(a, target, map, list);
+  }
   const out: DiffEntry[] = [];
   const info = changedValues(a.info, b.info);
   if (info.length > 0) out.push({ kind: "info", values: info });
@@ -44,7 +52,7 @@ export function diffModels(a: PmxModel, b: PmxModel): DiffEntry[] {
     out.push(...vertexChanges(a, b).map((summary) => ({ kind: "geometry", summary }) as const));
     if (!sameValue(a.indices, b.indices)) out.push({ kind: "geometry", summary: "面の並びを変更" });
   }
-  for (const target of collections) diffCollection(a, b, target, out);
+  for (const target of collections) diffCollection(a, b, target, pairs[target], out);
   return out;
 }
 
@@ -79,9 +87,10 @@ function vertexChanges(a: PmxModel, b: PmxModel): string[] {
   return out;
 }
 
-function diffCollection(a: PmxModel, b: PmxModel, target: Collection, out: DiffEntry[]): void {
+/** b の各要素が、a の何番にあたるか。なければ -1 */
+function pairItems(a: PmxModel, b: PmxModel, target: Collection): Int32Array {
   const x = getCollection(a, target), y = getCollection(b, target);
-  if (x === y) return;
+  if (x === y) return Int32Array.from(y, (_, i) => i);
   const pair = new Int32Array(y.length).fill(-1);
   const used = new Uint8Array(x.length);
   const byName = new Map<string, number[]>();
@@ -96,7 +105,14 @@ function diffCollection(a: PmxModel, b: PmxModel, target: Collection, out: DiffE
   });
   // 改名は、残ったもの同士が同じ番号にあるときだけ同じ要素とみなす。
   y.forEach((_, i) => { if (pair[i] < 0 && i < x.length && !used[i]) { pair[i] = i; used[i] = 1; } });
+  return pair;
+}
 
+function diffCollection(a: PmxModel, b: PmxModel, target: Collection, pair: Int32Array, out: DiffEntry[]): void {
+  const x = getCollection(a, target), y = getCollection(b, target);
+  if (x === y) return;
+  const used = new Uint8Array(x.length);
+  for (const from of pair) if (from >= 0) used[from] = 1;
   x.forEach((item, i) => { if (!used[i]) out.push({ kind: "removed", target, index: i, name: itemName(target, item) }); });
   let last = -1, reordered = false;
   y.forEach((item, i) => {

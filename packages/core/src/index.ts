@@ -20,3 +20,7 @@ export { faceRanges, followItems } from "./references.ts";
 export * from "./mirror.ts";
 export { anglesToQuaternion, csvGroups, decodeCsv, parseCsv, pickCsv, planCsv, quaternionToAngles, writeCsv } from "./csv.ts";
 export type { CsvContent, CsvFields, CsvPlan, CsvTarget } from "./csv.ts";
+export { checkSelection, cloneModel, defaultParams, fillParams, freshSidePairs, missingSelection, openDraft, pluginApi, pluginInfo, readPlugin, readPluginInfo, runTool } from "./plugin.ts";
+export type { Param, ParamValue, ParamValues, Plugin, PluginInfo, Tool, ToolContext, ToolInfo, ToolNote, ToolRun, ToolSelection } from "./plugin.ts";
+export { setWeights, splitWeight, weightsOf } from "./weights.ts";
+export { builtinPlugin, jointsBetween, physicsForBones, tailOf } from "./builtin/index.ts";
