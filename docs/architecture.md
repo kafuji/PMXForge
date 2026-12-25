@@ -33,6 +33,7 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
     - f. 3Dビューでの質感は、値を `render/src/surface.ts` の表、模様を `surface-pattern.ts`、式を `surface-shader.ts` に書く。どれも RevivR に合わせ、表にないタイプと、強さ 0 の材質は、タイプの指定がない材質（`plainSurface`）として描く。強さは、模様・縁・金属には `fillSurface` で、反射・肌・虹彩には式の側で掛ける。
     - g. 発光は、リニアの色で「材質の色 × 発光の色 × 強さ」を足す。加算の材質は、奥行きを書かず、ほかの材質と輪郭線のあとに別のメッシュ（`glow`）で重ねる。画面はsRGBなので、足し算ではなくスクリーン合成にして、リニアで足した明るさに近づける。
 13. 材質の表示の式は `ShadingModel` で選び、1つの画面に2つの式を混ぜない。`mmd` はPMXの値だけを使い、光の色を材質の色に足し込んで 1 で止める（`shaders.ts` の `material`）。`revivr` は全材質を RevivR の式で描き、材質の色を決めてから光の明るさを掛ける（`surface-shader.ts`）。メタ情報の指定は `revivr` でだけ出す。
+14. 光（`render/src/lights.ts`）は画面だけの設定で、PMXに保存せず、起動時は標準（MMD の初めの光）に戻す。灯りの向きと距離は、モデルの中心と大きさから測る。`revivr` は4灯までの平行光と点光源、周りの光を使い、`mmd` は1つめの灯りの向き・色・明るさだけを使う。標準の光では、どちらの式も、光を変えられるようにする前と同じ絵になること。
 
 ## 画面の言葉
 
@@ -125,6 +126,11 @@ class Viewport {
   setOverlay(name: Overlay, visible: boolean): void;
   /** 面の見せ方。画面だけの状態で、AIに渡す画像はいつも material で撮る */
   setShading(shading: Shading): void;
+  setShadingModel(model: ShadingModel): void;
+  setLighting(lighting: Lighting): void;
+  setLightSpin(on: boolean): void;
+  readonly lightingNow: Lighting; // 回した分も含めた、今の光
+  setLightHandles(selected: number | null): void; // 灯りをつかむ玉。null なら消す
   /** 描く奥行きの範囲。null なら自動 */
   setClipRange(range: { near: number; far: number } | null): void;
   readonly depth: DepthInfo; // 今の範囲、深度のビット数、注視点での細かさ
@@ -151,7 +157,7 @@ class Viewport {
   setView(view: "front" | "back" | "left" | "right" | "top" | "bottom" | "three-quarter", animate?: boolean): void;
   setOrthographic(on: boolean): void;
   frameSelection(): void;
-  screenshot(options?: { width?: number; height?: number; view?: string; overlays?: boolean }): Promise<Blob>;
+  screenshot(options?: { width?: number; height?: number; view?: string; overlays?: boolean; shadingModel?: ShadingModel; lighting?: Lighting }): Promise<Blob>;
   setTheme(theme: "dark" | "light"): void;
   dispose(): void;
 }
@@ -216,7 +222,7 @@ class Viewport {
 | `undo` | `{}` → 直前がAIの編集のときだけ戻す |
 | `validate` | `{}` → Issue[] |
 | `select` | `{ target, indices }` → 画面の選択を変える |
-| `screenshot` | `{ view?, width?, height? }` → `{ mimeType, base64 }` |
+| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting? }`（`lighting` は光の名前か `all`）→ `{ mimeType, base64 }` |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
 | `attachments` | `{}` → `{ images: [{ mimeType, base64 }] }`。利用者が依頼に添えた画面の画像 |

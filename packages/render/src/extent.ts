@@ -1,5 +1,5 @@
 /** モデルの広がり。ボーンごとに、動かす頂点を囲む球を覚えておき、今の姿勢での範囲を頂点を見ずに求める。 */
-import type { PmxModel, PmxVertexOffsets } from "@pmxforge/core";
+import type { PmxModel, PmxVertexOffsets, Vec3 } from "@pmxforge/core";
 
 export class Extent {
   private vertices: PmxModel["vertices"] | null = null;
@@ -8,9 +8,11 @@ export class Extent {
   private spheres = new Float32Array(0);
   /** 初めの姿勢での、中心から隅までの長さ。モデルがなければ人の大きさとみなす */
   size = 12;
+  /** 初めの姿勢での中心（PMXの座標系） */
+  center: Vec3 = [0, 10, 0];
 
   update(model: PmxModel | null): void {
-    if (!model) { this.vertices = this.morphs = null; this.spheres = new Float32Array(0); this.size = 12; return; }
+    if (!model) { this.vertices = this.morphs = null; this.spheres = new Float32Array(0); this.size = 12; this.center = [0, 10, 0]; return; }
     if (this.vertices === model.vertices && this.morphs === model.morphs && this.spheres.length === (model.bones.length + 1) * 4) return;
     this.vertices = model.vertices;
     this.morphs = model.morphs;
@@ -41,6 +43,7 @@ export class Extent {
     }
     const size = Math.hypot(all[3] - all[0], all[4] - all[1], all[5] - all[2]) / 2;
     this.size = Number.isFinite(size) && size > 1e-4 ? size : 12;
+    this.center = Number.isFinite(size) ? [(all[0] + all[3]) / 2, (all[1] + all[4]) / 2, (all[2] + all[5]) / 2] : [0, 10, 0];
   }
 
   /** 平面 ax + by + cz + d からの距離の範囲（PMXの座標系）。頂点がなければ null */

@@ -4,7 +4,7 @@ import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
 import { useEffect, useRef, useState } from "react";
 import { command, keysOf, runCommand, shadingNow, withKey } from "../commands.ts";
 import {
-  attempt, clearMotion, openDropped, openPath, openPie, recentFiles, seekMotion, setDialog, setGizmo, setMotionOn, setPhysics, setPlaying, setView, shake, stage, startStage, toggleOverlay, useEditor,
+  attempt, clearMotion, isStandardLight, lightLabel, openDropped, openPath, openPie, recentFiles, seekMotion, setDialog, setGizmo, setMotionOn, setPhysics, setPlaying, setView, shake, stage, startStage, toggleOverlay, useEditor,
 } from "../editor.ts";
 import { showKey } from "../keys.ts";
 import { serverAvailable } from "../server.ts";
@@ -17,7 +17,7 @@ import type { MenuItem } from "./menus.tsx";
 
 const shadings = (["mmd", "revivr", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
-  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
+  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "light.open", "light.spin", "light.compare", "light.reset", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
@@ -45,6 +45,7 @@ export function ViewArea() {
           <IconButton icon="mirror" label={withKey("tool.mirror", "ミラー編集: 名前が左右の組になるボーン・剛体・ジョイントを、同時に変える")} text="ミラー" active={mirror} disabled={!model} onClick={() => runCommand(command("tool.mirror"))} />
           <button type="button" className="icon-button" title={withKey("tool.space")} onClick={() => runCommand(command("tool.space"))}><Icon name="axes" /><span>{space === "local" ? "ローカル" : "グローバル"}</span></button>
           <ShadingButton />
+          <LightButton />
           <span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
         </span>
       </AreaHeader>
@@ -83,6 +84,12 @@ function ShadingButton() {
     </button>
     {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={[...shadings, null, "shading.swap"]} onDone={close} /></Popover>}
   </>;
+}
+
+/** 光の窓を開くボタン。標準でない光のあいだは色を付ける */
+function LightButton() {
+  const label = useEditor(lightLabel), standard = useEditor(isStandardLight), model = useEditor((s) => s.model);
+  return <button type="button" className={`icon-button ${standard ? "" : "active"}`} disabled={!model} title={`光: ${label}`} onClick={() => runCommand(command("light.open"))}><Icon name="sun" /><span>光</span></button>;
 }
 
 /** 軸の先の玉。正の向きは名前を付け、負の向きは輪だけにする。PMXのモデルは -Z を向いている */

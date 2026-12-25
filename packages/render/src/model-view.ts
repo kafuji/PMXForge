@@ -4,6 +4,8 @@ import type { PmxModel, PmxVertices } from "@pmxforge/core";
 import {
   MaterialSlot, edgeFragment, edgeVertex, flatFragment, markVertex, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
 } from "./shaders.ts";
+import { maxLights } from "./lights.ts";
+import type { LightValues } from "./lights.ts";
 import { createPattern } from "./surface-pattern.ts";
 import type { SurfacePattern } from "./surface-pattern.ts";
 import { SurfaceSlot, emissionOf, fillSurface, isAdditive, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
@@ -70,6 +72,8 @@ export class ModelView {
   private readonly patterns = new Map<SurfacePattern, THREE.DataTexture>();
   private readonly boneTexture: { value: THREE.DataTexture };
   private readonly shared;
+  /** RevivR の式の光。輪郭線にも使う */
+  private readonly lights = { lightCount: { value: 0 }, lightPlace: { value: new Float32Array(maxLights * 4) }, lightTint: { value: new Float32Array(maxLights * 4) }, skyTint: { value: new THREE.Vector3(1, 1, 1) } };
   private readonly wireColor = { value: new THREE.Vector4() };
   private readonly hiddenMaterial = new THREE.RawShaderMaterial({ visible: false });
   private readonly normalMaterial: THREE.RawShaderMaterial;
@@ -83,14 +87,15 @@ export class ModelView {
     this.boneTexture = { value: createBoneTexture(0) };
     this.shared = {
       bones: this.boneTexture,
-      lightDirection: { value: new THREE.Vector3(-0.5, -1, 0.5).normalize() },
-      lightColor: { value: new THREE.Vector3(1, 1, 1).multiplyScalar(154 / 255) },
+      lightDirection: { value: new THREE.Vector3() },
+      lightColor: { value: new THREE.Vector3() },
       accent: { value: new THREE.Vector3() },
       highlightGain: { value: 0 },
       resolution: { value: new THREE.Vector2(1, 1) },
       ghost: { value: new THREE.Vector3() },
       shading: { value: shadingCode.material },
       revivr: { value: false },
+      ...this.lights,
     };
     this.normalMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
@@ -224,6 +229,16 @@ export class ModelView {
     this.shading = shading;
     this.shared.shading.value = shadingCode[shading];
     this.applyVisibility();
+  }
+
+  setLights(values: LightValues): void {
+    const { shared, lights } = this;
+    shared.lightDirection.value.set(...values.mmdDirection);
+    shared.lightColor.value.set(...values.mmdColor);
+    lights.lightCount.value = values.count;
+    lights.lightPlace.value = values.place;
+    lights.lightTint.value = values.tint;
+    lights.skyTint.value.set(...values.sky);
   }
 
   setShadingModel(model: ShadingModel): void {
@@ -437,7 +452,7 @@ export class ModelView {
       }),
       edge: new THREE.RawShaderMaterial({
         ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
-        uniforms: { bones: this.boneTexture, m, map, revivr: this.shared.revivr },
+        uniforms: { bones: this.boneTexture, m, map, revivr: this.shared.revivr, ...this.lights },
       }),
       pick: new THREE.RawShaderMaterial({
         ...common, transparent: false, vertexShader: pickVertex, fragmentShader: pickFragment,
@@ -486,7 +501,7 @@ export class ModelView {
       const side = materials[i].flags & 1 ? THREE.DoubleSide : THREE.FrontSide;
       set.pick.visible = drawn;
       set.main.visible = drawn && shading !== "wireframe";
-      // MMDと同じく、不透明度0でも輪郭は描く（輪郭だけを線として見せる材質がある）
+      // MMDの式では、MMDと同じく、不透明度0でも輪郭は描く（輪郭だけを線として見せる材質がある）。RevivRの式では、輪郭も透ける
       const additive = hinted && isAdditive(materials[i]);
       set.main.uniforms.additive.value = additive;
       // 画面はsRGBなので、そのまま足すと明るくなりすぎる。「1 - (1 - 足す光)(1 - 背後)」なら、リニアで足した明るさに近い

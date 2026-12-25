@@ -36,11 +36,30 @@ in float vFlow;
 /** 輪郭線の式と共有する、光と色の計算 */
 export const revivrLight = /* glsl */`
 const vec3 keyLight = vec3(0.94, 0.8742, 0.8261);
-const vec3 skyLight = vec3(0.1255, 0.1470, 0.2051);
+uniform int lightCount;
+uniform vec4 lightPlace[4]; // xyz: 点光源なら位置、平行光なら光のある向き。w: 点光源か
+uniform vec4 lightTint[4];  // rgb: keyLight に掛ける明るさ。w: 届く距離の2乗の逆数
+uniform vec3 skyTint;
+#define skyLight (vec3(0.1255, 0.1470, 0.2051) * skyTint)
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 softened(vec3 light) { return min(light, sqrt(light)); }
+/** i 番の灯りが、p に届く明るさ。l は光のある向き */
+vec3 lightAt(int i, vec3 p, out vec3 l) {
+  vec4 place = lightPlace[i], tint = lightTint[i];
+  if (place.w < 0.5) { l = place.xyz; return keyLight * tint.rgb; }
+  vec3 to = place.xyz - p;
+  float d2 = max(dot(to, to), 1e-6), near = clamp(1.0 - d2 * d2 * tint.w * tint.w, 0.0, 1.0);
+  l = to / sqrt(d2);
+  return keyLight * tint.rgb * (near * near / d2);
+}
+/** 面の向きに関わらない、p に届く明るさの合計 */
+vec3 lightLevel(vec3 p) {
+  vec3 sum = skyLight, l;
+  for (int i = 0; i < lightCount; i++) sum += lightAt(i, p, l);
+  return sum;
+}
 `;
 
 export const surfaceShader = revivrLight + /* glsl */`
@@ -69,13 +88,13 @@ vec3 panel(vec3 r, float blur, vec3 center, vec3 across, vec3 up, vec3 color) {
 vec3 environment(vec3 r, float roughness) {
   r.x = -r.x;
   float blur = 0.1 + 4.6 * roughness * roughness;
-  return surroundings
+  return skyTint * (surroundings
     + panel(r, blur, vec3(-9.0, 10.0, -15.0), vec3(5.0, 0.0, 0.0), vec3(0.0, 3.0, 0.0), vec3(1.90, 1.72, 1.46))
     + panel(r, blur, vec3(-9.0, 14.1, -15.0), vec3(5.0, 0.0, 0.0), vec3(0.0, 0.51, 0.0), vec3(1.25, 1.13, 0.96))
     + panel(r, blur, vec3(17.0, 4.0, -3.0), vec3(0.0, 0.0, 2.5), vec3(0.0, 7.5, 0.0), vec3(0.80, 1.13, 1.45))
     + panel(r, blur, vec3(-17.0, 3.0, 3.0), vec3(0.0, 0.0, 5.0), vec3(0.0, 8.0, 0.0), vec3(0.58, 0.67, 0.80))
     + panel(r, blur, vec3(2.0, -11.0, -8.0), vec3(17.0, 0.0, 0.0), vec3(0.0, 0.0, 10.0), vec3(0.11, 0.10, 0.08))
-    + panel(r, blur, vec3(0.0, 17.0, -2.0), vec3(15.0, 0.0, 0.0), vec3(0.0, 0.0, 7.0), vec3(0.45, 0.59, 0.73));
+    + panel(r, blur, vec3(0.0, 17.0, -2.0), vec3(15.0, 0.0, 0.0), vec3(0.0, 0.0, 7.0), vec3(0.45, 0.59, 0.73)));
 }
 
 struct Surface {
@@ -140,7 +159,7 @@ Surface readSurface(vec3 albedo, vec3 n, vec3 eye) {
 const float coatF0 = 0.0532544; // 屈折率 1.6
 float coatEdge(float nv) { return coatWeight * mix(coatF0, max(1.0 - coatRoughness, coatF0), pow5(1.0 - nv)); }
 
-/** 平行光1つの反射 */
+/** 灯り1つの反射。l は光のある向き */
 vec3 reflected(Surface s, vec3 f0, vec3 l, vec3 eye, float nv) {
   float nl = clamp(dot(s.normal, l), 0.0, 1.0);
   if (nl <= 0.0) return vec3(0.0);
@@ -200,13 +219,19 @@ vec3 toonShade(float lit) {
   vec3 shade = texture(toonMap, vec2(lit, 1.0 - lit)).rgb;
   return toLinear(clamp(mix(vec3(1.0), shade * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0)), 0.0, 1.0));
 }
-float litBy(float facing) { return (facing * 0.5 + 0.5) * luminance(keyLight) + luminance(skyLight); }
+/** 面の向き n で決まる、トゥーン画像の位置 */
+float litBy(vec3 n) {
+  float lit = luminance(skyLight);
+  vec3 l;
+  for (int i = 0; i < lightCount; i++) { float light = luminance(lightAt(i, vPlace, l)); lit += (dot(n, l) * 0.5 + 0.5) * light; }
+  return lit;
+}
 
 /** 材質タイプのない材質。反射色は使わず、サブテクスチャのスフィアも描かない */
 vec4 plainSurface(vec3 n) {
   vec4 base = baseColor();
-  vec3 albedo = toLinear(base.rgb), level = softened(keyLight + skyLight);
-  float lit = litBy(dot(n, -lightDirection));
+  vec3 albedo = toLinear(base.rgb), level = softened(lightLevel(vPlace));
+  float lit = litBy(n);
   vec3 color = albedo * toonShade(lit) * level;
   if (sphereMode == 1 || sphereMode == 2) {
     vec4 s = texture(sphereMap, facingNormal().xy * vec2(0.5, -0.5) + 0.5);
@@ -226,13 +251,19 @@ vec4 plainSurface(vec3 n) {
 vec4 typedSurface(vec3 n, vec3 eye) {
   vec4 base = baseColor();
   Surface s = readSurface(toLinear(base.rgb), n, eye);
-  vec3 l = -lightDirection;
-  float facing = dot(n, l), nv = max(dot(s.normal, eye), 1e-4);
+  float nv = max(dot(s.normal, eye), 1e-4), eta = (surfaceIor - 1.0) / (surfaceIor + 1.0);
+  vec3 f0 = vec3(min(eta * eta * specularWeight, 1.0));
   bool isSkin = surfaceKind == 1;
 
-  vec3 irradiance = keyLight * (isSkin ? scattered(l, n, eye) : vec3(clamp(facing, 0.0, 1.0))) + skyLight;
-  vec3 level = softened(keyLight + skyLight), color = s.albedo * irradiance;
-  if (hasToon) color = s.albedo * level * toonShade(litBy(facing));
+  vec3 irradiance = skyLight, shine = mirrored(s, f0, eye, nv), l;
+  for (int i = 0; i < lightCount; i++) {
+    vec3 light = lightAt(i, vPlace, l);
+    irradiance += light * (isSkin ? scattered(l, n, eye) : vec3(clamp(dot(n, l), 0.0, 1.0)));
+    shine += light * reflected(s, f0, l, eye, nv);
+  }
+  shine *= strength;
+  vec3 level = softened(lightLevel(vPlace)), color = s.albedo * irradiance;
+  if (hasToon) color = s.albedo * level * toonShade(litBy(n));
   if (isSkin) {
     vec3 light = softened(irradiance);
     light += max(level - light, 0.0) * vec3(0.23, 0.105, 0.075);
@@ -242,9 +273,6 @@ vec4 typedSurface(vec3 n, vec3 eye) {
   color *= (1.0 - metalness) * (1.0 - coatEdge(nv));
   color += s.albedo * emission;
 
-  float eta = (surfaceIor - 1.0) / (surfaceIor + 1.0);
-  vec3 f0 = vec3(min(eta * eta * specularWeight, 1.0));
-  vec3 shine = (keyLight * reflected(s, f0, l, eye, nv) + mirrored(s, f0, eye, nv)) * strength;
   if (!isGlass) return vec4(toSrgb(color + shine), base.a);
   // ガラスは、透けていても反射を残す。反射の分だけ不透明にして、背景に重ねる
   vec3 seen = toSrgb(color) * base.a, extra = toSrgb(color * base.a + shine * smoothstep(0.0, 0.05, base.a)) - toSrgb(color * base.a);

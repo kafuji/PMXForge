@@ -11,7 +11,7 @@ import { Icon } from "./icons.tsx";
 
 /** 見出しと、そこに入れる操作の id の先頭 */
 const groups: readonly (readonly [string, readonly string[]])[] = [
-  ["ファイル", ["file", "texture"]], ["編集と変形", ["edit", "transform"]], ["選択", ["select"]], ["視点", ["view"]], ["隠す・表示する", ["hide", "show", "shading"]], ["ツール", ["tool"]],
+  ["ファイル", ["file", "texture"]], ["編集と変形", ["edit", "transform"]], ["選択", ["select"]], ["視点", ["view"]], ["隠す・表示する", ["hide", "show", "shading", "light"]], ["ツール", ["tool"]],
   ["プラグイン", ["run"]], ["パイメニュー", ["pie"]], ["物理とモーション", ["physics", "motion"]], ["一覧と情報", ["tab"]], ["画面の配置", ["panel", "area"]], ["アプリとAI", ["search", "ai", "app"]],
 ];
 const fixed: readonly (readonly [string, string])[] = [

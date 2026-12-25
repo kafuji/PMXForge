@@ -12,6 +12,7 @@ import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
 import { dotnetRandom } from "../src/surface-pattern.ts";
+import { falloff, lightAngles, lightPresets, lightValues, lightVector, newLight, readLighting, onSphere, standardLighting, turned } from "../src/lights.ts";
 import { SurfaceSlot, discContrast, emissionOf, fillSurface, irisFrames, metresPerUv, surfaceFlow, surfaceLook, surfaceRoughness } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
@@ -238,4 +239,39 @@ test("発光: メタ情報の指定を先に見て、なければ反射強度が
   assert.deepEqual(emissionOf(m), [1.25, 0, 0]);
   assert.deepEqual(emissionOf({ ...m, specular: [0, 0, 0] }), [2.5, 2.5, 2.5]);
   assert.deepEqual(emissionOf({ ...m, specularPower: 100 }), [0, 0, 0]);
+  assert.deepEqual(emissionOf({ ...m, specular: [NaN, 0.5, NaN] }), [0, 1.25, 0]);
+});
+
+test("標準の光は、MMD の初めの光と同じ", () => {
+  const v = lightValues(standardLighting, [0, 10, 0], 12), k = 1 / Math.sqrt(1.5);
+  near(v.mmdDirection, [-0.5 * k, -k, 0.5 * k]);
+  near(v.mmdColor, [154 / 255, 154 / 255, 154 / 255]);
+  assert.equal(v.count, 1);
+  near([...v.tint.slice(0, 4), ...v.sky], [1, 1, 1, 0, 1, 1, 1]);
+  assert.ok(lightPresets.every((p) => readLighting(JSON.parse(JSON.stringify(p.lighting)))));
+});
+
+test("点光源は、モデルの大きさによらず、中心で決めた明るさになる", () => {
+  for (const size of [0.01, 12, 5000]) {
+    const v = lightValues({ ...standardLighting, lights: [newLight({ on: false }), newLight({ kind: "point", yaw: 90, pitch: 0, brightness: 0.5 })] }, [0, size, 0], size);
+    assert.equal(v.count, 1, "消した灯りは数えない");
+    near([...v.place.slice(0, 4)].map((x, i) => (i < 3 ? x / size : x)), [1.5, 1, 0, 1], 1e-4);
+    assert.ok(Math.abs(v.tint[0] * falloff(1.5 * size, 6 * size) - 0.5) < 1e-4);
+    near(v.mmdColor, [0, 0, 0]);
+  }
+});
+
+test("灯りの向きは、角度と行き来でき、画面でつかんだ玉はカーソルに付いて動く", () => {
+  const { yaw, pitch } = lightAngles(lightVector({ yaw: -130, pitch: 25 }));
+  near([yaw, pitch], [-130, 25]);
+  assert.equal(turned(standardLighting, 200).lights[0].yaw, -115);
+  near(onSphere(0.6, 0, true), [0.6, 0, 0.8]);
+  near(onSphere(0.6, 0, false), [0.6, 0, -0.8]);
+  near(onSphere(0, 1.4, true), [0, 0.6, -0.8]);
+});
+
+test("壊れた光の設定は読まない", () => {
+  const light = newLight();
+  for (const lights of [[], [{ ...light, yaw: null }], [{ ...light, color: [1, 2, 0] }], Array(5).fill(light), [null]]) assert.equal(readLighting({ ...standardLighting, lights }), null);
+  assert.equal(readLighting(null), null);
 });

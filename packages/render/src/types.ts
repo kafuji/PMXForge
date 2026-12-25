@@ -111,6 +111,8 @@ export interface ScreenshotOptions {
   overlays?: boolean;
   /** 省略時は画面と同じ式 */
   shadingModel?: ShadingModel;
+  /** 省略時は画面と同じ光 */
+  lighting?: import("./lights.ts").Lighting;
   /** 指した所の印と番号を入れる */
   marks?: boolean;
   background?: "theme" | "transparent";
