@@ -81,6 +81,8 @@ export interface PmxMaterial {
   readonly memo: string;
   /** 材質タイプ（surface.ts）。空なら指定なし。PMXには入らず、隣のメタ情報ファイル（meta.ts）に書く */
   readonly surface: string;
+  /** 材質タイプを効かせる強さ（0〜2、標準は1）。0 はタイプを残したまま効かせない。surface と同じ所に書く */
+  readonly surfaceStrength: number;
   /** この材質が使う面の頂点番号の個数（3の倍数） */
   readonly indexCount: number;
 }

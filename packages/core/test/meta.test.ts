@@ -53,6 +53,22 @@ test("メタ情報: 材質タイプの指定、変更、解除", () => {
   assert.deepEqual(readMeta(twins, out).materials.map((x) => x.surface), ["", "hair", ""]);
 });
 
+test("メタ情報: 材質タイプの強さ", () => {
+  const strength = (names: string[], value: number): Command => ({ op: "update", target: "materials", where: { names }, changes: [{ path: "surfaceStrength", value }] });
+  const from = JSON.stringify({ materials: [{ name: "肌", surface: "skin", surfaceStrength: 0.7 }, { name: "髪", surface: "hair", surfaceStrength: 1 }, { name: "服", surface: "cloth", surfaceStrength: "強" }] });
+  const model = load(from), materials = JSON.parse(from).materials;
+  assert.deepEqual(model.materials.map((x) => x.surfaceStrength), [Math.fround(0.7), 1, 1]);
+  assert.equal(writeMeta(from, model, model), from);
+  assert.deepEqual(save(model, [strength(["肌"], 0), strength(["服"], 1.3)], from).materials, [{ ...materials[0], surfaceStrength: 0 }, materials[1], { ...materials[2], surfaceStrength: 1.3 }], "0も書く");
+  assert.equal(load(JSON.stringify(save(model, [strength(["肌"], 0)], from))).materials[0].surfaceStrength, 0);
+  assert.deepEqual(save(model, [strength(["肌"], 1)], from).materials[0], { name: "肌", surface: "skin" });
+  assert.deepEqual(save(model, [setSurface(["肌"], "")], from).materials, materials.slice(1), "タイプを外したら、強さも残さない");
+  assert.equal(save(load("{}"), [strength(["肌"], 0.5)], null), null);
+  for (const bad of [-0.1, 2.1]) assert.throws(() => applyCommands(model, [strength(["肌"], bad)]), CommandError);
+  const edited = applyCommands(model, [strength(["肌"], 0)]);
+  assert.equal(recallMaterials(model, readPmx(writePmx(edited)), noteMaterials(model, edited)).materials[0].surfaceStrength, 0);
+});
+
 test("メタ情報: 改名、並べ替え、削除で、別の材質を指さない", () => {
   const model = load();
   const moved = save(model, [

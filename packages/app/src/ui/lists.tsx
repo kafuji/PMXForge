@@ -13,6 +13,7 @@ import { editTargets } from "../layout.ts";
 import { AreaHeader, Tabs } from "./areas.tsx";
 import { fold, groupStyles, IconButton, modeStyles, Popover, SearchBox, toHex, useRows, VirtualList } from "./controls.tsx";
 import { newItem } from "../tools.ts";
+import { showNumber } from "./number.tsx";
 import { Icon } from "./icons.tsx";
 import { MenuList } from "./menus.tsx";
 import type { MenuItem, Point } from "./menus.tsx";
@@ -65,7 +66,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
             <span className="index">{i}</span>
             {kinds ? <BoneMark kind={kinds[i]} bone={item as PmxBone} /> : <Mark target={target} item={item} />}
             <span className="name" title={name}>{name || "（名前なし）"}</span>
-            {target === "materials" && <SurfaceTag value={(item as PmxMaterial).surface} />}
+            {target === "materials" && <SurfaceTag {...item as PmxMaterial} />}
             {canHide(target) && hidden && <button type="button" className="eye" title={hidden.has(i) ? "表示する" : "隠す（Altで、これだけ表示）"} aria-label="表示の切り替え" onClick={(e) => {
               e.stopPropagation();
               if (e.altKey) { setHidden(target, hidden.size === items.length - 1 && !hidden.has(i) ? [] : [...items.keys()].filter((x) => x !== i)); return; }
@@ -105,10 +106,10 @@ function BoneMark({ kind, bone }: { kind: BoneKind; bone: PmxBone }) {
   return <span className={`dot bone ${shown ? "" : "faint"}`} style={{ color: toHex(themes[theme].bone[kind]) }} title={`${boneKindNames[kind]}${shown ? "" : "（表示オフ）"}`} />;
 }
 
-function SurfaceTag({ value }: { value: string }) {
-  if (value === "") return null;
-  const label = surfaceChoices.find((x) => x.value === value)?.label ?? value;
-  return <span className="tag" title={`材質タイプ: ${label}`}><span>{label}</span></span>;
+function SurfaceTag({ surface, surfaceStrength }: PmxMaterial) {
+  if (surface === "") return null;
+  const label = surfaceChoices.find((x) => x.value === surface)?.label ?? surface;
+  return <span className={`tag ${surfaceStrength === 0 ? "off" : ""}`} title={`材質タイプ: ${label}（強さ ${showNumber(surfaceStrength)}${surfaceStrength === 0 ? "、効かせない" : ""}）`}><span>{label}</span></span>;
 }
 
 function Mark({ target, item }: { target: EditTarget; item: unknown }) {
