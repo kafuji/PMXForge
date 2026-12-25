@@ -21,4 +21,4 @@ body:
     id: version
     attributes:
       label: 使っている PMX Forge の版（任意）
-      placeholder: 0.4.0
+      placeholder: 0.5.0
