@@ -4,7 +4,8 @@ import {
   builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
-import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
+import type { ClipRange, GizmoChange, Light, LightChange, LightPreset, Lighting, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
@@ -98,6 +99,17 @@ export interface EditorState {
   readonly overlays: Readonly<Record<Overlay, boolean>>;
   readonly shading: Shading;
   readonly shadingModel: ShadingModel;
+  /** 3Dビューの光。PMXには保存せず、開くたびに標準に戻す */
+  readonly lighting: Lighting;
+  /** 当てている光の名前。手で変えたら null */
+  readonly lightName: string | null;
+  /** 名前を付けて保存した光 */
+  readonly savedLights: readonly LightPreset[];
+  readonly lightOpen: boolean;
+  /** 調整する灯り。0 から */
+  readonly lightIndex: number;
+  readonly lightSpin: boolean;
+  readonly lightSheet: LightSheet | null;
   readonly gizmo: GizmoMode;
   readonly gizmoSpace: GizmoSpace;
   /** ミラー編集。名前で左右の組になるものへ、同じ編集を反転して加える */
@@ -173,6 +185,8 @@ export interface EditorState {
   readonly clip: ClipRange | null;
 }
 
+/** 今の視点のまま、すべての光で描いた画像 */
+export interface LightSheet { readonly shots: readonly (LightPreset & { readonly url: string })[]; readonly image: Blob; readonly shadingModel: ShadingModel }
 /** 知らせに付けるボタン */
 export interface ToastAction { readonly label: string; readonly run: () => void }
 export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins";
@@ -193,6 +207,7 @@ let state: EditorState = {
   model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
   shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
+  lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], tool: null, trial: null,
@@ -256,6 +271,8 @@ export function startStage(container: HTMLElement): () => void {
   v.setGizmo(state.gizmo, state.gizmoSpace);
   v.setShading(state.shading);
   v.setShadingModel(state.shadingModel);
+  v.setLighting(state.lighting);
+  v.onLight = onLight;
   for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
   return () => v.dispose();
 }
@@ -861,6 +878,115 @@ export function setShadingModel(shadingModel: ShadingModel): void {
   stage.viewport.setShadingModel(shadingModel);
   setShading("material");
 }
+// ---- 光 ----
+
+function readSavedLights(): LightPreset[] {
+  return stored<LightPreset[]>("lights", []).flatMap((x) => { const lighting = readLighting(x?.lighting); return lighting && typeof x.name === "string" && x.name ? [{ name: x.name, lighting }] : []; });
+}
+export const allLights = (): readonly LightPreset[] => [...lightPresets, ...state.savedLights];
+export const isStandardLight = (s: Pick<EditorState, "lightName" | "lightSpin">) => s.lightName === lightPresets[0].name && !s.lightSpin;
+/** 当てている光の、画面に出す名前 */
+export const lightLabel = (s: Pick<EditorState, "lightName" | "lightSpin">) => `${s.lightName ?? "手で調整した光"}${s.lightSpin ? "（回転中）" : ""}`;
+
+export function setLighting(lighting: Lighting, lightName: string | null = null): void {
+  set({ lighting, lightName, lightIndex: Math.min(state.lightIndex, lighting.lights.length - 1) });
+  stage.viewport.setLighting(lighting);
+}
+export const setLightOpen = (lightOpen: boolean): void => set({ lightOpen });
+export const setLightIndex = (lightIndex: number): void => set({ lightIndex });
+/** 選んでいる灯りを変える */
+export function editLight(change: Partial<Light>): void {
+  // 向きを決めるあいだは回さない
+  if (change.yaw !== undefined || change.pitch !== undefined) setLightSpin(false);
+  setLighting({ ...state.lighting, lights: state.lighting.lights.map((l, i) => (i === state.lightIndex ? { ...l, ...change } : l)) });
+}
+export function addLight(): void {
+  const { lights } = state.lighting;
+  if (lights.length >= maxLights) return;
+  setLighting({ ...state.lighting, lights: [...lights, newLight({ kind: "point", yaw: -lights.at(-1)!.yaw, pitch: 20, brightness: 0.5 })] });
+  setLightIndex(lights.length);
+}
+export function removeLight(): void {
+  if (state.lighting.lights.length > 1) setLighting({ ...state.lighting, lights: state.lighting.lights.filter((_, i) => i !== state.lightIndex) });
+}
+/** 光を回す。止めると、止めた所の向きが残る */
+export function setLightSpin(lightSpin: boolean): void {
+  if (lightSpin === state.lightSpin) return;
+  const v = stage.viewport, now = v.lightingNow;
+  v.setLightSpin(lightSpin);
+  set({ lightSpin });
+  if (!lightSpin) setLighting(now);
+}
+export function resetLight(): void {
+  setLightSpin(false);
+  setLighting(standardLighting, lightPresets[0].name);
+}
+export function saveLight(text: string): void {
+  const name = text.trim();
+  if (!name) throw new Error("光の名前を入力してください");
+  if (lightPresets.some((x) => x.name === name)) throw new Error(`「${name}」は初めからある光の名前です。別の名前にしてください`);
+  setLightSpin(false);
+  const light = { name, lighting: state.lighting }, { savedLights: saved } = state;
+  keepLights(saved.some((x) => x.name === name) ? saved.map((x) => (x.name === name ? light : x)) : [...saved, light]);
+  set({ lightName: name });
+  toast(`光「${name}」を保存しました`);
+}
+export function removeSavedLight(name: string): void {
+  const before = state.savedLights;
+  keepLights(before.filter((x) => x.name !== name));
+  if (state.lightName === name) set({ lightName: null });
+  toast(`光「${name}」を削除しました`, "info", { label: "元に戻す", run: () => keepLights(before) });
+}
+function keepLights(savedLights: readonly LightPreset[]): void {
+  store("lights", savedLights);
+  set({ savedLights });
+}
+function onLight(change: LightChange): void {
+  if (change.phase === "start") { setLightSpin(false); setLightIndex(change.index); }
+  if (change.phase === "move") editLight({ yaw: change.yaw, pitch: change.pitch });
+}
+
+type SheetView = { readonly width: number; readonly height: number; readonly view?: string; readonly shadingModel?: ShadingModel };
+/** すべての光で描き、名前を付けて1枚に並べる。MMD では1灯しか効かないので、複数の灯りの光は除く */
+async function shootLights({ width, height, view, shadingModel = state.shadingModel }: SheetView): Promise<{ shots: { light: LightPreset; blob: Blob }[]; image: Blob }> {
+  const lights = allLights().filter((x) => shadingModel === "revivr" || x.lighting.lights.length === 1), scale = 440 / Math.max(width, height);
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale)), caption = 30;
+  // 描くのは、続けて一度に済ませる。物理やモーションが動いていても、すべて同じ姿勢になる
+  const blobs = await Promise.all(lights.map(({ lighting }) => stage.viewport.screenshot({ width: w, height: h, view, shadingModel, lighting })));
+  const columns = Math.ceil(Math.sqrt(lights.length * h / w)), rows = Math.ceil(lights.length / columns), fit = Math.min(1, 2000 / Math.max(columns * w, rows * (h + caption)));
+  const canvas = new OffscreenCanvas(Math.round(columns * w * fit), Math.round(rows * (h + caption) * fit)), context = canvas.getContext("2d")!;
+  context.fillStyle = "#1c1c1e";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.scale(fit, fit);
+  context.font = "600 17px system-ui, sans-serif";
+  context.textBaseline = "middle";
+  context.fillStyle = "#fff";
+  for (const [i, blob] of blobs.entries()) {
+    const x = i % columns * w, y = Math.floor(i / columns) * (h + caption), bitmap = await createImageBitmap(blob);
+    context.drawImage(bitmap, x, y + caption);
+    bitmap.close();
+    context.fillText(lights[i].name, x + 10, y + caption / 2, w - 20);
+  }
+  return { shots: lights.map((light, i) => ({ light, blob: blobs[i] })), image: await canvas.convertToBlob({ type: "image/png" }) };
+}
+/** 今の視点のまま、すべての光での見え方を並べて見せる */
+export async function compareLights(): Promise<void> {
+  const { source, shadingModel } = state, { clientWidth: width, clientHeight: height } = stage.viewport.canvas;
+  const { shots, image } = await shootLights({ width, height, shadingModel });
+  if (state.source !== source) return;
+  closeLightSheet();
+  set({ lightSheet: { shots: shots.map(({ light, blob }) => ({ ...light, url: URL.createObjectURL(blob) })), image, shadingModel } });
+}
+export function closeLightSheet(): void {
+  for (const { url } of state.lightSheet?.shots ?? []) URL.revokeObjectURL(url);
+  set({ lightSheet: null });
+}
+export const saveLightSheet = (): void => download(`${state.source?.name.replace(/\.pmx$/i, "") ?? "model"}-光の比較.png`, state.lightSheet!.image);
+export function attachLightSheet(): void {
+  addShot(state.lightSheet!.image);
+  showEditor("ai");
+}
+
 /** 材質と、最後に使った見え方を行き来する */
 export const swapShading = () => setShading(state.shading === "material" ? lastShading : "material");
 export function setGizmo(gizmo: GizmoMode, gizmoSpace = state.gizmoSpace): void {
@@ -1161,10 +1287,15 @@ const maxShots = 4;
 /** 今の画面を、指した所の印ごと画像にして添える。 */
 export async function attachShot(): Promise<void> {
   const { source } = state;
-  if (state.shots.length >= maxShots) throw new Error(`画像は${maxShots}枚までです`);
+  checkShots();
   const { clientWidth, clientHeight } = stage.viewport.canvas, scale = Math.min(2, 1280 / Math.max(clientWidth, clientHeight));
   const blob = await stage.viewport.screenshot({ width: clientWidth * scale, height: clientHeight * scale, overlays: true, marks: true });
-  if (state.source === source) set({ shots: [...state.shots, { id: ++serial, url: URL.createObjectURL(blob), blob }] });
+  if (state.source === source) addShot(blob);
+}
+function checkShots(): void { if (state.shots.length >= maxShots) throw new Error(`画像は${maxShots}枚までです`); }
+function addShot(blob: Blob): void {
+  checkShots();
+  set({ shots: [...state.shots, { id: ++serial, url: URL.createObjectURL(blob), blob }] });
 }
 export function removeShot(id: number): void {
   const shot = state.shots.find((s) => s.id === id);
@@ -1187,7 +1318,7 @@ function viewContext(): unknown {
     visibleMaterials: seen.slice(0, 15).map(({ index, share }) => ({ index, name: model.materials[index].name, share: Math.round(share * 100) / 100 })),
     ...(seen.length > 15 ? { otherVisibleMaterials: seen.length - 15 } : {}),
     ...(hidden.materials.size > 0 ? { hiddenByUser: [...hidden.materials].slice(0, 30).map((index) => ({ index, name: model.materials[index].name })) } : {}),
-    ...(shading === "material" ? { shadingModel } : { shading }),
+    ...(shading === "material" ? { shadingModel, ...(isStandardLight(state) ? {} : { lighting: lightLabel(state) }) } : { shading }),
     pose: motion && motionOn ? `モーション「${motion.name}」の ${stage.time.toFixed(1)}秒` : physics ? "初期姿勢（物理は動作中）" : "初期姿勢",
   };
 }
@@ -1343,8 +1474,10 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     }
     case "screenshot": {
       needModel();
-      const blob = await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel });
-      return toBase64(blob);
+      if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel })).image);
+      const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
+      if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
+      return toBase64(await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, lighting: light?.lighting }));
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "runScript": return remoteScript(p, signal);

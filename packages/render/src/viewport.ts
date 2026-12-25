@@ -6,6 +6,9 @@ import { OrbitCamera, clipRange, isViewName } from "./camera.ts";
 import type { ViewCamera } from "./camera.ts";
 import { Extent } from "./extent.ts";
 import { Gizmo } from "./gizmo.ts";
+import { LightHandles } from "./light-handles.ts";
+import { lightAngles, lightValues, lightVector, onSphere, standardLighting, turned } from "./lights.ts";
+import type { Light, Lighting } from "./lights.ts";
 import { MarkBadges, drawBadge, nearSegment } from "./marks.ts";
 import { ModelView } from "./model-view.ts";
 import { BodyOverlay, BoneOverlay, JointOverlay, boneHead, bodyMatrix, jointMatrix } from "./overlays.ts";
@@ -43,6 +46,8 @@ interface Stroke {
   x: number;
   y: number;
 }
+/** 灯りをつかんで動かす途中の知らせ */
+export type LightChange = { readonly phase: "start" | "end"; readonly index: number } | { readonly phase: "move"; readonly index: number; readonly yaw: number; readonly pitch: number };
 const nothingHidden = { materials: none, bones: none, rigidBodies: none, joints: none };
 
 export class Viewport {
@@ -61,6 +66,8 @@ export class Viewport {
   onLook: ((look: Look) => void) | null = null;
   /** 円形ブラシで1筆塗り終えたとき。入れている間は、左ボタンで選ばずに塗り、ホイールで太さを変える */
   onBrush: ((stroke: BrushStroke) => void) | null = null;
+  /** 灯りをつかんで動かしたとき。start で前の動き（光を回す）を止め、move の角度を設定に反映する */
+  onLight: ((change: LightChange) => void) | null = null;
   onFrame: ((deltaSeconds: number) => boolean) | null = null;
   readonly canvas: HTMLCanvasElement;
 
@@ -87,6 +94,14 @@ export class Viewport {
   private brushAt: { x: number; y: number } | null = null;
   private stroke: Stroke | null = null;
   private readonly badges: MarkBadges;
+  private readonly lightHandles = new LightHandles();
+  /** 選んでいる灯り。null なら、つかむ玉を出さない */
+  private lightShown: number | null = null;
+  private lightDrag: { readonly index: number; readonly front: boolean; x: number; y: number } | null = null;
+  private shadingModel: ShadingModel = "mmd";
+  private lighting = standardLighting;
+  /** 光を回した角度（度）。回していなければ null */
+  private spin: number | null = null;
   private marks: readonly { readonly number: number; readonly mark: Mark }[] = [];
   private readonly overlayResolution = { value: new THREE.Vector2(1, 1) };
 
@@ -123,7 +138,7 @@ export class Viewport {
     this.boxFrame.style.cssText = "position:absolute;display:none;pointer-events:none;border:1px dashed #ffb27a;background:#ff7a2f1f";
     this.brushRing.style.cssText = "position:absolute;left:0;top:0;display:none;pointer-events:none;border-radius:50%;border:1.5px dashed #fff;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)";
     this.badges = new MarkBadges();
-    container.append(this.canvas, this.badges.root, this.boxFrame, this.brushRing);
+    container.append(this.canvas, this.badges.root, this.lightHandles.root, this.boxFrame, this.brushRing);
 
     const invalidate = () => this.invalidate();
     this.model = new ModelView(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()), invalidate);
@@ -172,6 +187,14 @@ export class Viewport {
       this.canvas.removeEventListener("webglcontextlost", onLost);
       this.canvas.removeEventListener("webglcontextrestored", onRestored);
     });
+    this.lightHandles.onStart = (index) => this.grabLight(index);
+    this.lightHandles.onMove = (dx, dy) => this.dragLight(dx, dy);
+    this.lightHandles.onEnd = () => {
+      const { lightDrag } = this;
+      this.lightDrag = null;
+      if (lightDrag) this.onLight?.({ phase: "end", index: lightDrag.index });
+    };
+    this.applyLighting();
     this.resize();
   }
 
@@ -215,7 +238,63 @@ export class Viewport {
 
   setShadingModel(model: ShadingModel): void {
     this.model.setShadingModel(model);
+    this.shadingModel = model;
     this.invalidate();
+  }
+
+  setLighting(lighting: Lighting): void {
+    this.lighting = lighting;
+    this.applyLighting();
+    this.invalidate();
+  }
+  /** すべての灯りを、モデルのまわりに回し続ける。止めると元の向きに戻るので、止めた所に残すなら、先に lightingNow を読む */
+  setLightSpin(on: boolean): void {
+    this.spin = on ? this.spin ?? 0 : null;
+    this.applyLighting();
+    this.invalidate();
+  }
+  /** 回した分も含めた、今の光 */
+  get lightingNow(): Lighting { return turned(this.lighting, this.spin ?? 0); }
+  /** 灯りをつかむ玉を出す。selected は選んでいる灯りで、null なら玉を消す */
+  setLightHandles(selected: number | null): void {
+    this.lightShown = selected;
+    this.invalidate();
+  }
+  private applyLighting(lighting = this.lightingNow): void { this.model.setLights(lightValues(lighting, this.extent.center, this.extent.size)); }
+
+  private grabLight(index: number): void {
+    this.onLight?.({ phase: "start", index });
+    const light = this.lighting.lights[index];
+    if (!light) return;
+    const direction = new THREE.Vector3(...lightVector(light)), { right, up, back } = this.projector();
+    this.lightDrag = { index, x: direction.dot(right), y: direction.dot(up), front: direction.dot(back) >= 0 };
+  }
+  private dragLight(dx: number, dy: number): void {
+    const drag = this.lightDrag, light = drag && this.lighting.lights[drag.index];
+    if (!light) return;
+    const { right, up, back } = this.projector(), { radius } = this.lightOrbit(light);
+    drag.x += dx / radius;
+    drag.y -= dy / radius;
+    const [x, y, z] = onSphere(drag.x, drag.y, drag.front), direction = right.multiplyScalar(x).addScaledVector(up, y).addScaledVector(back, z);
+    this.onLight?.({ phase: "move", index: drag.index, ...lightAngles(direction.toArray(), light.yaw) });
+  }
+  /** 灯りの玉が回る円。寄っていても、いつでもつかめるように、画面に収まる大きさと位置にする */
+  private lightOrbit({ kind, distance }: Light): { x: number; y: number; radius: number } {
+    const { project, right } = this.projector(), center = new THREE.Vector3(...this.extent.center), at = project(center);
+    const edge = project(center.addScaledVector(right, (kind === "sun" ? 1 : distance) * this.extent.size)), limit = Math.min(this.width, this.height) * 0.38;
+    const radius = at && edge ? Math.max(40, Math.min(limit, at.distanceTo(edge))) : limit, margin = radius + 20;
+    const inside = (v: number, size: number) => Math.min(Math.max(size / 2, size - margin), Math.max(Math.min(size / 2, margin), v));
+    return { x: inside(at?.x ?? this.width / 2, this.width), y: inside(at?.y ?? this.height / 2, this.height), radius };
+  }
+  private placeLights(): void {
+    const selected = this.lightShown;
+    if (selected === null || !this.runtime) { this.lightHandles.place([]); return; }
+    const { right, up, back } = this.projector();
+    this.lightHandles.place(this.lightingNow.lights.flatMap((light, index) => {
+      if (!light.on) return [];
+      const direction = new THREE.Vector3(...lightVector(light)), { x, y, radius } = this.lightOrbit(light), color = `rgb(${light.color.map((c) => Math.round(c * 255)).join(" ")})`;
+      return [{ index, x: x + direction.dot(right) * radius, y: y - direction.dot(up) * radius, color, behind: direction.dot(back) < 0, selected: index === selected, idle: this.shadingModel === "mmd" && index > 0 }];
+    }));
   }
 
   /** mirrored は、ミラー編集で一緒に変わる要素。選択にも入っていれば、ギズモでは動かさず従わせる */
@@ -504,6 +583,7 @@ export class Viewport {
       for (const part of parts) part.visible = false;
       this.setTargetSize(width, height, Math.max(1, height / 1000));
       this.renderer.setRenderTarget(target);
+      if (options.lighting) this.applyLighting(options.lighting);
       const plain = () => this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
       const draw = options.marks ? plain : () => this.model.withoutMarks(plain);
       if (overlays) draw(); else this.model.withMaterials(options.shadingModel, draw);
@@ -514,6 +594,7 @@ export class Viewport {
       target.dispose();
       [sky.visible, grid.visible] = before;
       parts.forEach((part, i) => { part.visible = shown[i]; });
+      this.applyLighting();
       this.applySize();
     }
     const image = new ImageData(width, height);
@@ -540,6 +621,7 @@ export class Viewport {
     this.canvas.remove();
     this.boxFrame.remove();
     this.badges.root.remove();
+    this.lightHandles.root.remove();
     this.brushRing.remove();
   }
 
@@ -551,6 +633,11 @@ export class Viewport {
     this.lastFrame = time;
     let more = this.onFrame?.(delta) ?? false;
     if (this.disposed) return;
+    if (this.spin !== null) {
+      this.spin = (this.spin + delta * 30) % 360;
+      this.applyLighting();
+      more = true;
+    }
     if (this.width && this.height) {
       if (!this.framed && this.runtime) {
         this.framed = true;
@@ -564,6 +651,7 @@ export class Viewport {
       this.draw(this.orbit.camera, true);
       this.badges.place(this.placedMarks());
       this.placeRing();
+      this.placeLights();
     }
     if (more) this.invalidate();
     if (!this.request) this.lastFrame = 0;
@@ -653,6 +741,7 @@ export class Viewport {
     this.extent.update(model);
     this.orbit.size = this.extent.size;
     this.backdrop.setSize(this.extent.size);
+    this.applyLighting();
   }
 
   private setTargetSize(width: number, height: number, ratio: number): void {

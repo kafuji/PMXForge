@@ -14,6 +14,7 @@ import { Areas } from "./areas.tsx";
 import { IconButton } from "./controls.tsx";
 import { CsvDialog } from "./csv.tsx";
 import { FileDialog } from "./dialogs.tsx";
+import { LightSheetWindow, LightWindow } from "./light.tsx";
 import { MenuBar } from "./menus.tsx";
 import type { MenuItem } from "./menus.tsx";
 import { PieMenu } from "./pie.tsx";
@@ -48,6 +49,8 @@ export function App() {
       <CommandSearch />
       <Preferences />
       <ToolWindow />
+      <LightWindow />
+      <LightSheetWindow />
       <About />
       <Toast />
       {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VMD、モデルのフォルダー、CSV、プラグイン</small></p></div>}

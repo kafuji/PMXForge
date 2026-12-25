@@ -81,7 +81,7 @@ export function emissionOf(m: Pick<PmxMaterial, "emission" | "emissionColor" | "
   if (m.emission) return m.emissionColor.map((v) => v * m.emissionIntensity);
   if (!(m.specularPower > 100.01)) return [0, 0, 0];
   const strength = Math.min(4, Math.max(0.2, (m.specularPower - 100) * 0.25)), colored = m.specular.some((v) => v > 0.001);
-  return m.specular.map((v) => (colored ? Math.max(0, v) : 1) * strength);
+  return m.specular.map((v) => (!colored ? 1 : v > 0 ? v : 0) * strength);
 }
 type Hint = Pick<PmxMaterial, "surface" | "surfaceStrength" | "blend">;
 /** 強さが 0 か、加算の材質なら、タイプの指定がないのと同じに描く */

@@ -63,7 +63,7 @@ const cells = new Map<string, NumberInputProps>();
 const boxOf = (id: string) => document.querySelector<HTMLElement>(`[data-cell="${id}"]`)!;
 const shownOf = (id: string) => { const { value, angle } = cells.get(id)!; return value === null ? "" : showNumber(value, angle); };
 /** 同じパネルにある欄を、並び順に返す */
-const cellsNear = (id: string) => [...(boxOf(id).closest(".inspector, .preferences, .virtual") ?? document).querySelectorAll<HTMLElement>("[data-cell]")];
+const cellsNear = (id: string) => [...(boxOf(id).closest(".inspector, .preferences, .light-window, .virtual") ?? document).querySelectorAll<HTMLElement>("[data-cell]")];
 
 /** 起点の欄から指している所までの四角に、かかる欄 */
 function cellsBetween(id: string, x: number, y: number): string[] {

@@ -150,6 +150,7 @@ out vec2 vUv;
 out vec2 vUv1;
 out vec3 vNormal;
 out vec3 vEye;
+out vec3 vPlace;
 out vec2 vSphere;
 out vec3 vViewNormal;
 out vec3 vViewEye;
@@ -166,6 +167,7 @@ void main() {
   vUv1 = uv1.xy;
   vNormal = n;
   vEye = eyeFrom(p);
+  vPlace = p;
   vViewNormal = mat3(modelViewMatrix) * n;
   vViewEye = mat3(modelViewMatrix) * vEye;
   vSphere = vViewNormal.xy;
@@ -175,7 +177,7 @@ void main() {
 export const meshFragment = materialHeader + surfaceHeader + /* glsl */`
 uniform sampler2D sphereMap;
 uniform sampler2D toonMap;
-uniform vec3 lightDirection;
+uniform vec3 lightDirection; // MMD の式の、光の進む向き
 uniform vec3 lightColor;
 uniform vec3 accent;
 uniform float highlightGain;
@@ -185,6 +187,7 @@ in vec2 vUv;
 in vec2 vUv1;
 in vec3 vNormal;
 in vec3 vEye;
+in vec3 vPlace; // PMXの座標系での位置
 in vec2 vSphere;
 in vec3 vViewNormal;
 in vec3 vViewEye;
@@ -281,16 +284,18 @@ void main() {
  * 係数と画角は PMX Editor の画面写真から測った値。距離は、画面で同じ大きさに写る PMX Editor のカメラまでの距離に直すので、
  * 画角や投影のしかたが違っても、同じ大きさに写っていれば同じ太さになる。
  */
-export const edgeVertex = skinning + /* glsl */`
+export const edgeVertex = skinning + revivrLight + /* glsl */`
 uniform vec4 m[11];
 const float thickness = 0.0042;
 const float tanHalfFov = 0.2217; // 25度
 in vec2 uv;
 out vec2 vUv;
+out vec3 vLevel;
 void main() {
   vUv = uv;
   vec3 p, n;
   skin(p, n);
+  vLevel = lightLevel(p);
   float depth = (projectionMatrix * modelViewMatrix * vec4(p, 1.0)).w;
   float distance = max(depth, 0.0) / (projectionMatrix[1][1] * tanHalfFov);
   p += n * m[2].w * extra.x * thickness * sqrt(distance);
@@ -301,10 +306,11 @@ void main() {
 export const edgeFragment = materialHeader + revivrLight + /* glsl */`
 uniform bool revivr;
 in vec2 vUv;
+in vec3 vLevel;
 out vec4 result;
 void main() {
   vec4 color = clamp(m[3], 0.0, 1.0);
-  if (revivr) color = vec4(toSrgb(toLinear(color.rgb) * softened(keyLight + skyLight)), color.a * diffuse.a * (hasTexture ? texture(map, vUv).a : 1.0));
+  if (revivr) color = vec4(toSrgb(toLinear(color.rgb) * softened(max(vLevel, 0.0))), color.a * diffuse.a * (hasTexture ? texture(map, vUv).a : 1.0));
   if (color.a < 0.004) discard;
   result = clamp(color, 0.0, 1.0);
 }`;
