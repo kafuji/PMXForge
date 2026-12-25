@@ -188,7 +188,9 @@ in vec3 vEye;
 in vec2 vSphere;
 in vec3 vViewNormal;
 in vec3 vViewEye;
-uniform bool surfaces; // 材質タイプの質感を出すか
+uniform bool surfaces; // 材質タイプの質感、発光、加算を出すか
+uniform vec3 emission; // 発光の色×強さ。リニアの色
+uniform bool additive; // 光として足すか
 out vec4 result;
 
 vec4 baseColor() {
@@ -258,7 +260,9 @@ ${surfaceShader}
 void main() {
   vec3 n = normalize(vNormal);
   vec3 eye = normalize(vEye);
-  vec4 color = shading != 0 ? inspect() : surfaces && surfaceKind != 0 ? typedSurface(gl_FrontFacing ? n : -n, eye) : material(n, eye);
+  bool hinted = surfaces && shading == 0;
+  vec4 color = shading != 0 ? inspect() : hinted && surfaceKind != 0 ? typedSurface(gl_FrontFacing ? n : -n, eye) : material(n, eye);
+  if (hinted && surfaceKind == 0 && emission != vec3(0.0)) color.rgb = toSrgb(toLinear(color.rgb) + toLinear(baseColor().rgb) * emission);
   if (color.a < 0.004) discard;
   float mark = highlight * highlightGain;
   if (mark > 0.0) {
@@ -266,6 +270,8 @@ void main() {
     color.rgb = mix(clamp(color.rgb, 0.0, 1.0), accent, mark * min(1.0, 0.28 + 0.9 * rim));
     color.a = mix(color.a, 1.0, mark * 0.4);
   }
+  // 足す光は、透け具合を掛けてから画面の明るさに収める
+  if (hinted && additive) color.rgb = toSrgb(toLinear(color.rgb) * color.a);
   result = vec4(clamp(color.rgb, 0.0, 1.0), color.a);
 }`;
 

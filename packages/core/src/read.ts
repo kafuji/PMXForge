@@ -144,7 +144,7 @@ function readMaterial(r: BinaryReader, text: () => string, size: IndexSizes): Pm
     ...head,
     sharedToon,
     toon: sharedToon ? r.u8() : r.index(size.texture),
-    memo: text(), surface: "", surfaceStrength: 1,
+    memo: text(), surface: "", surfaceStrength: 1, blend: "", emission: false, emissionColor: [1, 1, 1], emissionIntensity: 1,
     indexCount: r.i32(),
   };
 }

@@ -72,6 +72,13 @@ const material: Fields<PmxMaterial> = {
     kind: "float", min: 0, max: 2, step: 0.05, label: "質感の強さ", group: "質感",
     help: "材質タイプを効かせる強さ。1が標準、2が最大。0にすると、材質タイプの指定を残したまま効かせない。材質タイプがなければ保存しない",
   },
+  blend: {
+    kind: "choice", choices: [{ value: "additive", label: "加算", group: "" }], label: "合成", group: "発光・合成",
+    help: "加算にすると、光の筋やにじみのように、背後に光を足す。輪郭線は出ず、材質タイプの質感も効かない。保存先は材質タイプと同じ",
+  },
+  emission: { kind: "bool", label: "発光を指定", group: "発光・合成", help: "材質を光らせる。オフなら、発光の色と強さは保存しない。保存先は材質タイプと同じ" },
+  emissionColor: { kind: "color", size: 3, label: "発光色", group: "発光・合成", help: "材質の色とテクスチャに掛けて光らせる。黒いところは光らない" },
+  emissionIntensity: { kind: "float", min: 0, step: 0.1, label: "発光の強さ", group: "発光・合成", help: "発光色に掛ける。0 は光らせない指定として保存する" },
   diffuse: { kind: "color", size: 4, label: "拡散色", group: "色" },
   specular: { kind: "color", size: 3, label: "反射色", group: "色" },
   specularPower: { kind: "float", min: 0, step: 1, label: "反射強度", group: "色" },
@@ -197,7 +204,8 @@ export const itemDefaults: { readonly [C in Exclude<Collection, "textures" | "mo
   materials: {
     name: "新規材質", nameEn: "", diffuse: [1, 1, 1, 1], specular: [0, 0, 0], specularPower: 5, ambient: [0.5, 0.5, 0.5],
     flags: 0x1e, edgeColor: [0, 0, 0, 1], edgeSize: 1, texture: -1, sphereTexture: -1, sphereMode: 0,
-    sharedToon: true, toon: 0, memo: "", surface: "", surfaceStrength: 1, indexCount: 0,
+    sharedToon: true, toon: 0, memo: "", surface: "", surfaceStrength: 1,
+    blend: "", emission: false, emissionColor: [1, 1, 1], emissionIntensity: 1, indexCount: 0,
   },
   bones: {
     name: "新規ボーン", nameEn: "", position: [0, 0, 0], parent: -1, layer: 0,

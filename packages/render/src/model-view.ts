@@ -6,7 +6,7 @@ import {
 } from "./shaders.ts";
 import { createPattern } from "./surface-pattern.ts";
 import type { SurfacePattern } from "./surface-pattern.ts";
-import { SurfaceSlot, fillSurface, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
+import { SurfaceSlot, fillSurface, isAdditive, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
 import type { Theme } from "./theme.ts";
 import { TextureStore, createSharedToons } from "./textures.ts";
 import type { EvaluatedMaterialView, RuntimeView, Shading, TextureSource } from "./types.ts";
@@ -37,6 +37,8 @@ export class ModelView {
   private sets: MaterialSet[] = [];
   private readonly main: THREE.Mesh;
   private readonly edge: THREE.Mesh;
+  /** 加算の材質。奥行きを書かないので、ほかの材質と輪郭線をすべて描いてから重ねる */
+  private readonly glow: THREE.Mesh;
   private readonly pick: THREE.Mesh;
   private readonly wire: THREE.Mesh;
   private readonly normals: THREE.LineSegments;
@@ -101,6 +103,7 @@ export class ModelView {
 
     this.main = new THREE.Mesh(this.geometry, []);
     this.edge = new THREE.Mesh(this.geometry, []);
+    this.glow = new THREE.Mesh(this.geometry, []);
     this.wire = new THREE.Mesh(this.geometry, []);
     this.pick = new THREE.Mesh(this.geometry, []);
     this.normals = new THREE.LineSegments(new THREE.BufferGeometry(), this.normalMaterial);
@@ -109,12 +112,12 @@ export class ModelView {
     this.markPoints = new THREE.Points(new THREE.BufferGeometry(), this.markMaterial);
     this.markFaces = new THREE.Mesh(new THREE.BufferGeometry(), this.markFill);
     this.marks.add(this.markFaces, this.markPoints);
-    [this.main, this.edge, this.wire, this.normals, this.markFaces, this.markPoints].forEach((object, i) => { object.renderOrder = i; });
-    for (const object of [this.main, this.edge, this.wire, this.normals, this.markFaces, this.markPoints, this.pick]) object.frustumCulled = false;
+    [this.main, this.edge, this.glow, this.wire, this.normals, this.markFaces, this.markPoints].forEach((object, i) => { object.renderOrder = i; });
+    for (const object of [this.main, this.edge, this.glow, this.wire, this.normals, this.markFaces, this.markPoints, this.pick]) object.frustumCulled = false;
     this.wire.visible = this.normals.visible = this.marks.visible = false;
     // PMXは左手系なので、ここだけでZを反転する
     this.root.scale.z = this.pickRoot.scale.z = -1;
-    this.root.add(this.main, this.edge, this.wire, this.normals, this.marks);
+    this.root.add(this.main, this.edge, this.glow, this.wire, this.normals, this.marks);
     this.pickRoot.add(this.pick);
     this.root.visible = this.pickRoot.visible = false;
   }
@@ -182,7 +185,7 @@ export class ModelView {
     // 色などを動かすたびに測り直さない
     const sameFaces = before.indices === after.indices && before.materials.length === after.materials.length
       && before.materials.every((m, i) => m.indexCount === after.materials[i].indexCount && m.surface === after.materials[i].surface
-        && m.surfaceStrength === after.materials[i].surfaceStrength);
+        && m.surfaceStrength === after.materials[i].surfaceStrength && m.blend === after.materials[i].blend);
     if (!sameFaces) this.measureFaces();
     if (before.materials !== after.materials || before.textures !== after.textures) this.updateTextures();
     if (before.morphs !== after.morphs) {
@@ -207,8 +210,10 @@ export class ModelView {
   }
 
   setOverlay(name: "wireframe" | "normals" | "surfaces", visible: boolean): void {
-    if (name === "surfaces") this.shared.surfaces.value = visible;
-    else if (name === "wireframe") {
+    if (name === "surfaces") {
+      this.shared.surfaces.value = visible;
+      this.applyVisibility();
+    } else if (name === "wireframe") {
       this.wireOverlay = visible;
       this.applyVisibility();
     } else {
@@ -361,7 +366,7 @@ export class ModelView {
     this.model = model;
     this.geometry.dispose();
     this.geometry = new THREE.BufferGeometry();
-    for (const mesh of [this.main, this.edge, this.pick, this.wire]) mesh.geometry = this.geometry;
+    for (const mesh of [this.main, this.edge, this.glow, this.pick, this.wire]) mesh.geometry = this.geometry;
     this.morphRanges = null;
     this.positionsVersion = this.uvsVersion = this.materialsVersion = -1;
     if (model && this.runtime) {
@@ -409,7 +414,6 @@ export class ModelView {
     const count = this.model?.materials.length ?? 0;
     while (this.sets.length > count) disposeSet(this.sets.pop()!);
     while (this.sets.length < count) this.sets.push(this.createSet(this.sets.length));
-    this.main.material = this.sets.map((set) => set.main);
     this.edge.material = this.sets.map((set) => set.edge);
     this.pick.material = this.sets.map((set) => set.pick);
     this.sets.forEach((set, i) => { set.values[MaterialSlot.Highlight] = this.selected.has(i) ? 1 : 0; });
@@ -425,7 +429,8 @@ export class ModelView {
       look,
       main: new THREE.RawShaderMaterial({
         ...common, vertexShader: meshVertex, fragmentShader: meshFragment,
-        uniforms: { ...this.shared, m, look: { value: look }, surfacePattern: { value: this.white }, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
+        blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, // 加算の材質だけが使う
+        uniforms: { ...this.shared, m, look: { value: look }, emission: { value: new THREE.Vector3() }, additive: { value: false }, surfacePattern: { value: this.white }, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
       }),
       edge: new THREE.RawShaderMaterial({
         ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
@@ -461,6 +466,8 @@ export class ModelView {
       v.set(e?.sphereAdd ?? zeros, MaterialSlot.SphereAdd);
       v.set(e?.toonTint ?? ones, MaterialSlot.ToonTint);
       v.set(e?.toonAdd ?? zeros, MaterialSlot.ToonAdd);
+      // PMXの材質モーフでは変わらない（RevivR と同じ）
+      this.sets[i].main.uniforms.emission.value.fromArray(material.emissionColor).multiplyScalar(material.emission ? material.emissionIntensity : 0);
       for (let k = 0; k < MaterialSlot.HasTexture; k++) if (!Number.isFinite(v[k])) v[k] = 0;
     });
     this.applyVisibility();
@@ -468,7 +475,8 @@ export class ModelView {
 
   private applyVisibility(): void {
     const materials = this.model?.materials ?? [];
-    const wires: THREE.Material[] = [], { shading } = this;
+    const wires: THREE.Material[] = [], { shading } = this, hinted = shading === "material" && this.shared.surfaces.value;
+    const solids: THREE.Material[] = [], lights: THREE.Material[] = [];
     this.wire.visible = this.wireOverlay || shading === "wireframe";
     this.sets.forEach((set, i) => {
       const drawn = this.isDrawn(i) && materials[i].indexCount > 0;
@@ -476,15 +484,23 @@ export class ModelView {
       set.pick.visible = drawn;
       set.main.visible = drawn && shading !== "wireframe";
       // MMDと同じく、不透明度0でも輪郭は描く（輪郭だけを線として見せる材質がある）
-      set.edge.visible = shading === "material" && !this.hidden.has(i) && materials[i].indexCount > 0 && (materials[i].flags & 0x10) !== 0
+      const additive = hinted && isAdditive(materials[i]);
+      set.main.uniforms.additive.value = additive;
+      // 画面はsRGBなので、そのまま足すと明るくなりすぎる。「1 - (1 - 足す光)(1 - 背後)」なら、リニアで足した明るさに近い
+      set.main.blending = additive ? THREE.CustomBlending : THREE.NormalBlending;
+      (additive ? lights : solids)[i] = set.main;
+      (additive ? solids : lights)[i] = this.hiddenMaterial;
+      set.edge.visible = !additive && shading === "material" && !this.hidden.has(i) && materials[i].indexCount > 0 && (materials[i].flags & 0x10) !== 0
         && set.values[MaterialSlot.EdgeSize] > 0 && set.values[MaterialSlot.EdgeColor + 3] > 0;
       set.pick.side = side;
       // 裏向きの面や、手前の面に隠れた中身も見せる
       set.main.side = shading === "facing" || shading === "xray" ? THREE.DoubleSide : side;
-      set.main.depthWrite = shading !== "xray";
+      set.main.depthWrite = shading !== "xray" && !additive;
       wires.push(drawn ? set.wire : this.hiddenMaterial);
     });
     this.wire.material = wires;
+    this.main.material = solids;
+    this.glow.material = lights;
   }
 
   private updateTextures(): void {

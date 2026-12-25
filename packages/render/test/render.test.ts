@@ -188,7 +188,7 @@ test("背景の色: 格子は背景の明るさに合わせ、ボーンの色は
   assert.equal(sceneTheme("light", null), themes.light);
 });
 
-const typed = (surface: string, surfaceStrength = 1) => ({ surface, surfaceStrength });
+const typed = (surface: string, surfaceStrength = 1, blend = "") => ({ surface, surfaceStrength, blend });
 
 test("材質タイプの質感: 選べるタイプすべてに値があり、模様の細かさは面の実寸から、滑らかさはスフィアの明暗差から決める", () => {
   assert.deepEqual(surfaceChoices.filter((c) => !surfaceLook(typed(c.value))), []);
@@ -203,6 +203,7 @@ test("材質タイプの質感: 選べるタイプすべてに値があり、模
   near([out[SurfaceSlot.Kind], out[SurfaceSlot.Tiling], out[SurfaceSlot.Anisotropy], out[SurfaceSlot.Hair]], [2, 0, 0, 0]);
   // 強さは模様と金属に掛かり、金属と縁は1で止まる。0はタイプなしと同じ
   assert.equal(surfaceLook(typed("skin", 0)), null);
+  assert.equal(surfaceLook(typed("skin", 1, "additive")), null, "加算の材質には質感を付けない");
   const strong = [0.5, 1, 2].map((s) => {
     const look = new Float32Array(SurfaceSlot.Length);
     fillSurface(look, surfaceLook(typed("metal/brushed", s)), s, { vertices, indices: new Uint32Array([0, 1, 2]) }, 0, 3);

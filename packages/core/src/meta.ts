@@ -1,12 +1,12 @@
 /**
  * モデルの隣に置くメタ情報ファイル（<モデル>.pmx.rvr.json）。書式は RevivR の Docs/model_meta_file.md。
  *
- * 編集するのは材質タイプ（materials[] の surface）と、その強さ（surfaceStrength）だけ。ほかの項目は、意味を知らなくてもそのまま残す。
+ * 編集するのは materials[] の、材質タイプ（surface）、その強さ（surfaceStrength）、合成（blend）、発光（emission）だけ。ほかの項目は、意味を知らなくてもそのまま残す。
  * ただし、材質を指す名前と番号は、改名や並べ替えで別の材質を指さないように付け替える。
  */
 import { tidyFloat } from "./format.ts";
 import { origin } from "./model.ts";
-import type { PmxMaterial, PmxModel } from "./model.ts";
+import type { PmxMaterial, PmxModel, Vec3 } from "./model.ts";
 import { followItems } from "./references.ts";
 
 type Loose = Record<string, unknown>;
@@ -33,17 +33,64 @@ function resolve(model: PmxModel, { name, index }: Loose): number {
 }
 const hasIndex = ({ index }: Loose) => Number.isInteger(index) && (index as number) >= 0;
 
-/** 編集する項目。none は書かれていないときの値で、read は使えない値なら undefined */
-type Hint = Pick<PmxMaterial, "surface" | "surfaceStrength">;
-const hints: { readonly [K in keyof Hint]: { readonly none: Hint[K]; readonly read: (value: unknown) => Hint[K] | undefined } } = {
-  surface: { none: "", read: (x) => (typeof x === "string" ? x : undefined) },
-  surfaceStrength: { none: 1, read: (x) => (typeof x === "number" ? Math.fround(Math.min(2, Math.max(0, x))) : undefined) },
+interface Emission { readonly color: Vec3; readonly intensity: number }
+interface HintValues { surface: string; surfaceStrength: number; blend: string; emission: Emission | null }
+type HintKey = keyof HintValues;
+interface Hint<V> {
+  /** 書かれていないときの値 */
+  readonly none: V;
+  readonly of: (material: PmxMaterial) => V;
+  readonly fields: (value: V) => Partial<PmxMaterial>;
+  /** 使えない値なら undefined */
+  readonly read: (json: unknown) => V | undefined;
+  /** 書く値。old は今そこにある値 */
+  readonly put: (value: V, old: unknown) => unknown;
+}
+const choice = (key: "surface" | "blend"): Hint<string> =>
+  ({ none: "", of: (x) => x[key], fields: (value) => ({ [key]: value }), read: (x) => (typeof x === "string" ? x : undefined), put: (value) => value });
+
+/** 編集する項目 */
+const hints: { readonly [K in HintKey]: Hint<HintValues[K]> } = {
+  surface: choice("surface"),
+  surfaceStrength: {
+    none: 1, of: (x) => x.surfaceStrength, fields: (surfaceStrength) => ({ surfaceStrength }), put: tidyFloat,
+    read: (x) => (typeof x === "number" ? Math.fround(Math.min(2, Math.max(0, x))) : undefined),
+  },
+  blend: choice("blend"),
+  emission: {
+    none: null,
+    of: (x) => (x.emission ? { color: x.emissionColor, intensity: x.emissionIntensity } : null),
+    fields: (x) => ({ emission: x !== null, emissionColor: x?.color ?? [1, 1, 1], emissionIntensity: x?.intensity ?? 1 }),
+    read: readEmission,
+    // 4つ目の色の成分など、知らない値は残す
+    put: (x, old) => {
+      const was = readEmission(old), json = was ? old as Loose : {};
+      return {
+        ...json,
+        ...(was && same(was.color, x!.color) ? {} : { color: [...x!.color.map(tidyFloat), ...(Array.isArray(json.color) ? json.color.slice(3) : [])] }),
+        ...(was?.intensity === x!.intensity ? {} : { intensity: tidyFloat(x!.intensity) }),
+      };
+    },
+  },
 };
-const hintKeys = Object.keys(hints) as (keyof Hint)[];
+const hintKeys = Object.keys(hints) as HintKey[];
+
+/** 色を省くと白、強さを省くと1（RevivR と同じ） */
+function readEmission(json: unknown): Emission | undefined {
+  if (!isObject(json)) return undefined;
+  const { color = [1, 1, 1], intensity = 1 } = json;
+  if (!Array.isArray(color) || (color.length !== 3 && color.length !== 4) || !color.every(Number.isFinite)) return undefined;
+  if (typeof intensity !== "number" || !(intensity >= 0) || !Number.isFinite(Math.fround(intensity))) return undefined;
+  return { color: [Math.fround(color[0]), Math.fround(color[1]), Math.fround(color[2])], intensity: Math.fround(intensity) };
+}
+const same = (a: unknown, b: unknown) => a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
+
+/** 隣のメタ情報ファイルに書くものがあるか */
+export const needsMeta = (model: PmxModel): boolean => model.materials.some((x) => x.surface !== "" || x.blend !== "" || x.emission);
 
 /** 材質ごとの、項目の値。同じ材質にいくつも書かれていれば、最後のもの */
-function valuesIn(entries: readonly unknown[], model: PmxModel, key: keyof Hint): Hint[keyof Hint][] {
-  const { none, read } = hints[key], out = model.materials.map((): Hint[keyof Hint] => none);
+function valuesIn<K extends HintKey>(entries: readonly unknown[], model: PmxModel, key: K): HintValues[K][] {
+  const { none, read } = hints[key], out = model.materials.map((): HintValues[K] => none);
   for (const entry of entries) {
     const value = isObject(entry) ? read(entry[key]) : undefined, at = value === undefined ? -1 : resolve(model, entry as Loose);
     if (at >= 0) out[at] = value!;
@@ -51,10 +98,15 @@ function valuesIn(entries: readonly unknown[], model: PmxModel, key: keyof Hint)
   return out;
 }
 
-/** メタ情報の材質タイプと強さを、モデルに載せる。読めなければ MetaError。 */
+/** メタ情報の編集する項目を、モデルに載せる。読めなければ MetaError。 */
 export function readMeta(model: PmxModel, text: string): PmxModel {
-  const entries = (parse(text).materials as unknown[] | undefined) ?? [], values = hintKeys.map((k) => valuesIn(entries, model, k));
-  const materials = model.materials.map((x, i) => (hintKeys.every((k, n) => x[k] === values[n][i]) ? x : { ...x, ...Object.fromEntries(hintKeys.map((k, n) => [k, values[n][i]])) }));
+  const entries = (parse(text).materials as unknown[] | undefined) ?? [];
+  let { materials } = model;
+  const load = <K extends HintKey>(key: K) => {
+    const { of, fields } = hints[key], values = valuesIn(entries, model, key);
+    materials = materials.map((x, i) => (same(of(x), values[i]) ? x : { ...x, ...fields(values[i]) }));
+  };
+  hintKeys.forEach(load);
   return materials.every((x, i) => x === model.materials[i]) ? model : { ...model, materials };
 }
 
@@ -71,16 +123,17 @@ export function followMaterials(before: PmxModel, after: PmxModel): number[] {
 
 /** 編集の控えに添える、PMXに入らないもの。saved はファイルにあるモデル */
 export const noteMaterials = (saved: PmxModel, model: PmxModel): string =>
-  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), strengths: model.materials.map((x) => x.surfaceStrength), from: followMaterials(model, saved), names: saved.materials.map((x) => x.name) });
-/** 控えたPMXに、材質タイプとその強さ、saved のどの材質かを戻す。note がないか合わなければ、番号と名前で探す。 */
+  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), strengths: model.materials.map((x) => x.surfaceStrength), blends: model.materials.map((x) => x.blend), emissions: model.materials.map((x) => hints.emission.of(x)), from: followMaterials(model, saved), names: saved.materials.map((x) => x.name) });
+/** 控えたPMXに、メタ情報の項目と、saved のどの材質かを戻す。note がないか合わなければ、番号と名前で探す。0.5.0 の控えには、合成と発光がない。 */
 export function recallMaterials(saved: PmxModel, model: PmxModel, note: string | null): PmxModel {
-  const { surfaces, strengths, from, names } = (note === null ? {} : parse(note)) as { surfaces?: string[]; strengths?: number[]; from?: number[]; names?: string[] };
+  const { surfaces, strengths, blends, emissions, from, names } = (note === null ? {} : parse(note)) as { surfaces?: string[]; strengths?: number[]; blends?: string[]; emissions?: (Emission | null)[]; from?: number[]; names?: string[] };
   const kept = surfaces?.length === model.materials.length && strengths?.length === model.materials.length && from?.length === model.materials.length
     && names?.length === saved.materials.length && names.every((x, i) => x === saved.materials[i].name);
   const to = kept ? [] : saved.materials.map((_, i) => followItems(saved, model, "materials", [i])[0] ?? -1);
   return markMaterials({ ...model, materials: model.materials.map((x, i) => {
     const old = saved.materials[kept ? from[i] : to.indexOf(i)] as PmxMaterial | undefined;
-    return { ...x, surface: kept ? surfaces[i] : old?.surface ?? "", surfaceStrength: kept ? strengths[i] : old?.surfaceStrength ?? 1, [origin]: old?.[origin] };
+    return { ...x, surface: kept ? surfaces[i] : old?.surface ?? "", surfaceStrength: kept ? strengths[i] : old?.surfaceStrength ?? 1,
+      blend: kept && blends ? blends[i] : old?.blend ?? "", ...hints.emission.fields(kept && emissions ? emissions[i] : old ? hints.emission.of(old) : null), [origin]: old?.[origin] };
   }) });
 }
 
@@ -90,11 +143,11 @@ export const blankMeta = `${JSON.stringify({ format: "revivr-model-meta", versio
 /**
  * モデルに合わせて書き直したメタ情報。書くことがなければ、渡された text をそのまま返す。
  * text はファイルの中身（なければ null）、base はそれと対になるモデル、model はそこから編集したもの。
- * 材質タイプと強さは、base から変えたものだけを書く。text に、ほかのアプリが書き足したものを消さないため。
+ * 編集する項目は、base から変えたものだけを書く。text に、ほかのアプリが書き足したものを消さないため。
  * 消した材質の情報は除く。名前で残すと、後で同じ名前にした別の材質に当たる。
  */
 export function writeMeta(text: string | null, base: PmxModel, model: PmxModel): string | null {
-  if (text === null && model.materials.every((x) => x.surface === "")) return null;
+  if (text === null && !needsMeta(model)) return null;
   const root = text === null ? { format: "revivr-model-meta", version: 2 } as Loose : parse(text), before = JSON.stringify(root);
   const { materials } = model, to = followMaterials(base, model), names = new Map<string, number>();
   for (const { name } of materials) names.set(name, (names.get(name) ?? 0) + 1);
@@ -121,37 +174,37 @@ export function writeMeta(text: string | null, base: PmxModel, model: PmxModel):
   });
   let typed: readonly unknown[] = [];
   const cleared = new Set<number>();
-  for (const key of hintKeys) {
-    const { none, read } = hints[key], written = valuesIn(entries.map((x) => x.value), model, key);
-    let wanted = materials.map((x, i) => (x[key] !== none ? x[key] : written[i])), known = valuesIn(given, base, key);
+  const update = <K extends HintKey>(key: K) => {
+    const { none, of, read, put } = hints[key], written = valuesIn(entries.map((x) => x.value), model, key);
+    let wanted = materials.map((x, i) => (same(of(x), none) ? written[i] : of(x))), known = valuesIn(given, base, key);
     base.materials.forEach((x, from) => {
       const now = to[from];
       if (now < 0) return;
       const next = materials[now];
-      if (next[key] !== (text === null ? none : x[key])) wanted[now] = next[key];
-      else wanted[now] = known[from] !== none ? known[from] : written[now];
+      if (!same(of(next), text === null ? none : of(x))) wanted[now] = of(next);
+      else wanted[now] = same(known[from], none) ? written[now] : known[from];
       if (next.surface === "" && x.surface !== "") cleared.add(now);
     });
     if (key === "surface") typed = wanted;
     // 材質タイプのない強さは、意味がないので書かない。前からファイルにあるものは、タイプを外すまで残す
-    else wanted = wanted.map((x, i) => (typed[i] !== "" || (x === written[i] && !cleared.has(i)) ? x : none));
+    else if (key === "surfaceStrength") wanted = wanted.map((x, i) => (typed[i] !== "" || (x === written[i] && !cleared.has(i)) ? x : none));
     wanted.forEach((value, i) => {
-      if (value === written[i]) return;
+      if (same(value, written[i])) return;
       const mine = entries.filter((x) => x.at === i);
       const target = mine.findLast((x) => read((x.value as Loose)[key]) !== undefined) ?? mine.findLast((x) => "surface" in (x.value as Loose)) ?? mine.at(-1);
-      const put = typeof value === "number" ? tidyFloat(value) : value;
       entries = entries.flatMap((x): Entry[] => {
         if (x.at !== i) return [x];
         const { [key]: _, ...rest } = x.value as Loose;
-        if (value !== none && x === target) return [{ ...x, value: { ...x.value as Loose, [key]: put } }];
+        if (value !== none && x === target) return [{ ...x, value: { ...x.value as Loose, [key]: put(value, (x.value as Loose)[key]) } }];
         return onlyPointer(rest) ? [] : [{ ...x, value: rest }];
       });
       if (value !== none && !target) {
         const { name } = materials[i];
-        entries.push({ value: { ...(name !== "" && names.get(name) === 1 ? { name } : { index: i }), [key]: put }, at: i });
+        entries.push({ value: { ...(name !== "" && names.get(name) === 1 ? { name } : { index: i }), [key]: put(value, undefined) }, at: i });
       }
     });
-  }
+  };
+  hintKeys.forEach(update);
   if (root.materials !== undefined || entries.length > 0) root.materials = entries.map((x) => x.value);
 
   // 拡張モーフは、材質を「material:名前」か「material:#番号」で指す

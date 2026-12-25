@@ -54,7 +54,7 @@ async function loadModel(path: string, strict = false): Promise<PmxModel> {
     if (!(e instanceof MetaError)) throw e;
     const message = `${metaPath(path)}: ${e.message}`;
     if (strict) throw new UserError(1, "meta", message);
-    process.stderr.write(`注意: メタ情報を読めないため、材質タイプは出ません。${message}\n`);
+    process.stderr.write(`注意: メタ情報を読めないため、材質タイプと発光などは出ません。${message}\n`);
     return model;
   }
 }

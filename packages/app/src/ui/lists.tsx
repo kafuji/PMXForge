@@ -66,7 +66,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
             <span className="index">{i}</span>
             {kinds ? <BoneMark kind={kinds[i]} bone={item as PmxBone} /> : <Mark target={target} item={item} />}
             <span className="name" title={name}>{name || "（名前なし）"}</span>
-            {target === "materials" && <SurfaceTag {...item as PmxMaterial} />}
+            {target === "materials" && <><LightTag {...item as PmxMaterial} /><SurfaceTag {...item as PmxMaterial} /></>}
             {canHide(target) && hidden && <button type="button" className="eye" title={hidden.has(i) ? "表示する" : "隠す（Altで、これだけ表示）"} aria-label="表示の切り替え" onClick={(e) => {
               e.stopPropagation();
               if (e.altKey) { setHidden(target, hidden.size === items.length - 1 && !hidden.has(i) ? [] : [...items.keys()].filter((x) => x !== i)); return; }
@@ -104,6 +104,12 @@ const boneKindNames: Record<BoneKind, string> = { plain: "普通のボーン", i
 function BoneMark({ kind, bone }: { kind: BoneKind; bone: PmxBone }) {
   const theme = useEditor((s) => s.theme), shown = (bone.flags & BoneFlag.Visible) !== 0;
   return <span className={`dot bone ${shown ? "" : "faint"}`} style={{ color: toHex(themes[theme].bone[kind]) }} title={`${boneKindNames[kind]}${shown ? "" : "（表示オフ）"}`} />;
+}
+
+/** メタ情報での重ね方と発光 */
+function LightTag({ blend, emission, emissionColor, emissionIntensity }: PmxMaterial) {
+  return <>{blend !== "" && <span className="tag" title={blend === "additive" ? "加算の材質" : `不明な合成（${blend}）`}>{blend === "additive" ? "加算" : "合成"}</span>}
+    {emission && <span className={`tag ${emissionIntensity === 0 ? "off" : ""}`} title={`発光（強さ ${showNumber(emissionIntensity)}）`} style={{ boxShadow: `inset 0 -2px ${toHex(emissionColor)}` }}>発光</span>}</>;
 }
 
 function SurfaceTag({ surface, surfaceStrength }: PmxMaterial) {

@@ -6,7 +6,7 @@ export { writePmx } from "./write.ts";
 export * from "./schema.ts";
 export { surfaceChoices } from "./surface.ts";
 export type { Choice } from "./surface.ts";
-export { blankMeta, followMaterials, markMaterials, MetaError, metaPath, noteMaterials, readMeta, recallMaterials, writeMeta } from "./meta.ts";
+export { blankMeta, followMaterials, markMaterials, MetaError, metaPath, needsMeta, noteMaterials, readMeta, recallMaterials, writeMeta } from "./meta.ts";
 export { applyCommands, CommandError, readPath, select, verticesOfMaterials } from "./commands.ts";
 export type { Change, Command, Condition, Selector } from "./commands.ts";
 export { newProblems, replaceWith, sealModel } from "./script.ts";

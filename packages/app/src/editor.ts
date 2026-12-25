@@ -1,6 +1,6 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
-  MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
+  MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
   builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
@@ -380,7 +380,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
     await loading;
     if (state.source === source) noteMissing(source);
-    if (metaProblem !== null) toast(`メタ情報ファイル（${metaPath(source.name)}）を読めないため、材質タイプは出ません。${metaProblem}`, "error");
+    if (metaProblem !== null) toast(`メタ情報ファイル（${metaPath(source.name)}）を読めないため、材質タイプと発光などは出ません。${metaProblem}`, "error");
     return true;
   } finally {
     if (id === opening) set({ loading: null });
@@ -420,8 +420,8 @@ function metaFor(model: PmxModel, file: string | null): string | null {
   try { return writeMeta(meta.text, meta.base, model); } catch (e) {
     if (!(e instanceof MetaError)) throw e;
     // 読めないファイルは壊さない。書くものがなければ、そのままでよい
-    if (model.materials.every((x) => x.surface === "")) return file;
-    throw new Error(`メタ情報ファイル（${metaPath(state.source!.name)}）を読めないため、保存しませんでした。ファイルを直すか、別の場所へ移すか、材質タイプをすべて「指定なし」にしてください。${e.message}`);
+    if (!needsMeta(model)) return file;
+    throw new Error(`メタ情報ファイル（${metaPath(state.source!.name)}）を読めないため、保存しませんでした。ファイルを直すか、別の場所へ移すか、材質タイプ、合成、発光の指定をすべて外してください。${e.message}`);
   }
 }
 /** target の隣に書くメタ情報。PMXより先に用意し、PMXだけが書き換わるのを防ぐ。 */

@@ -37,7 +37,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
   const fields = itemFields[target];
   const groups = new Map<string, [string, Field][]>();
   for (const entry of Object.entries(fields)) {
-    if (entry[1].kind === "struct" || (entry[0] === "surfaceStrength" && items.every((x) => x.surface === ""))) continue;
+    if (entry[1].kind === "struct" || idle(entry[0], items)) continue;
     const name = entry[1].group ?? "その他";
     groups.set(name, [...(groups.get(name) ?? []), entry]);
   }
@@ -52,7 +52,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
       <MirrorNote model={model} selection={selection} />
       <Actions target={target} />
       {[...groups].map(([name, entries]) => (
-        <Section key={name} title={name} tools={name === "質感" ? undefined : <span className="group-tools">
+        <Section key={name} title={name} tools={name === "質感" || name === "発光・合成" ? undefined : <span className="group-tools">
               <IconButton icon="copy" label={`「${name}」の値をコピー`} disabled={!single} onClick={() => attempt(() => copyItems(target, indices, { name: false, fields: copied(entries) }))} />
               <IconButton icon="paste" label={`コピーした「${name}」の値を、選んでいるすべてに貼り付け`} onClick={() => attempt(() => pasteFields(target, copied(entries), name))} />
             </span>}>
@@ -69,6 +69,10 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
     </aside>
   );
 }
+
+/** 元になる指定がなく、変えても意味のない項目か */
+const idle = (path: string, items: readonly Record<string, unknown>[]) =>
+  (path === "surfaceStrength" ? items.every((x) => x.surface === "") : (path === "emissionColor" || path === "emissionIntensity") && items.every((x) => x.emission === false));
 
 /** まとまりごとのコピーで写す項目。名前は、要素を見分けるものなので写さない */
 const copied = (entries: readonly [string, Field][]) => entries.map(([path]) => path).filter((path) => path !== "name" && path !== "nameEn");
