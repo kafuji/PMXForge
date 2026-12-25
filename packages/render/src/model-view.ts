@@ -2,10 +2,12 @@ import * as THREE from "three";
 import { faceRanges } from "@pmxforge/core";
 import type { PmxModel, PmxVertices } from "@pmxforge/core";
 import {
-  MaterialSlot, edgeFragment, edgeVertex, flatFragment, markVertex, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
+  MaterialSlot, casterFragment, casterVertex, edgeFragment, edgeVertex, flatFragment, floorFragment, floorVertex, markVertex, meshFragment, meshVertex, normalVertex, pickFragment, pickVertex, shadingCode, wireFragment, wireVertex,
 } from "./shaders.ts";
 import { maxLights } from "./lights.ts";
 import type { LightValues } from "./lights.ts";
+import { ShadowMap } from "./shadows.ts";
+import type { Caster, Reach } from "./shadows.ts";
 import { createPattern } from "./surface-pattern.ts";
 import type { SurfacePattern } from "./surface-pattern.ts";
 import { SurfaceSlot, emissionOf, fillSurface, isAdditive, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
@@ -22,6 +24,8 @@ interface MaterialSet {
   readonly edge: THREE.RawShaderMaterial;
   readonly pick: THREE.RawShaderMaterial;
   readonly wire: THREE.RawShaderMaterial;
+  /** 影の画像に描く */
+  readonly caster: THREE.RawShaderMaterial;
 }
 
 const boneTextureWidth = 1024;
@@ -72,6 +76,15 @@ export class ModelView {
   private readonly patterns = new Map<SurfacePattern, THREE.DataTexture>();
   private readonly boneTexture: { value: THREE.DataTexture };
   private readonly shared;
+  private readonly shadowScene = new THREE.Scene();
+  private readonly casters: THREE.Mesh;
+  private readonly shadowView = { value: new THREE.Matrix4() };
+  /** 面に落ちる影。RevivR の式では、床にも使う */
+  private readonly shadows = new ShadowMap(4096);
+  /** MMD の地面影。落とす材質が、セルフ影とは違う */
+  private readonly ground = new ShadowMap(2048);
+  private readonly floor: THREE.Mesh;
+  private readonly shadowLift = { value: 0 };
   /** RevivR の式の光。輪郭線にも使う */
   private readonly lights = { lightCount: { value: 0 }, lightPlace: { value: new Float32Array(maxLights * 4) }, lightTint: { value: new Float32Array(maxLights * 4) }, skyTint: { value: new THREE.Vector3(1, 1, 1) } };
   private readonly wireColor = { value: new THREE.Vector4() };
@@ -95,7 +108,7 @@ export class ModelView {
       ghost: { value: new THREE.Vector3() },
       shading: { value: shadingCode.material },
       revivr: { value: false },
-      ...this.lights,
+      ...this.lights, ...this.shadows.uniforms, shadowLift: this.shadowLift,
     };
     this.normalMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
@@ -122,7 +135,16 @@ export class ModelView {
     this.wire.visible = this.normals.visible = this.marks.visible = false;
     // PMXは左手系なので、ここだけでZを反転する
     this.root.scale.z = this.pickRoot.scale.z = -1;
-    this.root.add(this.main, this.edge, this.glow, this.wire, this.normals, this.marks);
+    this.casters = new THREE.Mesh(this.geometry, []);
+    this.casters.frustumCulled = false;
+    this.shadowScene.add(this.casters);
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: floorVertex, fragmentShader: floorFragment, transparent: true, depthTest: false, depthWrite: false,
+      uniforms: { ...this.lights, ...this.shadows.uniforms, shadowLift: { value: 0 }, receivesShadow: { value: true }, revivr: this.shared.revivr, extent: { value: 1 } },
+    }));
+    this.floor.frustumCulled = this.floor.visible = false;
+    this.floor.renderOrder = -4;
+    this.root.add(this.floor, this.main, this.edge, this.glow, this.wire, this.normals, this.marks);
     this.pickRoot.add(this.pick);
     this.root.visible = this.pickRoot.visible = false;
   }
@@ -239,6 +261,24 @@ export class ModelView {
     lights.lightPlace.value = values.place;
     lights.lightTint.value = values.tint;
     lights.skyTint.value.set(...values.sky);
+  }
+
+  /** 影の画像を作り直す。描く直前に、光と式を決めてから呼ぶ。casters は灯りの順で、空なら影なし。size はモデルの大きさ */
+  renderShadows(renderer: THREE.WebGLRenderer, casters: readonly Caster[], reach: Reach, size: number): void {
+    const materials = this.model?.materials ?? [], revivr = this.shared.revivr.value, shown = this.shading === "material" && this.root.visible && casters.length > 0;
+    this.floor.visible = false;
+    this.shadowLift.value = size * 0.003;
+    if (!shown) { this.shadows.clear(); this.ground.clear(); return; }
+    const render = (map: ShadowMap, flag: number) => {
+      this.casters.material = this.sets.map(({ caster }, i) => (this.isDrawn(i) && (materials[i].flags & flag) !== 0 && !(revivr && isAdditive(materials[i])) ? caster : this.hiddenMaterial));
+      map.render(renderer, this.shadowScene, this.shadowView, casters, reach);
+    };
+    render(this.shadows, 0x04);
+    if (revivr) this.ground.clear(); else render(this.ground, 0x02);
+    const from = revivr ? this.shadows : this.ground, { uniforms } = this.floor.material as THREE.RawShaderMaterial;
+    Object.assign(uniforms, from.uniforms);
+    uniforms.extent.value = size * 20;
+    this.floor.visible = casters.some((c) => c.at[1] > 0);
   }
 
   setShadingModel(model: ShadingModel): void {
@@ -373,6 +413,10 @@ export class ModelView {
     this.marked = [];
     this.buildMarks();
     for (const set of this.sets) disposeSet(set);
+    this.shadows.clear();
+    this.ground.clear();
+    this.floor.geometry.dispose();
+    (this.floor.material as THREE.Material).dispose();
     for (const item of [...this.sharedToons, this.white, ...this.patterns.values(), this.boneTexture.value, this.normalMaterial, this.markMaterial, this.markFill]) item.dispose();
   }
 
@@ -384,7 +428,7 @@ export class ModelView {
     this.model = model;
     this.geometry.dispose();
     this.geometry = new THREE.BufferGeometry();
-    for (const mesh of [this.main, this.edge, this.glow, this.pick, this.wire]) mesh.geometry = this.geometry;
+    for (const mesh of [this.main, this.edge, this.glow, this.pick, this.wire, this.casters]) mesh.geometry = this.geometry;
     this.morphRanges = null;
     this.positionsVersion = this.uvsVersion = this.materialsVersion = -1;
     if (model && this.runtime) {
@@ -441,6 +485,7 @@ export class ModelView {
     const values = new Float32Array(MaterialSlot.Length), look = new Float32Array(SurfaceSlot.Length);
     const m = { value: values };
     const map = { value: this.white as THREE.Texture };
+    const receivesShadow = { value: false };
     const common = { glslVersion: THREE.GLSL3, transparent: true, depthWrite: true } as const;
     return {
       values,
@@ -448,15 +493,19 @@ export class ModelView {
       main: new THREE.RawShaderMaterial({
         ...common, vertexShader: meshVertex, fragmentShader: meshFragment,
         blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, // 加算の材質だけが使う
-        uniforms: { ...this.shared, m, look: { value: look }, emission: { value: new THREE.Vector3() }, additive: { value: false }, surfacePattern: { value: this.white }, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
+        uniforms: { ...this.shared, m, look: { value: look }, emission: { value: new THREE.Vector3() }, receivesShadow, additive: { value: false }, surfacePattern: { value: this.white }, map, sphereMap: { value: this.white }, toonMap: { value: this.white } },
       }),
       edge: new THREE.RawShaderMaterial({
         ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
-        uniforms: { bones: this.boneTexture, m, map, revivr: this.shared.revivr, ...this.lights },
+        uniforms: { bones: this.boneTexture, m, map, revivr: this.shared.revivr, ...this.lights, ...this.shadows.uniforms, shadowLift: this.shadowLift, receivesShadow },
       }),
       pick: new THREE.RawShaderMaterial({
         ...common, transparent: false, vertexShader: pickVertex, fragmentShader: pickFragment,
         uniforms: { bones: this.boneTexture, m, map, id: { value: index + 1 } },
+      }),
+      caster: new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: casterVertex, fragmentShader: casterFragment, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4,
+        uniforms: { bones: this.boneTexture, m, map, shadowView: this.shadowView },
       }),
       wire: new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3, vertexShader: wireVertex, fragmentShader: wireFragment, wireframe: true, transparent: true, depthWrite: false,
@@ -504,6 +553,7 @@ export class ModelView {
       // MMDの式では、MMDと同じく、不透明度0でも輪郭は描く（輪郭だけを線として見せる材質がある）。RevivRの式では、輪郭も透ける
       const additive = hinted && isAdditive(materials[i]);
       set.main.uniforms.additive.value = additive;
+      set.main.uniforms.receivesShadow.value = (materials[i].flags & 0x08) !== 0;
       // 画面はsRGBなので、そのまま足すと明るくなりすぎる。「1 - (1 - 足す光)(1 - 背後)」なら、リニアで足した明るさに近い
       set.main.blending = additive ? THREE.CustomBlending : THREE.NormalBlending;
       (additive ? lights : solids)[i] = set.main;
@@ -607,6 +657,7 @@ function disposeSet(set: MaterialSet): void {
   set.edge.dispose();
   set.pick.dispose();
   set.wire.dispose();
+  set.caster.dispose();
 }
 
 /** 先頭の1本は単位行列。番号 -1 のボーンが使う */

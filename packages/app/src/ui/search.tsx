@@ -15,7 +15,7 @@ const otherWords: Readonly<Record<string, string>> = {
   "view.projection": "パース 正投影 並行投影 遠近", "view.selected": "寄る ズーム フォーカス", "view.all": "ズーム リセット カメラ", "view.clip": "クリッピング ニア ファー 奥行き", "view.background": "バックグラウンド 色 輪郭線 3Dビュー",
   "shading.mmd": "通常 レンダー シェーダー 表示 元に戻す", "shading.revivr": "レンダー シェーダー 表示 材質タイプ 質感 肌 スキン 発光 エミッション 合成 加算", "shading.texture": "画像 アンリット 陰影なし 表示", "shading.solid": "グレー 灰色 粘土 クレイ MatCap 陰影 表示", "shading.normals": "ノーマル MatCap 向き 表示",
   "shading.zebra": "ゼブラ 反射 MatCap 法線 滑らか 凹凸 表示", "shading.facing": "裏返り 反転 両面 フェイス オリエンテーション 法線 表示", "shading.xray": "X線 半透明 内部 中身 表示", "shading.wireframe": "ワイヤーフレーム 辺 メッシュ 内部 中身 表示", "shading.swap": "切り替え 戻す 表示",
-  "light.open": "ライト ライティング 照明 照光 明るさ 暗い 夕方 逆光 点光源 スタジオ 影", "light.spin": "ライト 照明 回転 ターンテーブル", "light.compare": "ライト 照明 比較 一覧 画像", "light.reset": "ライト 照明 初期値 リセット",
+  "show.shadows": "地面影 セルフ影 シャドウ 床 表示", "light.open": "ライト ライティング 照明 照光 明るさ 暗い 夕方 逆光 点光源 スタジオ 影", "light.spin": "ライト 照明 回転 ターンテーブル", "light.compare": "ライト 照明 比較 一覧 画像", "light.reset": "ライト 照明 初期値 リセット",
   "show.wireframe": "ワイヤーフレーム 辺 メッシュ", "show.grid": "グリッド 地面", "physics.play": "プレイ 一時停止", "physics.toggle": "シミュレーション 再生 揺れ", "physics.reset": "リセット",
   "physics.settings": "重力 反復 精度 設定", "physics.test": "シミュレーション 検査 暴れ", "motion.open": "ダンス アニメーション 読み込み", "motion.toggle": "ポーズ アニメーション",
   "tab.materials": "マテリアル 色", "tab.bones": "骨", "tab.rigidBodies": "物理 リジッドボディ 当たり判定 コライダー", "tab.joints": "物理 拘束 ばね", "tab.morphs": "表情 シェイプキー", "tab.displayFrames": "グループ 枠",

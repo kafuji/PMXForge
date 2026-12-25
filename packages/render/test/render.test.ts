@@ -12,7 +12,8 @@ import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
 import { dotnetRandom } from "../src/surface-pattern.ts";
-import { falloff, lightAngles, lightPresets, lightValues, lightVector, newLight, readLighting, onSphere, standardLighting, turned } from "../src/lights.ts";
+import { falloff, lightAngles, lightPresets, lightValues, lightVector, newLight, readLighting, onSphere, shadowCasters, standardLighting, turned } from "../src/lights.ts";
+import { shadowView } from "../src/shadows.ts";
 import { SurfaceSlot, discContrast, emissionOf, fillSurface, irisFrames, metresPerUv, surfaceFlow, surfaceLook, surfaceRoughness } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
@@ -249,6 +250,28 @@ test("標準の光は、MMD の初めの光と同じ", () => {
   assert.equal(v.count, 1);
   near([...v.tint.slice(0, 4), ...v.sky], [1, 1, 1, 0, 1, 1, 1]);
   assert.ok(lightPresets.every((p) => readLighting(JSON.parse(JSON.stringify(p.lighting)))));
+});
+
+test("影の範囲: 大きさや灯りの位置によらず、モデルが収まる", () => {
+  for (const size of [0.01, 12, 5000]) {
+    const corners = [-1, 1].flatMap((x) => [0, 2].flatMap((y) => [-0.3, 0.3].map((z) => [x * size, y * size, z * size] as const)));
+    const reach = (a: number, b: number, c: number): [number, number] => { const d = corners.map(([x, y, z]) => a * x + b * y + c * z); return [Math.min(...d), Math.max(...d)]; };
+    for (const [kind, at] of [["sun", [0, 1, 0]], ["sun", [0.5, 0.7, -0.5]], ["point", [0, 5 * size, 0]], ["point", [2 * size, 3 * size, -4 * size]]] as const) {
+      const { elements: e } = shadowView({ kind, at }, reach)!.matrix;
+      for (const [x, y, z] of corners) {
+        const [u, v, depth, w] = [0, 1, 2, 3].map((r) => e[r] * x + e[r + 4] * y + e[r + 8] * z + e[r + 12]);
+        assert.ok(w > 0 && [u, v, depth].every((a) => Math.abs(a / w) <= 1), `${kind} ${at} ${size}`);
+      }
+    }
+    assert.ok(shadowView({ kind: "point", at: [0, size, 0] }, reach)!.matrix.elements.every(Number.isFinite), "モデルの真ん中の灯り");
+  }
+  assert.equal(shadowView({ kind: "sun", at: [0, 1, 0] }, () => null), null);
+});
+
+test("影を落とす灯り: MMD は1つめだけを平行光として、RevivR は点いている灯りすべて", () => {
+  const lighting = { ...standardLighting, lights: [newLight({ kind: "point" }), newLight({ on: false }), newLight()] };
+  assert.deepEqual(shadowCasters(lighting, "mmd", [0, 0, 0], 1).map((c) => c.kind), ["sun"]);
+  assert.deepEqual(shadowCasters(lighting, "revivr", [0, 0, 0], 1).map((c) => c.kind), ["point", "sun"]);
 });
 
 test("点光源は、モデルの大きさによらず、中心で決めた明るさになる", () => {

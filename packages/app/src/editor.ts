@@ -101,6 +101,8 @@ export interface EditorState {
   readonly shadingModel: ShadingModel;
   /** 3Dビューの光。PMXには保存せず、開くたびに標準に戻す */
   readonly lighting: Lighting;
+  /** 影を描くか。MMD の表示では、地面影とセルフ影の両方 */
+  readonly shadows: boolean;
   /** 当てている光の名前。手で変えたら null */
   readonly lightName: string | null;
   /** 名前を付けて保存した光 */
@@ -207,7 +209,7 @@ let state: EditorState = {
   model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
   shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
-  lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
+  shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], tool: null, trial: null,
@@ -272,6 +274,7 @@ export function startStage(container: HTMLElement): () => void {
   v.setShading(state.shading);
   v.setShadingModel(state.shadingModel);
   v.setLighting(state.lighting);
+  v.setShadows(state.shadows);
   v.onLight = onLight;
   for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
   return () => v.dispose();
@@ -888,6 +891,12 @@ export const isStandardLight = (s: Pick<EditorState, "lightName" | "lightSpin">)
 /** 当てている光の、画面に出す名前 */
 export const lightLabel = (s: Pick<EditorState, "lightName" | "lightSpin">) => `${s.lightName ?? "手で調整した光"}${s.lightSpin ? "（回転中）" : ""}`;
 
+export function setShadows(shadows: boolean): void {
+  store("shadows", shadows);
+  set({ shadows });
+  stage.viewport.setShadows(shadows);
+}
+
 export function setLighting(lighting: Lighting, lightName: string | null = null): void {
   set({ lighting, lightName, lightIndex: Math.min(state.lightIndex, lighting.lights.length - 1) });
   stage.viewport.setLighting(lighting);
@@ -946,13 +955,13 @@ function onLight(change: LightChange): void {
   if (change.phase === "move") editLight({ yaw: change.yaw, pitch: change.pitch });
 }
 
-type SheetView = { readonly width: number; readonly height: number; readonly view?: string; readonly shadingModel?: ShadingModel };
+type SheetView = { readonly width: number; readonly height: number; readonly view?: string; readonly shadingModel?: ShadingModel; readonly shadows?: boolean };
 /** すべての光で描き、名前を付けて1枚に並べる。MMD では1灯しか効かないので、複数の灯りの光は除く */
-async function shootLights({ width, height, view, shadingModel = state.shadingModel }: SheetView): Promise<{ shots: { light: LightPreset; blob: Blob }[]; image: Blob }> {
+async function shootLights({ width, height, view, shadingModel = state.shadingModel, shadows }: SheetView): Promise<{ shots: { light: LightPreset; blob: Blob }[]; image: Blob }> {
   const lights = allLights().filter((x) => shadingModel === "revivr" || x.lighting.lights.length === 1), scale = 440 / Math.max(width, height);
   const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale)), caption = 30;
   // 描くのは、続けて一度に済ませる。物理やモーションが動いていても、すべて同じ姿勢になる
-  const blobs = await Promise.all(lights.map(({ lighting }) => stage.viewport.screenshot({ width: w, height: h, view, shadingModel, lighting })));
+  const blobs = await Promise.all(lights.map(({ lighting }) => stage.viewport.screenshot({ width: w, height: h, view, shadingModel, shadows, lighting })));
   const columns = Math.ceil(Math.sqrt(lights.length * h / w)), rows = Math.ceil(lights.length / columns), fit = Math.min(1, 2000 / Math.max(columns * w, rows * (h + caption)));
   const canvas = new OffscreenCanvas(Math.round(columns * w * fit), Math.round(rows * (h + caption) * fit)), context = canvas.getContext("2d")!;
   context.fillStyle = "#1c1c1e";
@@ -1318,7 +1327,7 @@ function viewContext(): unknown {
     visibleMaterials: seen.slice(0, 15).map(({ index, share }) => ({ index, name: model.materials[index].name, share: Math.round(share * 100) / 100 })),
     ...(seen.length > 15 ? { otherVisibleMaterials: seen.length - 15 } : {}),
     ...(hidden.materials.size > 0 ? { hiddenByUser: [...hidden.materials].slice(0, 30).map((index) => ({ index, name: model.materials[index].name })) } : {}),
-    ...(shading === "material" ? { shadingModel, ...(isStandardLight(state) ? {} : { lighting: lightLabel(state) }) } : { shading }),
+    ...(shading === "material" ? { shadingModel, shadows: state.shadows, ...(isStandardLight(state) ? {} : { lighting: lightLabel(state) }) } : { shading }),
     pose: motion && motionOn ? `モーション「${motion.name}」の ${stage.time.toFixed(1)}秒` : physics ? "初期姿勢（物理は動作中）" : "初期姿勢",
   };
 }
@@ -1474,10 +1483,10 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     }
     case "screenshot": {
       needModel();
-      if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel })).image);
+      if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows })).image);
       const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
       if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
-      return toBase64(await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, lighting: light?.lighting }));
+      return toBase64(await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting }));
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "runScript": return remoteScript(p, signal);

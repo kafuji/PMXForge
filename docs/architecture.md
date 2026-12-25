@@ -34,6 +34,10 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
     - g. 発光は、リニアの色で「材質の色 × 発光の色 × 強さ」を足す。加算の材質は、奥行きを書かず、ほかの材質と輪郭線のあとに別のメッシュ（`glow`）で重ねる。画面はsRGBなので、足し算ではなくスクリーン合成にして、リニアで足した明るさに近づける。
 13. 材質の表示の式は `ShadingModel` で選び、1つの画面に2つの式を混ぜない。`mmd` はPMXの値だけを使い、光の色を材質の色に足し込んで 1 で止める（`shaders.ts` の `material`）。`revivr` は全材質を RevivR の式で描き、材質の色を決めてから光の明るさを掛ける（`surface-shader.ts`）。メタ情報の指定は `revivr` でだけ出す。
 14. 光（`render/src/lights.ts`）は画面だけの設定で、PMXに保存せず、起動時は標準（MMD の初めの光）に戻す。灯りの向きと距離は、モデルの中心と大きさから測る。`revivr` は4灯までの平行光と点光源、周りの光を使い、`mmd` は1つめの灯りの向き・色・明るさだけを使う。標準の光では、どちらの式も、光を変えられるようにする前と同じ絵になること。
+15. 影（`render/src/shadows.ts`）は1つのスイッチで、材質の表示でだけ描く。描く直前に、灯りから見た奥行きの画像を作り直す。範囲は今の姿勢のモデルに合わせ、4灯のときは1枚を4つに分ける。影なしでは、影を加える前と同じ絵になること。
+    - a. `mmd`: 地面影は 0x02 の材質が落とし、濃さは一様。セルフ影は 0x04 の材質が落とし、0x08 の材質が受ける。受ける材質は、トゥーンの階調の代わりに、影の中か陰の側をトゥーンのいちばん下の色にする。
+    - b. `revivr`: 0x04 の材質が床とモデルに落とし、0x08 の材質が受ける。0x02 は使わない。影の強さ 0.5、縁の軟らかさ、肌のにじみは RevivR の値。
+    - c. 床そのものは描かず、高さ 0 の影の分だけ背景を暗くする。灯りが床より下なら出さない。
 
 ## 画面の言葉
 
@@ -128,6 +132,7 @@ class Viewport {
   setShading(shading: Shading): void;
   setShadingModel(model: ShadingModel): void;
   setLighting(lighting: Lighting): void;
+  setShadows(on: boolean): void; // 地面影とセルフ影。初めはオン
   setLightSpin(on: boolean): void;
   readonly lightingNow: Lighting; // 回した分も含めた、今の光
   setLightHandles(selected: number | null): void; // 灯りをつかむ玉。null なら消す
@@ -222,7 +227,7 @@ class Viewport {
 | `undo` | `{}` → 直前がAIの編集のときだけ戻す |
 | `validate` | `{}` → Issue[] |
 | `select` | `{ target, indices }` → 画面の選択を変える |
-| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting? }`（`lighting` は光の名前か `all`）→ `{ mimeType, base64 }` |
+| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting?, shadows? }`（`lighting` は光の名前か `all`）→ `{ mimeType, base64 }` |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
 | `attachments` | `{}` → `{ images: [{ mimeType, base64 }] }`。利用者が依頼に添えた画面の画像 |

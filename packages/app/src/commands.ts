@@ -5,7 +5,7 @@ import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKi
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
-  compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin,
+  compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
@@ -211,6 +211,7 @@ export const commands: readonly Command[] = [
   shadingModel("mmd", "材質（MMD）"), shadingModel("revivr", "材質（RevivR）"), shading("texture", "テクスチャだけ", "textures"), shading("solid", "ソリッド", "solid"), shading("normals", "法線カラー", "normals"),
   shading("zebra", "映り込みの縞", "zebra"), shading("facing", "面の表裏", "facing"), shading("xray", "透過", "xray"), shading("wireframe", "透過ワイヤー", "wireframe"),
   { id: "shading.swap", label: "材質と、直前のシェーディングを行き来", icon: "solid", keys: ["alt+z"], enabled: has, run: swapShading },
+  { id: "show.shadows", label: "影", icon: "shadow", enabled: has, checked: () => getState().shadows, run: () => setShadows(!getState().shadows) },
   { id: "light.open", label: "光の調整…", icon: "sun", enabled: has, checked: () => getState().lightOpen, run: () => setLightOpen(!getState().lightOpen) },
   { id: "light.spin", label: "光を回す・止める", icon: "rotate", enabled: has, checked: () => getState().lightSpin, run: () => setLightSpin(!getState().lightSpin) },
   { id: "light.compare", label: "すべての光を並べて比べる…", icon: "camera", enabled: has, run: () => attempt(compareLights) },

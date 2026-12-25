@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { command, runCommand } from "../commands.ts";
 import {
-  addLight, attachLightSheet, attempt, closeLightSheet, compareLights, editLight, isStandardLight, removeLight, removeSavedLight, resetLight, saveLight, saveLightSheet, setLightIndex, setLighting, setLightOpen, setLightSpin, setShading,
+  addLight, attachLightSheet, attempt, closeLightSheet, compareLights, editLight, isStandardLight, removeLight, removeSavedLight, resetLight, saveLight, saveLightSheet, setLightIndex, setLighting, setLightOpen, setLightSpin, setShading, setShadows,
   setShadingModel, stage, useEditor,
 } from "../editor.ts";
 import { ColorInput, FloatingWindow, IconButton, Select, Toggle, toHex } from "./controls.tsx";
@@ -17,7 +17,7 @@ export function LightWindow() {
 }
 
 function Body() {
-  const lighting = useEditor((s) => s.lighting), name = useEditor((s) => s.lightName), saved = useEditor((s) => s.savedLights), index = useEditor((s) => s.lightIndex), spin = useEditor((s) => s.lightSpin);
+  const shadows = useEditor((s) => s.shadows), lighting = useEditor((s) => s.lighting), name = useEditor((s) => s.lightName), saved = useEditor((s) => s.savedLights), index = useEditor((s) => s.lightIndex), spin = useEditor((s) => s.lightSpin);
   const standard = useEditor(isStandardLight), mmd = useEditor((s) => s.shadingModel === "mmd"), inspecting = useEditor((s) => s.shading !== "material");
   const [saveAs, setSaveAs] = useState<string | null>(null), [, setTick] = useState(0);
   useEffect(() => { stage.viewport.setLightHandles(inspecting ? null : index); return () => stage.viewport.setLightHandles(null); }, [index, inspecting]);
@@ -69,6 +69,7 @@ function Body() {
       </div>
       <footer>
         <Toggle label="光を回す" value={spin} onChange={setLightSpin} />
+        <Toggle label="影" value={shadows} onChange={setShadows} />
         <button type="button" onClick={() => runCommand(command("light.compare"))}>並べて比べる…</button>
         <span className="spacer" />
         <button type="button" disabled={saveAs !== null} onClick={() => setSaveAs(saved.some((x) => x.name === name) ? name! : "")}>名前を付けて保存…</button>
