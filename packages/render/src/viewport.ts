@@ -7,7 +7,7 @@ import type { ViewCamera } from "./camera.ts";
 import { Extent } from "./extent.ts";
 import { Gizmo } from "./gizmo.ts";
 import { LightHandles } from "./light-handles.ts";
-import { lightAngles, lightValues, lightVector, onSphere, standardLighting, turned } from "./lights.ts";
+import { lightAngles, lightValues, shadowCasters, lightVector, onSphere, standardLighting, turned } from "./lights.ts";
 import type { Light, Lighting } from "./lights.ts";
 import { MarkBadges, drawBadge, nearSegment } from "./marks.ts";
 import { ModelView } from "./model-view.ts";
@@ -100,6 +100,7 @@ export class Viewport {
   private lightDrag: { readonly index: number; readonly front: boolean; x: number; y: number } | null = null;
   private shadingModel: ShadingModel = "mmd";
   private lighting = standardLighting;
+  private shadows = true;
   /** 光を回した角度（度）。回していなければ null */
   private spin: number | null = null;
   private marks: readonly { readonly number: number; readonly mark: Mark }[] = [];
@@ -240,6 +241,17 @@ export class Viewport {
     this.model.setShadingModel(model);
     this.shadingModel = model;
     this.invalidate();
+  }
+
+  /** 影を描くか。MMD の式では地面影とセルフ影、RevivR の式ではモデルと床に落ちる影 */
+  setShadows(on: boolean): void {
+    this.shadows = on;
+    this.invalidate();
+  }
+  private renderShadows(on = this.shadows, lighting = this.lightingNow, model = this.shadingModel): void {
+    const { runtime } = this;
+    this.model.renderShadows(this.renderer, on && runtime ? shadowCasters(lighting, model, this.extent.center, this.extent.size) : [],
+      (a, b, c) => this.extent.range(runtime!.skinMatrices, a, b, c, 0), this.extent.size);
   }
 
   setLighting(lighting: Lighting): void {
@@ -582,9 +594,13 @@ export class Viewport {
       this.sync(performance.now() / 1000);
       for (const part of parts) part.visible = false;
       this.setTargetSize(width, height, Math.max(1, height / 1000));
-      this.renderer.setRenderTarget(target);
       if (options.lighting) this.applyLighting(options.lighting);
-      const plain = () => this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
+      const paint = () => {
+        this.renderShadows(options.shadows, options.lighting, overlays ? undefined : options.shadingModel);
+        this.renderer.setRenderTarget(target);
+        this.draw(camera, overlays);
+      };
+      const plain = () => this.model.withoutHighlight(() => this.model.withLines(overlays, paint));
       const draw = options.marks ? plain : () => this.model.withoutMarks(plain);
       if (overlays) draw(); else this.model.withMaterials(options.shadingModel, draw);
       pixels = new Uint8Array(width * height * 4);
@@ -647,6 +663,7 @@ export class Viewport {
       more = this.orbit.update(delta) || more;
       more = this.sync(performance.now() / 1000) || more;
       this.reportAxes();
+      this.renderShadows();
       this.renderer.setRenderTarget(null);
       this.draw(this.orbit.camera, true);
       this.badges.place(this.placedMarks());

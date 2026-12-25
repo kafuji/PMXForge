@@ -241,10 +241,13 @@ vec4 inspect() {
   return vec4(vec3(0.15, 0.155, 0.17) + key * vec3(0.62, 0.61, 0.59) + fill * vec3(0.12, 0.14, 0.17) + shine * 0.12, 1.0);
 }
 
+${surfaceShader}
 /** MMD の式。光の色は、材質の色に掛けてから環境色に足し、1 で止める */
 vec4 material(vec3 n, vec3 eye) {
   float light = dot(n, -lightDirection);
   vec4 color = baseColor();
+  // MMD のセルフ影。受ける材質は、トゥーンの階調の代わりに、影の中か陰の側をトゥーンのいちばん下の色にする
+  bool shadowed = receivesShadow && shadowCount > 0;
   if (sphereMode > 0) {
     vec4 s = texture(sphereMap, sphereMode == 3 ? vUv1 : vSphere * vec2(0.5, -0.5) + 0.5);
     float base = sphereMode == 2 ? 0.0 : 1.0;
@@ -252,16 +255,17 @@ vec4 material(vec3 n, vec3 eye) {
     if (sphereMode == 2) color.rgb += s.rgb; else color.rgb *= s.rgb;
     color.a *= s.a;
   }
+  vec3 shade = color.rgb;
   if (hasToon) {
-    vec3 t = texture(toonMap, vec2(0.5, 0.5 - light * 0.5)).rgb;
-    color.rgb *= mix(vec3(1.0), t * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0));
+    vec3 t = texture(toonMap, vec2(0.5, shadowed ? 1.0 : 0.5 - light * 0.5)).rgb;
+    shade *= mix(vec3(1.0), t * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0));
   }
   vec3 h = normalize(eye - lightDirection);
-  color.rgb += pow(max(dot(h, n), 1e-4), max(specular.a, 0.0)) * specular.rgb * lightColor;
+  vec3 shine = pow(max(dot(h, n), 1e-4), max(specular.a, 0.0)) * specular.rgb * lightColor;
+  color.rgb = shadowed ? mix(shade, color.rgb + shine, min(clamp(light * 3.0, 0.0, 1.0), unshadowed(0, vPlace, n, -lightDirection))) : shade + shine;
   return color;
 }
 
-${surfaceShader}
 void main() {
   vec3 n = normalize(vNormal);
   vec3 eye = normalize(vEye);
@@ -295,7 +299,12 @@ void main() {
   vUv = uv;
   vec3 p, n;
   skin(p, n);
-  vLevel = lightLevel(p);
+  vLevel = skyLight;
+  vec3 l, at;
+  for (int i = 0; i < lightCount; i++) {
+    vec3 light = lightAt(i, p, l);
+    vLevel += light * (shadowPlace(i, lifted(i, p, n, l), at) ? mix(1.0, shadowTap(i, at.xy, at.z), shadowStrength) : 1.0);
+  }
   float depth = (projectionMatrix * modelViewMatrix * vec4(p, 1.0)).w;
   float distance = max(depth, 0.0) / (projectionMatrix[1][1] * tanHalfFov);
   p += n * m[2].w * extra.x * thickness * sqrt(distance);
@@ -313,6 +322,65 @@ void main() {
   if (revivr) color = vec4(toSrgb(toLinear(color.rgb) * softened(max(vLevel, 0.0))), color.a * diffuse.a * (hasTexture ? texture(map, vUv).a : 1.0));
   if (color.a < 0.004) discard;
   result = clamp(color, 0.0, 1.0);
+}`;
+
+/** 灯りから見た奥行きだけを書く */
+export const casterVertex = skinning + /* glsl */`
+uniform mat4 shadowView;
+in vec2 uv;
+out vec2 vUv;
+void main() {
+  vec3 p, n;
+  skin(p, n);
+  vUv = uv;
+  gl_Position = shadowView * vec4(p, 1.0);
+}`;
+/** 透けた所は影を落とさない。しきい値は RevivR と同じ */
+export const casterFragment = materialHeader + /* glsl */`
+in vec2 vUv;
+out vec4 result;
+void main() {
+  if (diffuse.a * (hasTexture ? texture(map, vUv).a : 1.0) < 0.25) discard;
+  result = vec4(1.0);
+}`;
+
+/** 床に落ちる影。床そのものは描かず、影の分だけ背景を暗くする */
+export const floorVertex = /* glsl */`
+precision highp float;
+uniform mat4 modelViewMatrix;
+uniform mat4 projectionMatrix;
+uniform float extent;
+in vec3 position;
+out vec3 vPlace;
+void main() {
+  vPlace = position * extent;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(vPlace, 1.0);
+  gl_Position.z = 0.0; // 床の格子と同じく、モデルより先に、奥行きを使わずに描く
+}`;
+export const floorFragment = /* glsl */`
+precision highp float;
+precision highp int;
+` + revivrLight + /* glsl */`
+uniform bool revivr;
+uniform float extent;
+in vec3 vPlace;
+out vec4 result;
+void main() {
+  const vec3 up = vec3(0.0, 1.0, 0.0);
+  float dark;
+  if (revivr) {
+    float open = luminance(skyLight), lit = open;
+    vec3 l;
+    for (int i = 0; i < lightCount; i++) {
+      float light = luminance(lightAt(i, vPlace, l)) * max(dot(up, l), 0.0);
+      open += light;
+      lit += light * litShare(i, vPlace, up, up);
+    }
+    dark = 1.0 - pow(lit / max(open, 1e-6), 1.0 / 2.2);
+  } else dark = 0.4 * (1.0 - unshadowed(0, vPlace, up, up)); // MMD の地面影は、濃さが一様
+  dark *= 1.0 - smoothstep(0.5, 1.0, length(vPlace.xz) / extent);
+  if (dark < 0.002) discard;
+  result = vec4(0.0, 0.0, 0.0, dark);
 }`;
 
 export const pickVertex = skinning + /* glsl */`

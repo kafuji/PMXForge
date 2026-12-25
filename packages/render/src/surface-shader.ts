@@ -33,8 +33,59 @@ in vec4 vTangent;
 in float vFlow;
 `;
 
+/** 影を受ける計算。面、輪郭線、床が使う */
+const shadowReader = /* glsl */`
+uniform highp sampler2DShadow shadowMap;
+uniform mat4 shadowMatrix[4];
+uniform float shadowTexel[4]; // 1画素の長さ。点光源では、距離 1 あたり
+uniform int shadowCount;
+uniform float shadowTiles;
+uniform bool receivesShadow;
+uniform float shadowLift;
+/** 面が自分に影を落とさないよう、法線の側へずらした位置。光が浅く当たる所ほど、面の角張りが影に出るので大きくずらす */
+vec3 lifted(int i, vec3 p, vec3 n, vec3 l) {
+  float d = dot(n, l);
+  return i < shadowCount ? p + n * (shadowTexel[i] * (shadowMatrix[i] * vec4(p, 1.0)).w * 1.5 + shadowLift * (1.0 - d * d)) : p;
+}
+/** 影の画像での位置。範囲の外なら false */
+bool shadowPlace(int i, vec3 p, out vec3 at) {
+  if (!receivesShadow || i >= shadowCount) return false;
+  vec4 c = shadowMatrix[i] * vec4(p, 1.0);
+  if (c.w <= 0.0) return false;
+  at = c.xyz / c.w;
+  if (max(abs(at.x), abs(at.y)) > 1.0) return false;
+  // 奥の面より遠い床も、影を受ける
+  at = vec3(at.xy * 0.5 + 0.5, min(at.z * 0.5 + 0.5, 0.99999));
+  return true;
+}
+float shadowTap(int i, vec2 at, float depth) {
+  float margin = 1.0 * shadowTiles / float(textureSize(shadowMap, 0).x);
+  vec2 tile = vec2(i % 2, i / 2) * step(1.5, shadowTiles);
+  return texture(shadowMap, vec3((clamp(at, margin, 1.0 - margin) + tile) / shadowTiles, depth));
+}
+void shadowAxis(float at, float size, out vec3 weights, out vec3 place) {
+  float base = floor(at * size - 0.5), t = at * size - 0.5 - base;
+  vec3 pairs = vec3(18.0 - 10.0 * t, 23.0, 8.0 + 10.0 * t);
+  place = (base + vec3(-1.5, 0.5, 2.5) + vec3(10.0 - 2.0 * t, 10.0 + 3.0 * t, 8.0 * t) / pairs) / size;
+  weights = pairs / 49.0;
+}
+/** 光が当たる側と陰の側の境では、面の角張りがそのまま影の形に出るので、境に向けてなだらかに陰にする */
+float facing(vec3 n, vec3 l) { return smoothstep(0.0, 0.3, dot(n, l)); }
+/** i 番の灯りが届く割合。縁は、RevivR と同じ9回の参照で軟らかくする */
+float unshadowed(int i, vec3 p, vec3 n, vec3 l) {
+  vec3 at, wu, wv, u, v;
+  if (!shadowPlace(i, lifted(i, p, n, l), at)) return 1.0;
+  float size = float(textureSize(shadowMap, 0).x) / shadowTiles, sum = 0.0;
+  shadowAxis(at.x, size, wu, u);
+  shadowAxis(at.y, size, wv, v);
+  for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) sum += wu[x] * wv[y] * shadowTap(i, vec2(u[x], v[y]), at.z);
+  return min(sum, facing(n, l));
+}
+`;
+
 /** 輪郭線の式と共有する、光と色の計算 */
-export const revivrLight = /* glsl */`
+export const revivrLight = shadowReader + /* glsl */`
+const float shadowStrength = 0.5; // RevivR の初めの値
 const vec3 keyLight = vec3(0.94, 0.8742, 0.8261);
 uniform int lightCount;
 uniform vec4 lightPlace[4]; // xyz: 点光源なら位置、平行光なら光のある向き。w: 点光源か
@@ -54,6 +105,8 @@ vec3 lightAt(int i, vec3 p, out vec3 l) {
   l = to / sqrt(d2);
   return keyLight * tint.rgb * (near * near / d2);
 }
+/** i 番の灯りの、影で弱まったあとの割合 */
+float litShare(int i, vec3 p, vec3 n, vec3 l) { return mix(1.0, unshadowed(i, p, n, l), shadowStrength); }
 /** 面の向きに関わらない、p に届く明るさの合計 */
 vec3 lightLevel(vec3 p) {
   vec3 sum = skyLight, l;
@@ -205,11 +258,12 @@ vec3 mirrored(Surface s, vec3 f0, vec3 eye, float nv) {
 }
 
 /** 肌の拡散光。赤い光ほど、影の側へ深く回り込む */
-vec3 scattered(vec3 l, vec3 n, vec3 eye) {
+vec3 scattered(vec3 l, vec3 n, vec3 eye, vec3 share) {
   const vec3 wrap = vec3(1.0, 0.56, 0.40);
   vec3 t = clamp((dot(n, l) + wrap) / (1.0 + wrap), 0.0, 1.0);
   float edge = 1.0 - clamp(dot(n, eye), 0.0, 1.0), back = clamp(-dot(eye, l), 0.0, 1.0);
-  return mix(t, t * t * (2.0 - t), vec3(0.06, 0.36, 0.52)) + vec3(1.1, 0.32, 0.12) * edge * edge * back * back * back;
+  vec3 fringe = 1.0 + (1.0 - share) * vec3(0.88, 0.30, 0.16); // 影の縁は赤みを帯びる
+  return (mix(t, t * t * (2.0 - t), vec3(0.06, 0.36, 0.52)) * fringe + vec3(1.1, 0.32, 0.12) * edge * edge * back * back * back) * share;
 }
 
 /** lit は当たっている光の明るさ。トゥーン画像の下端が 0、上端が 1 */
@@ -219,11 +273,26 @@ vec3 toonShade(float lit) {
   vec3 shade = texture(toonMap, vec2(lit, 1.0 - lit)).rgb;
   return toLinear(clamp(mix(vec3(1.0), shade * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0)), 0.0, 1.0));
 }
+/** 肌に落ちた影の縁。赤い光ほど遠くから回り込む。半径は、人の大きさで3mmと6mm */
+vec3 skinShare(vec3 n, vec3 l, float center) {
+  vec3 at, t = normalize(cross(abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n)), b = cross(n, t), p = lifted(0, vPlace, n, l);
+  if (!shadowPlace(0, p, at)) return vec3(center);
+  vec2 ring = vec2(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 a = i < 2 ? t : b, c = i < 2 ? t + b : t - b, to;
+    float side = i % 2 == 0 ? 1.0 : -1.0;
+    ring.x += shadowPlace(0, p + a * side * 0.0375, to) ? shadowTap(0, to.xy, to.z) : 1.0;
+    ring.y += shadowPlace(0, p + c * side * 0.075, to) ? shadowTap(0, to.xy, to.z) : 1.0;
+  }
+  ring = mix(vec2(1.0), min(ring * 0.25, facing(n, l)), shadowStrength) - center;
+  vec3 spread = ring.x * vec3(0.36, 0.32, 0.17) + ring.y * vec3(0.46, 0.11, 0.03);
+  return center + max(spread, spread * 0.42);
+}
 /** 面の向き n で決まる、トゥーン画像の位置 */
 float litBy(vec3 n) {
   float lit = luminance(skyLight);
   vec3 l;
-  for (int i = 0; i < lightCount; i++) { float light = luminance(lightAt(i, vPlace, l)); lit += (dot(n, l) * 0.5 + 0.5) * light; }
+  for (int i = 0; i < lightCount; i++) { float light = luminance(lightAt(i, vPlace, l)); lit += (dot(n, l) * 0.5 + 0.5) * light * litShare(i, vPlace, n, l); }
   return lit;
 }
 
@@ -258,8 +327,12 @@ vec4 typedSurface(vec3 n, vec3 eye) {
   vec3 irradiance = skyLight, shine = mirrored(s, f0, eye, nv), l;
   for (int i = 0; i < lightCount; i++) {
     vec3 light = lightAt(i, vPlace, l);
-    irradiance += light * (isSkin ? scattered(l, n, eye) : vec3(clamp(dot(n, l), 0.0, 1.0)));
-    shine += light * reflected(s, f0, l, eye, nv);
+    float share = litShare(i, vPlace, n, l);
+    if (isSkin) {
+      vec3 soft = i == 0 ? skinShare(n, l, share) : vec3(share);
+      irradiance += light * scattered(l, n, eye, soft);
+    } else irradiance += light * clamp(dot(n, l), 0.0, 1.0) * share;
+    shine += light * reflected(s, f0, l, eye, nv) * share;
   }
   shine *= strength;
   vec3 level = softened(lightLevel(vPlace)), color = s.albedo * irradiance;

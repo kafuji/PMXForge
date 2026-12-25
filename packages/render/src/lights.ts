@@ -1,5 +1,7 @@
 /** 3Dビューの光。画面だけの設定で、PMXには保存しない。向きと距離はモデルの中心と大きさから測るので、どの大きさのモデルにも同じ光が当たる。 */
 import type { Vec3 } from "@pmxforge/core";
+import type { Caster } from "./shadows.ts";
+import type { ShadingModel } from "./types.ts";
 
 export interface Light {
   /** sun は平行光、point は点光源 */
@@ -95,6 +97,14 @@ export function lightValues({ lights, sky }: Lighting, center: Vec3, size: numbe
     count: lit.length, place, tint, sky: sky.color.map((c) => toLinear(c) * sky.brightness) as unknown as Vec3,
     mmdDirection: [-x, -y, -z], mmdColor: main.color.map((c) => Math.min(1, c * level)) as unknown as Vec3,
   };
+}
+
+/** 影を落とす灯り。lightValues の灯りと同じ順に並ぶ。MMD の式では、初めの1灯を平行光とみなす */
+export function shadowCasters({ lights }: Lighting, model: ShadingModel, center: Vec3, size: number): Caster[] {
+  return (model === "mmd" ? lights.slice(0, 1).map((l) => ({ ...l, kind: "sun" as const })) : lights).filter((l) => l.on).slice(0, maxLights).map((light) => {
+    const at = lightVector(light), far = light.distance * size;
+    return { kind: light.kind, at: light.kind === "sun" ? at : [at[0] * far + center[0], at[1] * far + center[1], at[2] * far + center[2]] };
+  });
 }
 
 /** 保存してあった光を確かめる。壊れていれば null */

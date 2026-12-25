@@ -17,7 +17,7 @@ import type { MenuItem } from "./menus.tsx";
 
 const shadings = (["mmd", "revivr", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
-  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "light.open", "light.spin", "light.compare", "light.reset", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
+  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.shadows", "light.open", "light.spin", "light.compare", "light.reset", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
@@ -31,7 +31,7 @@ const viewNames: Record<ViewName, string> = { front: "フロント", back: "バ�
 
 export function ViewArea() {
   const box = useRef<HTMLDivElement>(null);
-  const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror);
+  const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror), shadows = useEditor((s) => s.shadows);
   const proposal = useEditor((s) => s.proposal), previewing = useEditor((s) => s.previewing), view = useEditor((s) => s.view), transform = useEditor((s) => s.transform);
   const connection = useEditor((s) => s.connection), trial = useEditor((s) => s.trial !== null), pointing = useEditor((s) => s.pointing);
   const background = useEditor((s) => s.background), theme = useEditor((s) => s.theme);
@@ -46,6 +46,7 @@ export function ViewArea() {
           <button type="button" className="icon-button" title={withKey("tool.space")} onClick={() => runCommand(command("tool.space"))}><Icon name="axes" /><span>{space === "local" ? "ローカル" : "グローバル"}</span></button>
           <ShadingButton />
           <LightButton />
+          <IconButton icon="shadow" label={withKey("show.shadows", "影: 床に落ちる影と、モデル自身に落ちる影")} text="影" active={shadows} disabled={!model} onClick={() => runCommand(command("show.shadows"))} />
           <span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
         </span>
       </AreaHeader>
