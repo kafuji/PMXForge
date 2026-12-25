@@ -69,6 +69,32 @@ test("メタ情報: 材質タイプの強さ", () => {
   assert.equal(recallMaterials(model, readPmx(writePmx(edited)), noteMaterials(model, edited)).materials[0].surfaceStrength, 0);
 });
 
+test("メタ情報: 合成と発光", () => {
+  const set = (name: string, ...changes: [string, unknown][]): Command => ({ op: "update", target: "materials", where: { names: [name] }, changes: changes.map(([path, value]) => ({ path, value })) }) as Command;
+  const materials = [
+    { name: "肌", emission: { color: [1, 0.29000000000000004, 0.87, 0.5], intensity: 30, future: 1 } }, { name: "髪", blend: "additive", emission: { intensity: 0 } }, { name: "服", blend: "multiply", emission: { color: [1, 1], intensity: 2 } },
+  ];
+  const from = JSON.stringify({ materials }), model = load(from), [skin, hair, wear] = model.materials;
+  assert.deepEqual([skin.emission, skin.emissionColor, skin.emissionIntensity], [true, [1, 0.29, 0.87].map(Math.fround), 30]);
+  assert.deepEqual([hair.blend, hair.emission, hair.emissionColor, hair.emissionIntensity], ["additive", true, [1, 1, 1], 0], "省いた色は白");
+  assert.deepEqual([wear.blend, wear.emission], ["multiply", false], "使えない値は、指定なしと同じに扱って残す");
+  assert.equal(writeMeta(from, model, model), from);
+
+  assert.deepEqual(save(model, [set("肌", ["emissionIntensity", 2.5])], from).materials, [{ ...materials[0], emission: { ...materials[0].emission, intensity: 2.5 } }, ...materials.slice(1)], "変えていない色は、書き方も変えない");
+  assert.deepEqual(save(model, [set("肌", ["emissionColor", [0.2, 0.4, 1]])], from).materials[0].emission.color, [0.2, 0.4, 1, 0.5]);
+  assert.deepEqual(save(model, [set("肌", ["emission", false]), set("髪", ["blend", ""])], from).materials, [{ name: "髪", emission: { intensity: 0 } }, materials[2]]);
+  const plain = load("{}"), lit = [set("服", ["emission", true], ["emissionIntensity", 3], ["blend", "additive"])];
+  assert.deepEqual(save(plain, lit, null).materials, [{ name: "服", blend: "additive", emission: { color: [1, 1, 1], intensity: 3 } }]);
+  assert.equal(save(plain, [set("服", ["emissionIntensity", 3])], null), null, "発光を指定していなければ、書かない");
+  assert.throws(() => applyCommands(model, [set("肌", ["emissionIntensity", -1])]), CommandError);
+  assert.throws(() => applyCommands(model, [set("肌", ["blend", "add"])]), CommandError);
+
+  const edited = applyCommands(plain, lit), opened = readPmx(writePmx(edited)), note = noteMaterials(plain, edited), pick = (m: PmxModel) => m.materials.map((x) => [x.blend, x.emission, x.emissionIntensity]);
+  assert.deepEqual(pick(recallMaterials(plain, opened, note)), pick(edited));
+  const { blends: _, emissions: __, ...old } = JSON.parse(note);
+  assert.deepEqual(pick(recallMaterials(model, readPmx(writePmx(model)), JSON.stringify(old))), pick(model), "0.5.0 の控えなら、ファイルにあるものを使う");
+});
+
 test("メタ情報: 改名、並べ替え、削除で、別の材質を指さない", () => {
   const model = load();
   const moved = save(model, [

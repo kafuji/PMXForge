@@ -82,7 +82,8 @@ export function ChoiceSelect(p: { value: string | null; label: string; choices: 
       {p.value === null && <option value={"\0"} disabled>混在</option>}
       {p.value !== null && !known && <option value={p.value}>不明（{p.value}）</option>}
       <option value="">指定なし</option>
-      {groups.map((group) => <optgroup key={group} label={group}>{p.choices.filter((c) => c.group === group).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>)}
+      {p.choices.filter((c) => c.group === "").map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+      {groups.map((group) => group !== "" && <optgroup key={group} label={group}>{p.choices.filter((c) => c.group === group).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>)}
     </select>
   );
 }

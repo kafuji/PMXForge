@@ -71,9 +71,11 @@ const looks: Readonly<Record<string, SurfaceLook>> = {
   "glass/frosted": look(0.38, { pattern: "grain", tile: 20, bump: 0.24, contrast: 0.1, ior: 1.46, glass: true }),
   "ceramic": look(0.37, { ior: 1.46, coat: 0.46, coatRoughness: 0.32 }),
 };
-type Hint = Pick<PmxMaterial, "surface" | "surfaceStrength">;
-/** 強さが 0 なら、タイプの指定がないのと同じに描く */
-export const surfaceLook = ({ surface, surfaceStrength }: Hint): SurfaceLook | null => (surfaceStrength > 0 && Object.hasOwn(looks, surface) ? looks[surface] : null);
+/** 背後に光として足す材質か */
+export const isAdditive = ({ blend }: Pick<PmxMaterial, "blend">): boolean => blend === "additive";
+type Hint = Pick<PmxMaterial, "surface" | "surfaceStrength" | "blend">;
+/** 強さが 0 か、加算の材質なら、タイプの指定がないのと同じに描く */
+export const surfaceLook = ({ surface, surfaceStrength, blend }: Hint): SurfaceLook | null => (surfaceStrength > 0 && !isAdditive({ blend }) && Object.hasOwn(looks, surface) ? looks[surface] : null);
 
 /** contrast は加算スフィアの明暗差。加算スフィアがなければ null で、タイプごとの初期値にする */
 export function surfaceRoughness({ smoothness, range }: SurfaceLook, contrast: number | null): number {

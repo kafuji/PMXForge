@@ -16,7 +16,7 @@ const surfaceTypes: readonly SurfaceType[] = [
   { value: "ceramic", label: "陶磁器・歯", subtypes: [] },
 ];
 
-/** 選べる値。group は、タイプごとのまとまり */
+/** 選べる値。group は、画面の一覧でのまとまり。空ならまとめない */
 export interface Choice { readonly value: string; readonly label: string; readonly group: string }
 export const surfaceChoices: readonly Choice[] = surfaceTypes.flatMap(({ value, label, subtypes }) => [
   { value, label, group: label }, ...subtypes.map(([name, sub]) => ({ value: `${value}/${name}`, label: `${label}（${sub}）`, group: label })),

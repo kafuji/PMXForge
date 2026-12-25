@@ -34,7 +34,7 @@ type FieldMap = Readonly<Record<string, Field>>;
 
 export const defaultQueryFields: Readonly<Record<Collection, readonly string[]>> = {
   textures: ["path", "usedBy"],
-  materials: ["name", "diffuse", "flags", "edgeSize", "texture", "surface", "surfaceStrength", "indexCount"],
+  materials: ["name", "diffuse", "flags", "edgeSize", "texture", "surface", "surfaceStrength", "blend", "emission", "indexCount"],
   bones: ["name", "parent", "position", "layer", "flags"],
   morphs: ["name", "panel", "type", "offsets"],
   displayFrames: ["name", "special", "items"],

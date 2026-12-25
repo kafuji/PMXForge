@@ -2,6 +2,7 @@
  * 材質タイプの質感（surface.ts）。計算は RevivR と同じくリニアの色で行い、最後に sRGB へ戻す。
  * 式と定数は RevivR の VRToonSurfacePbr.hlsl・VRToonSurfaceDetail.hlsl・VRToonSkin.hlsl に合わせる。
  * 光の向きは画面のほかの材質と同じ。色と強さと環境光は、RevivR で質感を確かめた場面の値。
+ * 発光（emission）は、材質の色に掛けて足す。
  * モデル自身が落とす影と、その縁のにじみは、この画面に影がないので描かない。
  */
 export const surfaceHeader = /* glsl */`
@@ -207,6 +208,7 @@ vec4 typedSurface(vec3 n, vec3 eye) {
     color = mix(color, s.albedo * light, min(0.78 * strength, 0.56 + 0.22 * strength)) * (1.0 + s.relief);
   }
   color *= (1.0 - metalness) * (1.0 - coatEdge(nv));
+  color += s.albedo * emission;
 
   float eta = (surfaceIor - 1.0) / (surfaceIor + 1.0);
   vec3 f0 = vec3(min(eta * eta * specularWeight, 1.0));

@@ -83,6 +83,13 @@ export interface PmxMaterial {
   readonly surface: string;
   /** 材質タイプを効かせる強さ（0〜2、標準は1）。0 はタイプを残したまま効かせない。surface と同じ所に書く */
   readonly surfaceStrength: number;
+  /** 背後への重ね方。"additive" なら光として足す。空なら指定なし。以下も surface と同じ所に書く */
+  readonly blend: string;
+  /** 発光を指定するか。外すと、色と強さは保存しない */
+  readonly emission: boolean;
+  readonly emissionColor: Vec3;
+  /** 0以上。色に掛ける */
+  readonly emissionIntensity: number;
   /** この材質が使う面の頂点番号の個数（3の倍数） */
   readonly indexCount: number;
 }

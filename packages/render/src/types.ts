@@ -39,7 +39,7 @@ export interface TextureSource {
   load(path: string): Promise<ImageBitmap | null>;
 }
 
-/** surfaces は、材質タイプの質感（材質の表示のときだけ効く） */
+/** surfaces は、メタ情報の質感・発光・合成（材質の表示のときだけ効く） */
 export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals" | "surfaces";
 /**
  * モデルの面の見せ方。material は MMD に近い本来の表示で、ほかは確認用。
