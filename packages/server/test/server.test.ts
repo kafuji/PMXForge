@@ -297,3 +297,13 @@ test("スクリプトのワーカーだけに、通信を止めるCSPを付け�
     assert.equal(sandbox, "default-src 'none'; script-src 'unsafe-eval'");
   } finally { await page.close(); }
 });
+
+test("プラグイン: 加える、重なり、名前の検査、削除", async () => {
+  const add = async (name: string, code: string, overwrite = false) => (await call("POST", "/api/plugins", { "content-type": "application/json" }, JSON.stringify({ name, code, overwrite }))).status;
+  const list = async () => (await call("GET", "/api/plugins")).json.plugins;
+  assert.deepEqual([await add("a.js", "1"), await add("a.js", "2"), await add("a.js", "3", true)], [200, 409, 200]);
+  assert.deepEqual(await list(), [{ file: "a.js", code: "3" }]);
+  for (const name of ["../a.js", "..\\a.js", "a.js:b.js", "a.exe", ".js"]) assert.equal(await add(name, "1"), 400, name);
+  assert.equal((await call("DELETE", "/api/plugins?name=a.js")).status, 200);
+  assert.deepEqual(await list(), []);
+});

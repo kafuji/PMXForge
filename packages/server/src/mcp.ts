@@ -17,7 +17,7 @@ const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見�
 進め方:
 1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。「ここ」「①」は marks（人間が3Dビューで指した所。材質、位置、近いボーンや剛体が入っている）を、「右側」「手前」は view（人間が見ている向き）を手がかりにする。attachedImages が1以上なら、view_attachments で画像を見る。
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
-3. 変更する。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
+3. 変更する。標準ボーンの点検、準標準ボーンの追加、揺れもの（髪やスカートの剛体とジョイント）、モーフの左右分割、表示枠の整理のような決まった作業は、まず list_tools で道具を探し、run_tool で使う。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
 4. 見た目の変更は screenshot、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
 5. reply_to_user で、何をどう変えたかを短く伝える。
 
@@ -87,6 +87,26 @@ export function createMcpServer({ panel = false } = {}): McpServer {
     inputSchema: { target: z.enum([...collections, "info", "commands", "script"]).optional() },
     annotations: { readOnlyHint: true },
   }, async (args) => text(describeSchema(args.target)));
+
+  server.registerTool("list_tools", {
+    description: "編集画面に入っている道具（標準の道具と、人間が加えたプラグイン）の一覧。それぞれの id、できること、使う前に選ぶもの（target と min）、設定の項目（種類、初めの値、範囲、選択肢）を返す。",
+    annotations: { readOnlyHint: true },
+  }, async (extra) => text(await callEditor("listTools", {}, extra.signal)));
+
+  server.registerTool("run_tool", {
+    description: "道具を、開いているモデルに使う。結果は propose_edit と同じく、すぐ反映されるか人間の承認待ちになる。notes は、道具がしたことと、しなかったことの説明。",
+    inputSchema: {
+      tool: z.string().describe("list_tools の id。例: standard/add-bones"),
+      params: z.record(z.string(), z.unknown()).optional().describe("初めの値から変える設定だけを書く"),
+      where: selector.optional().describe("対象の要素。省くと、人間が画面で選んでいるもの"),
+      reason: z.string().optional().describe("人間が承認を判断するための理由"),
+      dryRun: z.boolean().optional().describe("true なら、変更案を出さずに notes と差分だけを返す"),
+      waitSeconds: waitSeconds(0).describe("承認待ちになったとき、判断を待つ秒数"),
+    },
+  }, async ({ waitSeconds: wait, ...args }, extra) => {
+    const r = await callEditor("runTool", args, extra.signal);
+    return text(await settled({ ...r, ...(r.diff ? { diff: diffLines(r.diff) } : {}) }, wait, extra.signal));
+  });
 
   server.registerTool("propose_edit", {
     description: "編集コマンドをまとめて提案する。画面の設定により、すぐ反映される（applied）か、人間の承認待ち（pending）になる。結果には差分の要約が付く。1つでも誤りがあれば何も変わらず、理由が返る。例: commands = [{\"op\":\"update\",\"target\":\"rigidBodies\",\"where\":{\"match\":\"^髪\"},\"changes\":[{\"path\":\"mass\",\"action\":\"mul\",\"value\":0.5}]}]。書き方は get_schema。",

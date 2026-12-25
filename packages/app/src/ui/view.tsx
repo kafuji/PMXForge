@@ -33,7 +33,7 @@ export function ViewArea() {
   const box = useRef<HTMLDivElement>(null);
   const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror);
   const proposal = useEditor((s) => s.proposal), previewing = useEditor((s) => s.previewing), view = useEditor((s) => s.view), transform = useEditor((s) => s.transform);
-  const connection = useEditor((s) => s.connection), pointing = useEditor((s) => s.pointing);
+  const connection = useEditor((s) => s.connection), trial = useEditor((s) => s.trial !== null), pointing = useEditor((s) => s.pointing);
   const background = useEditor((s) => s.background), theme = useEditor((s) => s.theme);
   const scene = background ? (isLight(rgb(parseInt(background.slice(1), 16))) ? "light" : "dark") : theme;
   useEffect(() => startStage(box.current!), []);
@@ -61,6 +61,7 @@ export function ViewArea() {
           </div>
           {transform ? <div className="banner transform">{transform}</div>
             : pointing ? <div className="banner">AIに伝える所を塗る（離れた所は次の番号になります）</div>
+            : trial && !proposal ? <div className="banner">道具の結果を試しに表示中。まだ変わっていません</div>
             : proposal && !proposal.broken && <div className="banner">{previewing ? "AIの変更案を表示中" : "変更前を表示中"}: {proposal.label}</div>}
           <Transport />
         </> : <Welcome />}

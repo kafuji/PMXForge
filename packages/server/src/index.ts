@@ -1,4 +1,5 @@
 export { serveApp } from "./launch.ts";
+export { pluginFolder } from "./plugins.ts";
 export { clearRecovery } from "./recovery.ts";
 export { editorUrl, startServer } from "./server.ts";
 export type { RunningServer, ServerOptions } from "./server.ts";

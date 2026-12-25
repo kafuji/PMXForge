@@ -15,6 +15,7 @@ const bridge: Desktop = {
   setScale: (scale, bar) => { void ipcRenderer.invoke("set-scale", scale, bar); },
   close: () => { void ipcRenderer.invoke("close"); },
   createShortcut: () => ipcRenderer.invoke("create-shortcut"),
+  openPluginFolder: () => ipcRenderer.invoke("open-plugin-folder"),
   updates: {
     onChange: (run) => { ipcRenderer.on("updates", (_, state: UpdateState) => run(state)); void ipcRenderer.invoke("updates-watch"); },
     check: () => { void ipcRenderer.invoke("updates-check"); },

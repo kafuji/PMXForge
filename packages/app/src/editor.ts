@@ -1,9 +1,9 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
   MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
-  itemFields, newProblems, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
+  builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
-import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
+import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
 import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
@@ -19,6 +19,7 @@ import { allText, oneOf, store, stored } from "./settings.ts";
 import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
+import { remoteTool, toolList } from "./plugins.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
 import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
@@ -61,6 +62,20 @@ export type ChatMessage =
 
 export interface Shot { readonly id: number; readonly url: string; readonly blob: Blob }
 const nothingWithout = { selection: false, view: false };
+
+/** 道具の入ったプラグイン。file は、標準の道具なら null */
+export interface PluginEntry {
+  readonly file: string | null;
+  readonly code: string;
+  /** 読めなければ null。そのときは error に理由がある */
+  readonly info: PluginInfo | null;
+  readonly error: string | null;
+  readonly on: boolean;
+}
+/** 開いている道具。どちらも id */
+export interface OpenTool { readonly plugin: string; readonly tool: string }
+/** 道具の結果の試し。適用するまでは、3Dビューに見せるだけ */
+export interface Trial { readonly model: PmxModel; readonly select: ToolSelection | null }
 
 export interface EditorState {
   readonly model: PmxModel | null;
@@ -111,6 +126,9 @@ export interface EditorState {
   readonly motionOn: boolean;
   readonly motion: { readonly name: string; readonly duration: number } | null;
   readonly morphWeights: Readonly<Record<string, number>>;
+  readonly plugins: readonly PluginEntry[];
+  readonly tool: OpenTool | null;
+  readonly trial: Trial | null;
   readonly proposal: Proposal | null;
   readonly previewing: boolean;
   readonly autoApply: boolean;
@@ -156,7 +174,7 @@ export interface EditorState {
 
 /** 知らせに付けるボタン */
 export interface ToastAction { readonly label: string; readonly run: () => void }
-export type PreferencesTab = "display" | "view" | "physics" | "keys";
+export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins";
 export const uiScales: readonly number[] = [70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200];
 export const textSizes: readonly number[] = [10, 11, 12, 13, 14, 15, 16];
 export const rowHeightFor = (textSize: number) => Math.round(20 * textSize / 12);
@@ -176,6 +194,7 @@ let state: EditorState = {
   shading: "material",
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
+  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, loading: null, toast: null, update: null, about: false,
   clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
@@ -342,6 +361,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     if (doc?.model !== before && !await mayDiscard()) return false;
     if (id !== opening) return false;
     settleProposal("rejected", "別のモデルが開かれました");
+    set({ trial: null });
     dropAttachments();
     current = null;
     doc = new PmxDocument(model, restored ? null : model);
@@ -353,6 +373,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     });
     if (!restored) syncRecovery();
     document.title = `${source.name} - ${appName}`;
+    shown = model;
     const loading = stage.load(model, source);
     useClip(clipOf(source));
     syncWatch();
@@ -551,7 +572,7 @@ function onDocumentChange(): void {
   syncRecovery();
   if (before === model) { set({ dirty: doc.dirty }); return; }
   set({
-    model, dirty: doc.dirty, revision: state.revision + 1, report: null, toast: state.toast?.action ? null : state.toast,
+    model, dirty: doc.dirty, revision: state.revision + 1, report: null, trial: null, toast: state.toast?.action ? null : state.toast,
     selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden),
   });
   if (state.marks.length > 0) set({ marks: followMarks(before, model, state.marks) });
@@ -572,13 +593,23 @@ const followHidden = (before: PmxModel, after: PmxModel, hidden: Hidden): Hidden
 
 export function displayedModel(): PmxModel | null {
   if (state.proposal && state.previewing && !state.proposal.broken) return applyCommands(state.model!, proposed(state.proposal));
-  return state.model;
+  return state.trial && !state.proposal ? state.trial.model : state.model;
 }
+/** 3Dビューに今出ているモデル */
+let shown: PmxModel | null = null;
+/** 3Dビューで指した番号を、編集しているモデルの番号に直す。変更案で加わったものは除く */
+const fromView = (target: Collection, indices: readonly number[]): readonly number[] =>
+  (shown && state.model && shown !== state.model ? followItems(shown, state.model, target, indices) : indices);
 function syncStage(): void {
-  const model = displayedModel();
+  const model = shown = displayedModel();
   if (!model) return;
   stage.show(model);
   showHidden(hideTargets);
+  // 道具が加えたものは、ふだん隠していても試しに見せる
+  const { trial, overlays } = state, trying = trial !== null && model === trial.model;
+  for (const name of ["bones", "rigidBodies", "joints"] as const) {
+    stage.viewport.setOverlay(name, overlays[name] || (trying && (trial.select?.target === name || model[name].length !== state.model![name].length)));
+  }
   showSelection();
   showMarks();
 }
@@ -594,7 +625,26 @@ export function mirroredItems({ model, selection: s, mirror } = state): number[]
   const { target } = s, pairs = sidePairs(model, target), chosen = new Set(s.indices);
   return s.indices.filter((i) => pairs[i] >= 0 && (!chosen.has(pairs[i]) || leadsPair(model, target, i, pairs[i]))).map((i) => pairs[i]);
 }
-const showSelection = () => stage.viewport.setSelection(state.selection, mirroredItems());
+function showSelection(): void {
+  const { model, selection, trial, gizmo, gizmoSpace } = state, apart = shown !== null && model !== null && shown !== model;
+  // 変更案を見せているあいだは、つかんで動かせないようにする。動かしても、案のほうは変わらないため
+  stage.viewport.setGizmo(apart ? "none" : gizmo, gizmoSpace);
+  if (!apart) { stage.viewport.setSelection(selection, mirroredItems()); return; }
+  const chosen = trial && shown === trial.model && trial.select && trial.select.target !== "textures" ? { target: trial.select.target, indices: trial.select.indices } : remapSelection(model, shown!, selection);
+  stage.viewport.setSelection(chosen);
+}
+export const setPlugins = (plugins: readonly PluginEntry[]) => set({ plugins });
+export function openTool(tool: OpenTool | null): void { commitInput(); set({ tool }); if (!tool) setTrial(null); }
+export function setTrial(trial: Trial | null): void {
+  if (trial === state.trial) return;
+  set({ trial });
+  if (state.model) syncStage();
+}
+/** 道具の結果を、1つの編集として加える。左右の両方を道具が決めているので、ミラー編集は足さない */
+export function applyTool(command: Command, label: string, chosen: ToolSelection | null): void {
+  edit([command], label, undefined, false);
+  if (chosen && chosen.indices.length > 0) reveal(chosen.target, chosen.indices);
+}
 export function setMirror(mirror: boolean): void {
   store("mirror", mirror);
   set({ mirror });
@@ -750,8 +800,11 @@ function onTab(tab: EditTarget, list: string | null = null): Pick<EditorState, "
   if (layout !== state.layout) store("layout", layout);
   return { tab, layout };
 }
-function onPick(hit: PickResult | null, event: PointerEvent): void {
+function onPick(picked: PickResult | null, event: PointerEvent): void {
   const extend = event.ctrlKey || event.metaKey || event.shiftKey, s = state.selection;
+  const [index] = picked ? fromView(picked.target, [picked.index]) : [];
+  if (picked && index === undefined) return;
+  const hit = picked && { ...picked, index: index! };
   if (!hit) {
     if (!extend && s) setSelection(s.target, []);
     return;
@@ -764,7 +817,7 @@ type Extend = { ctrlKey: boolean; shiftKey: boolean };
 function onBox(area: { x: number; y: number; width: number; height: number }, event: Extend): void {
   if (!state.model) return;
   const now = state.selection?.target ?? state.tab, target = now === "bones" || now === "rigidBodies" || now === "joints" ? now : "materials";
-  const found = stage.viewport.pickBox(area, target), before = state.selection?.target === target ? state.selection.indices : [];
+  const found = fromView(target, stage.viewport.pickBox(area, target)), before = state.selection?.target === target ? state.selection.indices : [];
   const inside = new Set(found);
   setSelection(target, event.ctrlKey ? before.filter((i) => !inside.has(i)) : event.shiftKey ? [...before, ...found] : found);
 }
@@ -805,10 +858,11 @@ export function setGizmo(gizmo: GizmoMode, gizmoSpace = state.gizmoSpace): void 
   store("gizmo", gizmo);
   store("gizmo-space", gizmoSpace);
   set({ gizmo, gizmoSpace });
-  stage.viewport.setGizmo(gizmo, gizmoSpace);
+  showSelection();
 }
 /** カーソルに合わせて動かす変形を始める（G・R・S）。 */
 export function beginTransform(kind: TransformKind): void {
+  if (shown !== state.model) { toast(state.trial ? "道具の結果を試しに表示しています。適用するか閉じてから、動かしてください" : "変更案を承認するか却下してから、動かしてください"); return; }
   const reason = stage.viewport.beginTransform(kind);
   if (reason) toast(reason);
 }
@@ -1072,7 +1126,7 @@ export function setPointing(pointing: boolean): void {
   if (pointing) showEditor("ai");
 }
 function onBrush(stroke: BrushStroke): void {
-  if (displayedModel() !== state.model) { toast("変更案を承認するか却下してから、指してください"); return; }
+  if (displayedModel() !== state.model) { toast(state.trial ? "道具の結果を試しに表示しています。適用するか閉じてから、指してください" : "変更案を承認するか却下してから、指してください"); return; }
   const before = state.marks, marks = paint(state.model!, before, stroke);
   if (marks === before) { if (!stroke.erase && !stroke.hit) toast("モデルの上を塗ってください"); return; }
   if (marks.length > before.length && marks.at(-1)!.number > maxMarks) { toast(`印は${maxMarks}個までです`); return; }
@@ -1224,7 +1278,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1239,7 +1293,7 @@ const wait = <T,>(timeoutMs: number, signal: AbortSignal, fallback: T, start: (d
     cancel = start(finish);
   });
 
-const needModel = () => state.model ?? (() => { throw new Error("モデルが開かれていません"); })();
+export const needModel = () => state.model ?? (() => { throw new Error("モデルが開かれていません"); })();
 
 async function handleRemote(method: string, p: any, signal: AbortSignal): Promise<unknown> {
   switch (method) {
@@ -1285,6 +1339,8 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "runScript": return remoteScript(p, signal);
+    case "listTools": return { tools: toolList() };
+    case "runTool": return remoteTool(p, signal);
     case "texture": return remoteTexture(p);
     case "attachments": return { images: await Promise.all(attached().shots.map(toBase64)) };
     case "waitForRequest": {
@@ -1340,6 +1396,8 @@ async function remoteTexture(p: { index: number; maxSize?: number }): Promise<un
 
 /** 利用者が依頼から外した選択は、AIに見せない */
 const hidesSelection = () => { const now = working(); return now !== null && now.selection === undefined; };
+/** 道具を使う対象。AIが見られるものに限る */
+export const toolSelection = (): Selection | null => (hidesSelection() ? null : state.selection);
 const remoteSelection = () => (hidesSelection() ? null : selectionContext().selection);
 function remoteState(): unknown {
   const { model, source, dirty, revision, proposal } = state, selection = hidesSelection() ? null : state.selection, { marks, shots } = attached(), now = working();
@@ -1357,13 +1415,14 @@ function remoteState(): unknown {
   };
 }
 
-interface NewProposal { commands: Command[]; label: string; reason?: string; expectedRevision?: number; code?: string }
-function propose(p: NewProposal): { status: "applied" | "pending"; proposalId: string; diff: string[] } {
+/** whole: 左右の両方を決めた変更なので、ミラー編集を足さない */
+interface NewProposal { commands: Command[]; label: string; reason?: string; expectedRevision?: number; code?: string; whole?: boolean }
+export function propose(p: NewProposal): { status: "applied" | "pending"; proposalId: string; diff: string[] } {
   const model = needModel();
   if (p.expectedRevision !== undefined && p.expectedRevision !== state.revision) throw new Error("その間にモデルが変更されました。get_state からやり直してください");
   if (state.proposal) throw new Error(`提案「${state.proposal.label}」が承認待ちです。結果を待ってください`);
   // スクリプトは左右の両方を自分で書けるので、反対側を足さない
-  const mirror = state.mirror && p.code === undefined, commands = mirror ? mirrorEdit(model, p.commands, "keep") : p.commands;
+  const mirror = state.mirror && p.code === undefined && !p.whole, commands = mirror ? mirrorEdit(model, p.commands, "keep") : p.commands;
   const diff: DiffEntry[] = diffModels(model, applyCommands(model, commands));
   if (diff.length === 0) throw new Error("この提案では何も変わりません");
   const proposal: Proposal = {

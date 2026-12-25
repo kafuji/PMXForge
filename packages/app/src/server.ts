@@ -35,6 +35,7 @@ export interface Desktop {
   /** scale: 画面全体の拡大率。bar: 上の帯の高さ（拡大する前のpx） */
   setScale(scale: number, bar: number): void;
   createShortcut(): Promise<void>;
+  openPluginFolder(): Promise<void>;
   /** 自動更新。onChange は、登録した直後にも今の状態を渡す */
   updates: { onChange(run: (state: UpdateState) => void): void; check(): void; install(): void };
 }
@@ -107,6 +108,14 @@ export const recovery = {
     await api(`recovery?path=${encodeURIComponent(path)}`, { method: "PUT", body: bytes });
   },
   clear: () => api("recovery", { method: "DELETE" }),
+};
+
+/** 利用者が加えたプラグインのファイル。error は、読めなかったときの理由 */
+export interface PluginFile { readonly file: string; readonly code: string; readonly error?: string }
+export const pluginFiles = {
+  list: async (): Promise<{ folder: string; plugins: PluginFile[] }> => (await api("plugins")).json(),
+  add: (name: string, code: string, overwrite: boolean) => api("plugins", { method: "POST", body: JSON.stringify({ name, code, overwrite }) }),
+  remove: (name: string) => api(`plugins?name=${encodeURIComponent(name)}`, { method: "DELETE" }),
 };
 
 /** 「AI」の欄から動かせるエージェント。項目の意味は server/src/agents.ts */

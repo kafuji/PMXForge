@@ -1,10 +1,11 @@
 import { collectionLabels, collections } from "@pmxforge/core";
 import { useEffect, useState } from "react";
-import { command, commandForKey, keysOf, runCommand, withKey } from "../commands.ts";
+import { command, commandForKey, keysOf, runCommand, toolCommand, withKey } from "../commands.ts";
 import {
   attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, setPointing, stage, undo, useEditor,
 } from "../editor.ts";
 import { readCsv } from "../csv.ts";
+import { installPlugin, usableTools } from "../plugins.ts";
 import { collectDropped, desktop } from "../server.ts";
 import { isTypingKey, keyName, showKey } from "../keys.ts";
 import { fileLabels } from "../text.ts";
@@ -18,11 +19,13 @@ import type { MenuItem } from "./menus.tsx";
 import { PieMenu } from "./pie.tsx";
 import { Preferences } from "./preferences.tsx";
 import { CommandSearch } from "./search.tsx";
+import { ToolWindow } from "./tool.tsx";
 
 export function App() {
   const theme = useEditor((s) => s.theme);
   // 割り当てが変わったら、ボタンやメニューに出るキーも描き直す
   useEditor((s) => s.keymap);
+  useEditor((s) => s.plugins);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useShortcuts();
   const [dropping, setDropping] = useState(false);
@@ -32,6 +35,7 @@ export function App() {
       e.preventDefault();
       const items = e.dataTransfer.items, [file] = e.dataTransfer.files;
       if (file && /\.csv$/i.test(file.name)) { attempt(async () => readCsv(new Uint8Array(await file.arrayBuffer()))); return; }
+      if (file && /\.js$/i.test(file.name)) { attempt(async () => installPlugin(file.name, await file.text())); return; }
       if (desktop && file) { const path = desktop.pathOf(file); attempt(() => openDroppedPath(path)); return; }
       attempt(async () => openDropped(await collectDropped(items)));
     }}>
@@ -43,9 +47,10 @@ export function App() {
       <PieMenu />
       <CommandSearch />
       <Preferences />
+      <ToolWindow />
       <About />
       <Toast />
-      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VMD、モデルのフォルダー</small></p></div>}
+      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VMD、モデルのフォルダー、CSV、プラグイン</small></p></div>}
     </div>
   );
 }
@@ -63,6 +68,10 @@ const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
       ...(recent.length > 0 ? [null, ...recent.map((path, i): MenuItem => ({ label: labels[i], icon: "file", run: () => attempt(() => openPath(path)) }))] : [])];
   }],
   ["編集", () => ["edit.undo", "edit.redo", "tab.history", null, "edit.copy", "edit.copyFields", "edit.paste", "edit.pasteNew", null, "edit.rename", "edit.duplicate", "edit.delete", null, "search", null, "app.keymap", "app.preferences"]],
+  ["プラグイン", () => {
+    const tools = usableTools(), own = tools.filter((t) => t.entry.file !== null), ids = (list: typeof tools): MenuItem[] => list.map(toolCommand);
+    return [...ids(tools.filter((t) => t.entry.file === null)), ...(own.length > 0 ? [null, ...ids(own)] : []), null, "app.plugins"];
+  }],
   ["ウィンドウ", () => ["panel.list", "panel.inspector", "panel.info", "panel.ai", null, "area.maximize", "panel.reset", null, "app.theme"]],
   ["ヘルプ", () => ["app.readme", "app.keymap", null, ...(desktop ? ["app.update"] : []), "app.report", null, "app.about"]],
 ];

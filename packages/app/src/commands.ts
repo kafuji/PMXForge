@@ -1,21 +1,22 @@
 /** 操作の一覧。ショートカット、パイメニュー、F3の検索、ボタンは、どれもここの操作を呼ぶ。 */
-import { collectionLabels, getCollection, isMirrorTarget, itemName, mirrorToOpposite, repository } from "@pmxforge/core";
+import { builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemName, jointsBetween, mirrorToOpposite, repository } from "@pmxforge/core";
 import type { Collection, Command as Edit } from "@pmxforge/core";
 import type { GizmoMode, Overlay, PickTarget, Shading, TransformKind, ViewName } from "@pmxforge/render";
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
-  isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, setPointing,
+  isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
-import type { EditTarget, InfoPage, PieName } from "./editor.ts";
+import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
 import { copyItems, importCsv, paste } from "./csv.ts";
 import type { Keymap } from "./keymap.ts";
 import { isEditorShown } from "./layout.ts";
 import type { Editor } from "./layout.ts";
 import { assignments } from "./keymap.ts";
 import { showKey } from "./keys.ts";
+import { usableTools } from "./plugins.ts";
 import { chooseFolder, desktop, serverAvailable } from "./server.ts";
-import { bodiesOfJoints, connectedBodies, jointsBetween, jointsOfBodies, physicsForBones } from "./tools.ts";
+import { bodiesOfJoints, connectedBodies, jointsOfBodies } from "./tools.ts";
 import type { IconName } from "./ui/icons.tsx";
 
 export interface Command {
@@ -78,12 +79,6 @@ export function duplicateSelected(): void {
   const copies = indices.map((i) => ({ ...(getCollection(model, target)[i] as object), name: `${itemName(target, getCollection(model, target)[i])}+` }));
   insert(target, copies, indices.at(-1)! + 1, `${collectionLabels[target]}を複製`);
 }
-function addPhysics(): void {
-  const { model, indices } = picked(), start = model.rigidBodies.length, commands = physicsForBones(model, indices);
-  edit(commands, "ボーンに剛体とジョイントを作る");
-  setSelection("rigidBodies", (commands[0] as Extract<Edit, { op: "insert" }>).items.map((_, i) => start + i));
-}
-
 const turn = (yaw: number, pitch: number) => () => stage.viewport.turnView(yaw * Math.PI / 12, pitch * Math.PI / 12);
 const view = (id: string, label: string, name: ViewName, keys: string[]): Command =>
   ({ id: `view.${id}`, label: `視点: ${label}`, icon: "eye", keys, enabled: has, run: () => setView(name), checked: () => getState().view.view === name });
@@ -142,7 +137,7 @@ export const commands: readonly Command[] = [
     const { model, target, indices } = picked();
     if (isMirrorTarget(target)) edit(mirrorToOpposite(model, target, indices), `${collectionLabels[target]}を反対側へ写す`);
   } },
-  { id: "edit.addPhysics", label: "揺れものにする（剛体とジョイントを作る）", icon: "chain", enabled: chosen("bones"), run: addPhysics },
+  { id: "edit.addPhysics", label: "揺れものにする（剛体とジョイントを作る）…", icon: "chain", enabled: chosen("bones"), run: () => openTool({ plugin: builtinPlugin.id, tool: "add-sway" }) },
   { id: "edit.connect", label: "ジョイントでつなぐ", icon: "joints", enabled: () => chosen("rigidBodies")() && getState().selection!.indices.length > 1, run: connect },
   { id: "edit.merge", label: "選んだ材質を1つに結合", icon: "merge", keys: ["ctrl+j"], enabled: () => chosen("materials")() && getState().selection!.indices.length > 1, run: () => {
     const { indices } = picked();
@@ -246,6 +241,7 @@ export const commands: readonly Command[] = [
   { id: "view.clip", label: "描く範囲（クリップ）…", icon: "view", enabled: has, run: () => setPreferences("view") },
   { id: "view.background", label: "背景の色…", icon: "view", run: () => setPreferences("view") },
   { id: "app.preferences", label: "環境設定", icon: "properties", keys: ["ctrl+,"], checked: () => getState().preferences !== null, run: () => setPreferences(getState().preferences ? null : "last") },
+  { id: "app.plugins", label: "プラグインを管理…", icon: "properties", run: () => setPreferences("plugins") },
   { id: "app.keymap", label: "キー割り当て", icon: "keyboard", run: () => setPreferences("keys") },
   { id: "app.scaleUp", label: "UIを大きくする", icon: "plus", enabled: canScale, run: () => stepScale(1) },
   { id: "app.scaleDown", label: "UIを小さくする", icon: "minus", enabled: canScale, run: () => stepScale(-1) },
@@ -268,15 +264,32 @@ function openModel(): void {
   else attempt(async () => openDropped(await chooseFolder()));
 }
 
-const byId = new Map(commands.map((c) => [c.id, c]));
-export const command = (id: string): Command => byId.get(id) ?? (() => { throw new Error(`操作がありません: ${id}`); })();
+/** 道具を開く操作の id。前からある操作は、その id のまま使う */
+export const toolCommand = ({ plugin, tool }: OpenTool): string => (plugin === builtinPlugin.id && tool === "add-sway" ? "edit.addPhysics" : `run.${plugin}/${tool}`);
+const toolIcons: Readonly<Record<string, IconName>> = { bones: "bones", morphs: "morphs", rigidBodies: "rigidBodies", joints: "joints", materials: "materials", displayFrames: "displayFrames" };
 
-let assigned: { from: Keymap; keys: Map<string, readonly string[]>; byKey: Map<string, Command> } | null = null;
+let all: { from: readonly PluginEntry[]; list: readonly Command[]; byId: ReadonlyMap<string, Command> } | null = null;
+function everything(): NonNullable<typeof all> {
+  const from = getState().plugins;
+  if (all?.from !== from) {
+    const tools = usableTools().filter((t) => !commands.some((c) => c.id === toolCommand(t)));
+    const list = [...commands, ...tools.map(({ plugin, tool, info }): Command => ({
+      id: toolCommand({ plugin, tool }), label: `${info.label}…`, icon: info.target ? toolIcons[info.target] : "properties", enabled: has, run: () => openTool({ plugin, tool }),
+    }))];
+    all = { from, list, byId: new Map(list.map((c) => [c.id, c])) };
+  }
+  return all;
+}
+/** 道具を開く操作まで入れた、今のすべての操作 */
+export const allCommands = (): readonly Command[] => everything().list;
+export const command = (id: string): Command => everything().byId.get(id) ?? (() => { throw new Error(`操作がありません: ${id}`); })();
+
+let assigned: { from: Keymap; list: readonly Command[]; keys: Map<string, readonly string[]>; byKey: Map<string, Command> } | null = null;
 function current(): NonNullable<typeof assigned> {
-  const from = getState().keymap;
-  if (assigned?.from !== from) {
-    const keys = assignments(commands, from);
-    assigned = { from, keys, byKey: new Map(commands.flatMap((c) => keys.get(c.id)!.map((k) => [k, c] as const))) };
+  const from = getState().keymap, list = allCommands();
+  if (assigned?.from !== from || assigned.list !== list) {
+    const keys = assignments(list, from);
+    assigned = { from, list, keys, byKey: new Map(list.flatMap((c) => keys.get(c.id)!.map((k) => [k, c] as const))) };
   }
   return assigned;
 }

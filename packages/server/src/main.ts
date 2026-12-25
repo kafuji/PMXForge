@@ -3,9 +3,9 @@ import { access, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, MetaError, applyCommands, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, blankMeta, markMaterials, metaPath, queryItems, readMeta, readPmx, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
+  CommandError, MetaError, applyCommands, builtinPlugin, cloneModel, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, blankMeta, markMaterials, metaPath, pluginInfo, queryItems, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
-import type { Collection, Command, Issue, PmxModel, QueryTarget, Selector } from "@pmxforge/core";
+import type { Collection, Command, Issue, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
 import { checkReadable, saveFile } from "./files.ts";
 import { openEditor, serve } from "./launch.ts";
@@ -30,6 +30,9 @@ const help = `${name} - PMXモデルエディタ
   ${name} diff <a> <b>                                 2つのモデルの違い
   ${name} apply <file> --commands <commands.json または -> (-o <out> | --dry-run) [--force]
                                                    編集コマンドを適用する。-o に同じファイルを指定すると .bak を残して上書き
+  ${name} tools                                        標準の道具（準標準ボーンの追加など）と、設定の項目
+  ${name} tool <道具> <file> [--match 正規表現 | --where JSON] [--params JSON] (-o <out> | --dry-run) [--force]
+                                                   道具を使う。対象は --match か --where で選ぶ
   ${name} physics <file> [--seconds n] [--motion a.vmd] [--preset mmd|revivr]
                                                    物理の揺れを数値で確かめる。既定は MMD に近い動き
 
@@ -77,6 +80,15 @@ const exists = (path: string) => (e: unknown): never => {
   throw e instanceof UserError && e.code === "conflict" ? new UserError(1, "exists", `${path} はすでにあります。上書きするなら --force を付けてください`) : e;
 };
 
+/** 設定の項目に書ける値と、初めの値 */
+function describeParam(p: Param): string {
+  switch (p.kind) {
+    case "choice": case "choices": return `${p.options.map((o) => `"${o.value}"（${o.label}）`).join(" ")}${p.kind === "choices" ? " の配列" : ""}。初めは ${JSON.stringify(p.default)}`;
+    case "item": return `${collectionLabels[p.target]}の番号。-1 はなし`;
+    default: return `初めは ${JSON.stringify(p.default)}`;
+  }
+}
+
 async function run(argv: string[]): Promise<number> {
   const { values: opt, positionals } = parseArgs({
     args: argv, allowPositionals: true, allowNegative: true,
@@ -84,7 +96,7 @@ async function run(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" }, port: { type: "string" }, browser: { type: "boolean" },
       match: { type: "string" }, where: { type: "string" }, fields: { type: "string" }, limit: { type: "string" }, offset: { type: "string" },
       commands: { type: "string" }, out: { type: "string", short: "o" }, "dry-run": { type: "boolean" }, force: { type: "boolean" }, panel: { type: "boolean" },
-      seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" },
+      seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" }, params: { type: "string" },
     },
   });
   const [command, ...args] = positionals;
@@ -96,6 +108,35 @@ async function run(argv: string[]): Promise<number> {
   const show = (value: unknown, text: () => string) => print(opt.json ? JSON.stringify(value) : text());
   const port = int(opt.port, "port");
   if (port !== undefined && port > 65535) usage("--port は 0〜65535 です");
+
+  /** モデルを読み、make で変え、違いを見せてから -o へ書く */
+  const change = async (file: string, make: (before: PmxModel) => Promise<{ after: PmxModel; notes: readonly ToolNote[] }>): Promise<number> => {
+    if (opt.out === undefined && !opt["dry-run"]) usage("-o で出力先を指定するか、--dry-run を付けてください");
+    const source = resolve(file), out = opt.out === undefined ? null : resolve(opt.out);
+    const before = await loadModel(source, true), { after, notes } = await make(before);
+    const diff = summarizeDiff(diffModels(before, after), 200);
+    const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
+    const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
+    let saved = null, savedMeta = null;
+    if (out && !opt["dry-run"]) {
+      const overwrite = out === source || opt.force === true;
+      const options = overwrite ? {} : { expectedMtime: 0 }, metaOut = metaPath(out);
+      // 書くものと書けることを先に確かめ、PMXだけが書き換わるのを防ぐ。前からあるメタ情報は、残すとこのモデルに当たってしまう
+      const there = await loadMeta(out), meta = writeMeta(await loadMeta(source), before, after) ?? (there === null ? null : blankMeta);
+      if (!overwrite && there !== null) throw new UserError(1, "exists", `${metaOut} はすでにあります。上書きするなら --force を付けてください`);
+      saved = await saveFile(out, writePmx(after), options).catch(exists(out));
+      if (meta !== null && meta !== there) savedMeta = await saveFile(metaOut, Buffer.from(meta), options).catch(exists(metaOut));
+    }
+    show({ ...(notes.length > 0 ? { notes } : {}), diff, newIssues, saved, ...(savedMeta ? { savedMeta } : {}) }, () => [
+      ...notes.map((n) => `${n.level === "warning" ? "注意: " : ""}${n.text}`),
+      ...(diff.length === 0 ? ["変更はありません"] : diff),
+      ...newIssues.map((x) => `新しい問題: ${issueLine(x)}`),
+      ...(saved ? [`保存しました: ${saved.path}${saved.backup ? `（元のファイル: ${saved.backup}）` : ""}`] : ["保存していません（--dry-run）"]),
+      ...(savedMeta ? [`メタ情報を保存しました: ${savedMeta.path}`] : []),
+      ...(saved && dirname(saved.path) !== dirname(source) ? ["注意: 別のフォルダーに保存したため、テクスチャも同じ配置でコピーしてください"] : []),
+    ].join("\n"));
+    return 0;
+  };
 
   switch (command) {
     case "open": {
@@ -182,35 +223,32 @@ async function run(argv: string[]): Promise<number> {
     case "apply": {
       const [file] = need(1, "ファイル");
       if (opt.commands === undefined) usage("--commands を指定してください");
-      if (opt.out === undefined && !opt["dry-run"]) usage("-o で出力先を指定するか、--dry-run を付けてください");
-      const source = resolve(file), out = opt.out === undefined ? null : resolve(opt.out);
       const text = opt.commands === "-" ? readFileSync(0, "utf8")
         : await readFile(opt.commands!, "utf8").catch((e) => { throw toUserError(e, opt.commands); });
-      const json = parseJson(text, "コマンド") as { commands?: unknown };
-      const commands = (Array.isArray(json) ? json : json?.commands) as Command[];
-      const before = await loadModel(source, true);
-      const after = applyCommands(before, commands);
-      const diff = summarizeDiff(diffModels(before, after), 200);
-      const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
-      const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
-      let saved = null, savedMeta = null;
-      if (out && !opt["dry-run"]) {
-        const overwrite = out === source || opt.force === true;
-        const options = overwrite ? {} : { expectedMtime: 0 }, metaOut = metaPath(out);
-        // 書くものと書けることを先に確かめ、PMXだけが書き換わるのを防ぐ。前からあるメタ情報は、残すとこのモデルに当たってしまう
-        const there = await loadMeta(out), meta = writeMeta(await loadMeta(source), before, after) ?? (there === null ? null : blankMeta);
-        if (!overwrite && there !== null) throw new UserError(1, "exists", `${metaOut} はすでにあります。上書きするなら --force を付けてください`);
-        saved = await saveFile(out, writePmx(after), options).catch(exists(out));
-        if (meta !== null && meta !== there) savedMeta = await saveFile(metaOut, Buffer.from(meta), options).catch(exists(metaOut));
-      }
-      show({ diff, newIssues, saved, ...(savedMeta ? { savedMeta } : {}) }, () => [
-        ...(diff.length === 0 ? ["変更はありません"] : diff),
-        ...newIssues.map((x) => `新しい問題: ${issueLine(x)}`),
-        ...(saved ? [`保存しました: ${saved.path}${saved.backup ? `（元のファイル: ${saved.backup}）` : ""}`] : ["保存していません（--dry-run）"]),
-        ...(savedMeta ? [`メタ情報を保存しました: ${savedMeta.path}`] : []),
-        ...(saved && dirname(saved.path) !== dirname(source) ? ["注意: 別のフォルダーに保存したため、テクスチャも同じ配置でコピーしてください"] : []),
-      ].join("\n"));
+      return change(file, async (before) => {
+        const json = parseJson(text, "コマンド") as { commands?: unknown };
+        return { after: applyCommands(before, (Array.isArray(json) ? json : json?.commands) as Command[]), notes: [] };
+      });
+    }
+    case "tools": {
+      const { tools } = pluginInfo(builtinPlugin);
+      show(tools, () => tools.map((t) => [
+        `${t.id}\t${t.label}${t.target ? `（対象: ${collectionLabels[t.target]}${t.min === 0 ? "。なくてもよい" : ""}）` : ""}`, ...(t.help ? [`  ${t.help}`] : []),
+        ...Object.entries(t.params ?? {}).map(([key, p]) => `  ${key}\t${p.label}: ${describeParam(p)}`),
+      ].join("\n")).join("\n\n"));
       return 0;
+    }
+    case "tool": {
+      const [id, file] = need(2, "道具とファイル"), tool = builtinPlugin.tools.find((t) => t.id === id.replace(/^standard\//, ""));
+      // プラグインを閉じ込める囲いは、編集画面にしかない
+      if (!tool) return usage(id.includes("/") ? "加えたプラグインは、編集画面かAIから使ってください。コマンドで使えるのは標準の道具だけです" : `道具「${id}」はありません（${builtinPlugin.tools.map((t) => t.id).join(", ")}）`);
+      const params = opt.params === undefined ? {} : parseJson(opt.params, "--params ") as Record<string, unknown>;
+      const where = opt.where === undefined ? null : parseJson(opt.where, "--where ") as Selector;
+      return change(file, async (before) => {
+        const selection = tool.target && (where || opt.match !== undefined) ? select(before, tool.target, { ...where, ...(opt.match === undefined ? {} : { match: opt.match }) }) : [];
+        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params), command = replaceWith(before, draft, materials);
+        return { after: command ? applyCommands(before, [command]) : before, notes };
+      });
     }
     case "physics": {
       const [file] = need(1, "ファイル");
