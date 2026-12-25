@@ -16,7 +16,7 @@ import { sceneTheme } from "./theme.ts";
 import type { Rgb, ThemeName } from "./theme.ts";
 import type { Projector } from "./transform.ts";
 import type {
-  BrushStroke, ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Look, Mark, MarkItems, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, TextureSource, TransformKind,
+  BrushStroke, ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Look, Mark, MarkItems, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, ShadingModel, TextureSource, TransformKind,
   ViewAxes, ViewName, ViewState,
 } from "./types.ts";
 
@@ -202,7 +202,7 @@ export class Viewport {
   }
 
   setOverlay(name: Overlay, visible: boolean): void {
-    if (name === "wireframe" || name === "normals" || name === "surfaces") this.model.setOverlay(name, visible);
+    if (name === "wireframe" || name === "normals") this.model.setOverlay(name, visible);
     else if (name === "grid") this.backdrop.grid.visible = visible;
     else ({ bones: this.bones, rigidBodies: this.bodies, joints: this.joints })[name].root.visible = visible;
     this.invalidate();
@@ -210,6 +210,11 @@ export class Viewport {
 
   setShading(shading: Shading): void {
     this.model.setShading(shading);
+    this.invalidate();
+  }
+
+  setShadingModel(model: ShadingModel): void {
+    this.model.setShadingModel(model);
     this.invalidate();
   }
 
@@ -501,7 +506,7 @@ export class Viewport {
       this.renderer.setRenderTarget(target);
       const plain = () => this.model.withoutHighlight(() => this.model.withLines(overlays, () => this.draw(camera, overlays)));
       const draw = options.marks ? plain : () => this.model.withoutMarks(plain);
-      if (overlays) draw(); else this.model.withMaterials(draw);
+      if (overlays) draw(); else this.model.withMaterials(options.shadingModel, draw);
       pixels = new Uint8Array(width * height * 4);
       this.renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
     } finally {

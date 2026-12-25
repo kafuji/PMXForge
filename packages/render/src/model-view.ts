@@ -6,10 +6,10 @@ import {
 } from "./shaders.ts";
 import { createPattern } from "./surface-pattern.ts";
 import type { SurfacePattern } from "./surface-pattern.ts";
-import { SurfaceSlot, fillSurface, isAdditive, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
+import { SurfaceSlot, emissionOf, fillSurface, isAdditive, surfaceFlow, surfaceLook, surfaceRoughness } from "./surface.ts";
 import type { Theme } from "./theme.ts";
 import { TextureStore, createSharedToons } from "./textures.ts";
-import type { EvaluatedMaterialView, RuntimeView, Shading, TextureSource } from "./types.ts";
+import type { EvaluatedMaterialView, RuntimeView, Shading, ShadingModel, TextureSource } from "./types.ts";
 
 interface MaterialSet {
   /** main・edge・pick・wire が共有する値。書き換えるだけで表示に反映される */
@@ -90,7 +90,7 @@ export class ModelView {
       resolution: { value: new THREE.Vector2(1, 1) },
       ghost: { value: new THREE.Vector3() },
       shading: { value: shadingCode.material },
-      surfaces: { value: true },
+      revivr: { value: false },
     };
     this.normalMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: normalVertex, fragmentShader: flatFragment, transparent: true, depthWrite: false,
@@ -209,11 +209,8 @@ export class ModelView {
     this.applyVisibility();
   }
 
-  setOverlay(name: "wireframe" | "normals" | "surfaces", visible: boolean): void {
-    if (name === "surfaces") {
-      this.shared.surfaces.value = visible;
-      this.applyVisibility();
-    } else if (name === "wireframe") {
+  setOverlay(name: "wireframe" | "normals", visible: boolean): void {
+    if (name === "wireframe") {
       this.wireOverlay = visible;
       this.applyVisibility();
     } else {
@@ -229,11 +226,17 @@ export class ModelView {
     this.applyVisibility();
   }
 
+  setShadingModel(model: ShadingModel): void {
+    this.shared.revivr.value = model === "revivr";
+    this.applyVisibility();
+  }
+
   /** 画面での見え方に関わらず、本来の材質で描く */
-  withMaterials(draw: () => void): void {
-    const before = this.shading;
+  withMaterials(model: ShadingModel | undefined, draw: () => void): void {
+    const before = this.shading, shown = this.shared.revivr.value ? "revivr" : "mmd";
     this.setShading("material");
-    try { draw(); } finally { this.setShading(before); }
+    this.setShadingModel(model ?? shown);
+    try { draw(); } finally { this.setShading(before); this.setShadingModel(shown); }
   }
 
   /** 画面写真のあいだだけ選択の強調を消す */
@@ -434,7 +437,7 @@ export class ModelView {
       }),
       edge: new THREE.RawShaderMaterial({
         ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
-        uniforms: { bones: this.boneTexture, m },
+        uniforms: { bones: this.boneTexture, m, map, revivr: this.shared.revivr },
       }),
       pick: new THREE.RawShaderMaterial({
         ...common, transparent: false, vertexShader: pickVertex, fragmentShader: pickFragment,
@@ -467,7 +470,7 @@ export class ModelView {
       v.set(e?.toonTint ?? ones, MaterialSlot.ToonTint);
       v.set(e?.toonAdd ?? zeros, MaterialSlot.ToonAdd);
       // PMXの材質モーフでは変わらない（RevivR と同じ）
-      this.sets[i].main.uniforms.emission.value.fromArray(material.emissionColor).multiplyScalar(material.emission ? material.emissionIntensity : 0);
+      this.sets[i].main.uniforms.emission.value.fromArray(emissionOf(material));
       for (let k = 0; k < MaterialSlot.HasTexture; k++) if (!Number.isFinite(v[k])) v[k] = 0;
     });
     this.applyVisibility();
@@ -475,7 +478,7 @@ export class ModelView {
 
   private applyVisibility(): void {
     const materials = this.model?.materials ?? [];
-    const wires: THREE.Material[] = [], { shading } = this, hinted = shading === "material" && this.shared.surfaces.value;
+    const wires: THREE.Material[] = [], { shading } = this, hinted = shading === "material" && this.shared.revivr.value;
     const solids: THREE.Material[] = [], lights: THREE.Material[] = [];
     this.wire.visible = this.wireOverlay || shading === "wireframe";
     this.sets.forEach((set, i) => {

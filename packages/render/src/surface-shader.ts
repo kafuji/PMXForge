@@ -1,7 +1,9 @@
 /**
- * 材質タイプの質感（surface.ts）。計算は RevivR と同じくリニアの色で行い、最後に sRGB へ戻す。
- * 式と定数は RevivR の VRToonSurfacePbr.hlsl・VRToonSurfaceDetail.hlsl・VRToonSkin.hlsl に合わせる。
- * 光の向きは画面のほかの材質と同じ。色と強さと環境光は、RevivR で質感を確かめた場面の値。
+ * RevivR の見え方。計算は RevivR と同じくリニアの色で行い、最後に sRGB へ戻す。
+ * ふつうの材質（plainSurface）は VRToonBasicCore.hlsl、材質タイプの質感（typedSurface、値は surface.ts）は VRToonSurfacePbr.hlsl・
+ * VRToonSurfaceDetail.hlsl・VRToonSkin.hlsl、光の足し方は VRToonLighting.hlsl、輪郭線は VRToonOutline.hlsl に合わせる。
+ * MMD と違い、材質の色は光に左右されず、最後に光の明るさを掛ける。
+ * 光の向きは MMD の表示と同じ。色と強さと環境光は、RevivR で質感を確かめた場面の値。
  * 発光（emission）は、材質の色に掛けて足す。
  * モデル自身が落とす影と、その縁のにじみは、この画面に影がないので描かない。
  */
@@ -31,14 +33,18 @@ in vec4 vTangent;
 in float vFlow;
 `;
 
-export const surfaceShader = /* glsl */`
+/** 輪郭線の式と共有する、光と色の計算 */
+export const revivrLight = /* glsl */`
 const vec3 keyLight = vec3(0.94, 0.8742, 0.8261);
 const vec3 skyLight = vec3(0.1255, 0.1470, 0.2051);
-const vec3 surroundings = vec3(0.0451, 0.0685, 0.1067);
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 softened(vec3 light) { return min(light, sqrt(light)); }
+`;
+
+export const surfaceShader = revivrLight + /* glsl */`
+const vec3 surroundings = vec3(0.0451, 0.0685, 0.1067);
 float pow5(float x) { return x * x * x * x * x; }
 vec3 safeNormalize(vec3 v) { return v / sqrt(max(dot(v, v), 1e-12)); }
 
@@ -187,6 +193,36 @@ vec3 scattered(vec3 l, vec3 n, vec3 eye) {
   return mix(t, t * t * (2.0 - t), vec3(0.06, 0.36, 0.52)) + vec3(1.1, 0.32, 0.12) * edge * edge * back * back * back;
 }
 
+/** lit は当たっている光の明るさ。トゥーン画像の下端が 0、上端が 1 */
+vec3 toonShade(float lit) {
+  if (!hasToon) return vec3(1.0);
+  lit = clamp(lit, 0.0, 1.0);
+  vec3 shade = texture(toonMap, vec2(lit, 1.0 - lit)).rgb;
+  return toLinear(clamp(mix(vec3(1.0), shade * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0)), 0.0, 1.0));
+}
+float litBy(float facing) { return (facing * 0.5 + 0.5) * luminance(keyLight) + luminance(skyLight); }
+
+/** 材質タイプのない材質。反射色は使わず、サブテクスチャのスフィアも描かない */
+vec4 plainSurface(vec3 n) {
+  vec4 base = baseColor();
+  vec3 albedo = toLinear(base.rgb), level = softened(keyLight + skyLight);
+  float lit = litBy(dot(n, -lightDirection));
+  vec3 color = albedo * toonShade(lit) * level;
+  if (sphereMode == 1 || sphereMode == 2) {
+    vec4 s = texture(sphereMap, facingNormal().xy * vec2(0.5, -0.5) + 0.5);
+    s.rgb = clamp(mix(vec3(sphereMode == 2 ? 0.0 : 1.0), s.rgb * sphereTint.rgb + sphereAdd.rgb, clamp(sphereTint.a + sphereAdd.a, 0.0, 1.0)), 0.0, 1.0);
+    if (sphereMode == 2) {
+      // 足すときだけ、MMD と同じ明るさになるよう、平方根にしてから足す
+      vec3 sum = sqrt(color) + sqrt(toLinear(s.rgb) * level) * s.a * min(lit + 0.2, 1.0);
+      color = sum * sum;
+    } else {
+      color *= toLinear(s.rgb);
+      base.a *= s.a;
+    }
+  }
+  return vec4(toSrgb(color + albedo * emission), base.a);
+}
+
 vec4 typedSurface(vec3 n, vec3 eye) {
   vec4 base = baseColor();
   Surface s = readSurface(toLinear(base.rgb), n, eye);
@@ -196,11 +232,7 @@ vec4 typedSurface(vec3 n, vec3 eye) {
 
   vec3 irradiance = keyLight * (isSkin ? scattered(l, n, eye) : vec3(clamp(facing, 0.0, 1.0))) + skyLight;
   vec3 level = softened(keyLight + skyLight), color = s.albedo * irradiance;
-  if (hasToon) {
-    float lit = (facing * 0.5 + 0.5) * luminance(keyLight) + luminance(skyLight);
-    vec3 shade = texture(toonMap, vec2(0.5, 1.0 - clamp(lit, 0.0, 1.0))).rgb;
-    color = s.albedo * level * toLinear(clamp(mix(vec3(1.0), shade * toonTint.rgb + toonAdd.rgb, clamp(toonTint.a + toonAdd.a, 0.0, 1.0)), 0.0, 1.0));
-  }
+  if (hasToon) color = s.albedo * level * toonShade(litBy(facing));
   if (isSkin) {
     vec3 light = softened(irradiance);
     light += max(level - light, 0.0) * vec3(0.23, 0.105, 0.075);

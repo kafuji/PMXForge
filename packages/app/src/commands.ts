@@ -1,10 +1,10 @@
 /** 操作の一覧。ショートカット、パイメニュー、F3の検索、ボタンは、どれもここの操作を呼ぶ。 */
 import { builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemName, jointsBetween, mirrorToOpposite, repository } from "@pmxforge/core";
 import type { Collection, Command as Edit } from "@pmxforge/core";
-import type { GizmoMode, Overlay, PickTarget, Shading, TransformKind, ViewName } from "@pmxforge/render";
+import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKind, ViewName } from "@pmxforge/render";
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setCsvDialog, setDialog, setGizmo,
-  setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
+  setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
@@ -106,6 +106,10 @@ const overlay = (id: Overlay, label: string, icon: IconName, keys?: string[]): C
   ({ id: `show.${id}`, label: `表示: ${label}`, icon, keys, enabled: has, run: () => toggleOverlay(id), checked: () => getState().overlays[id] });
 const shading = (id: Shading, label: string, icon: IconName): Command =>
   ({ id: `shading.${id}`, label: `シェーディング: ${label}`, icon, enabled: has, run: () => setShading(id), checked: () => getState().shading === id });
+const shadingModel = (id: ShadingModel, label: string): Command =>
+  ({ id: `shading.${id}`, label: `シェーディング: ${label}`, icon: "materials", enabled: has, run: () => setShadingModel(id), checked: () => getState().shading === "material" && getState().shadingModel === id });
+/** 今のシェーディングの操作の番号 */
+export const shadingNow = ({ shading, shadingModel }: { shading: Shading; shadingModel: ShadingModel }) => `shading.${shading === "material" ? shadingModel : shading}`;
 const tool = (id: GizmoMode, label: string, icon: IconName): Command =>
   ({ id: `tool.${id}`, label: `ツール: ${label}`, icon, run: () => setGizmo(id), checked: () => getState().gizmo === id });
 const pie = (name: PieName, label: string, keys: string[]): Command =>
@@ -202,8 +206,8 @@ export const commands: readonly Command[] = [
   { id: "view.all", label: "全体を表示", icon: "frame", keys: ["home"], enabled: has, run: () => stage.viewport.frameAll() },
 
   overlay("bones", "ボーン", "bones"), overlay("rigidBodies", "剛体", "rigidBodies"), overlay("joints", "ジョイント", "joints"),
-  overlay("wireframe", "ワイヤー", "wireframe", ["shift+z"]), overlay("normals", "法線", "gradient"), overlay("grid", "床の格子", "grid"), overlay("surfaces", "質感・発光・合成", "materials"),
-  shading("material", "材質", "materials"), shading("texture", "テクスチャだけ", "textures"), shading("solid", "ソリッド", "solid"), shading("normals", "法線カラー", "normals"),
+  overlay("wireframe", "ワイヤー", "wireframe", ["shift+z"]), overlay("normals", "法線", "gradient"), overlay("grid", "床の格子", "grid"),
+  shadingModel("mmd", "材質（MMD）"), shadingModel("revivr", "材質（RevivR）"), shading("texture", "テクスチャだけ", "textures"), shading("solid", "ソリッド", "solid"), shading("normals", "法線カラー", "normals"),
   shading("zebra", "映り込みの縞", "zebra"), shading("facing", "面の表裏", "facing"), shading("xray", "透過", "xray"), shading("wireframe", "透過ワイヤー", "wireframe"),
   { id: "shading.swap", label: "材質と、直前のシェーディングを行き来", icon: "solid", keys: ["alt+z"], enabled: has, run: swapShading },
   tool("none", "選択だけ", "cursor"), tool("translate", "移動", "move"), tool("rotate", "回転", "rotate"), tool("scale", "拡大縮小", "scale"), tool("all", "移動・回転・拡大縮小", "transform"),
@@ -313,7 +317,7 @@ type Pie = { readonly title: string; readonly items: Partial<Record<Slot, PieIte
 const at = (id: string, label: string): PieItem => ({ id, label });
 
 export function pieMenu(name: PieName): Pie {
-  const { tab: now, selection, view: shown, physics, motion, motionOn, playing, gizmoSpace, mirror } = getState();
+  const { tab: now, selection, view: shown, physics, motion, motionOn, playing, gizmoSpace, mirror, shading: face, shadingModel: formula } = getState();
   switch (name) {
     case "view": return { title: "ビュー", items: {
       8: at("view.top", "トップ（上）"), 2: at("view.bottom", "ボトム（下）"), 4: at("view.left", "レフト（左）"), 6: at("view.right", "ライト（右）"),
@@ -328,7 +332,8 @@ export function pieMenu(name: PieName): Pie {
       7: at("show.normals", "法線"), 9: at("show.grid", "床の格子"), 1: at("hide.none", "隠したものを表示"), 3: at("app.theme", "明暗を切り替え"),
     } };
     case "shading": return { title: "シェーディング", items: {
-      8: at("shading.material", "材質"), 4: at("shading.wireframe", "透過ワイヤー"), 6: at("shading.solid", "ソリッド"), 2: at("shading.xray", "透過"),
+      // 材質の表示の間は、もう一方の式に切り替える
+      8: (formula === "mmd") === (face !== "material") ? at("shading.mmd", "材質（MMD）") : at("shading.revivr", "材質（RevivR）"), 4: at("shading.wireframe", "透過ワイヤー"), 6: at("shading.solid", "ソリッド"), 2: at("shading.xray", "透過"),
       7: at("shading.normals", "法線カラー"), 9: at("shading.zebra", "映り込みの縞"), 1: at("shading.texture", "テクスチャだけ"), 3: at("shading.facing", "面の表裏"),
     } };
     case "tool": return { title: "ツール", items: {

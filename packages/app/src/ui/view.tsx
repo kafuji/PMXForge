@@ -2,7 +2,7 @@ import { appName } from "@pmxforge/core";
 import { isLight, rgb } from "@pmxforge/render";
 import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
 import { useEffect, useRef, useState } from "react";
-import { command, keysOf, runCommand, withKey } from "../commands.ts";
+import { command, keysOf, runCommand, shadingNow, withKey } from "../commands.ts";
 import {
   attempt, clearMotion, openDropped, openPath, openPie, recentFiles, seekMotion, setDialog, setGizmo, setMotionOn, setPhysics, setPlaying, setView, shake, stage, startStage, toggleOverlay, useEditor,
 } from "../editor.ts";
@@ -15,7 +15,7 @@ import type { IconName } from "./icons.tsx";
 import { MenuBar, MenuList } from "./menus.tsx";
 import type { MenuItem } from "./menus.tsx";
 
-const shadings = (["material", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
+const shadings = (["mmd", "revivr", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
@@ -73,15 +73,15 @@ export function ViewArea() {
 
 /** 今のシェーディングの名前を出し、押すと一覧から選べるボタン。確認用の表示のあいだは色を付ける */
 function ShadingButton() {
-  const shading = useEditor((s) => s.shading), model = useEditor((s) => s.model);
+  const shading = useEditor((s) => s.shading), id = useEditor(shadingNow), model = useEditor((s) => s.model);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const now = command(`shading.${shading}`), name = now.label.replace(/^.*: /, ""), close = () => setAnchor(null);
+  const now = command(id), name = now.label.replace(/^.*: /, ""), close = () => setAnchor(null);
   return <>
     <button type="button" className={`icon-button shading ${shading === "material" ? "" : "active"}`} disabled={!model} aria-haspopup="menu" aria-expanded={anchor !== null}
       title={`シェーディング: ${name}（${keysOf("pie.shading").map(showKey).join(" か ")}）`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
       <Icon name={now.icon!} /><span>{name}</span><Icon name="down" size={12} />
     </button>
-    {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={[...shadings, null, "show.surfaces", "shading.swap"]} onDone={close} /></Popover>}
+    {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={[...shadings, null, "shading.swap"]} onDone={close} /></Popover>}
   </>;
 }
 
