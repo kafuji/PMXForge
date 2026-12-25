@@ -1,5 +1,5 @@
 import { faceRanges } from "@pmxforge/core";
-import type { PmxModel } from "@pmxforge/core";
+import type { PmxMaterial, PmxModel } from "@pmxforge/core";
 import type { SurfacePattern } from "./surface-pattern.ts";
 
 /**
@@ -71,7 +71,9 @@ const looks: Readonly<Record<string, SurfaceLook>> = {
   "glass/frosted": look(0.38, { pattern: "grain", tile: 20, bump: 0.24, contrast: 0.1, ior: 1.46, glass: true }),
   "ceramic": look(0.37, { ior: 1.46, coat: 0.46, coatRoughness: 0.32 }),
 };
-export const surfaceLook = (surface: string): SurfaceLook | null => (Object.hasOwn(looks, surface) ? looks[surface] : null);
+type Hint = Pick<PmxMaterial, "surface" | "surfaceStrength">;
+/** 強さが 0 なら、タイプの指定がないのと同じに描く */
+export const surfaceLook = ({ surface, surfaceStrength }: Hint): SurfaceLook | null => (surfaceStrength > 0 && Object.hasOwn(looks, surface) ? looks[surface] : null);
 
 /** contrast は加算スフィアの明暗差。加算スフィアがなければ null で、タイプごとの初期値にする */
 export function surfaceRoughness({ smoothness, range }: SurfaceLook, contrast: number | null): number {
@@ -83,20 +85,22 @@ const clamp = (v: number) => Math.min(1, Math.max(0, v));
 /** 材質1つ分の値。uniform vec4 look[7] の並び */
 export const SurfaceSlot = {
   Kind: 0, Roughness: 1, Metal: 2, Specular: 3, Ior: 4, Coat: 5, CoatRoughness: 6, Glass: 7,
-  Fuzz: 8, FuzzRoughness: 9, Anisotropy: 10, Hair: 11, Tiling: 12, Bump: 14, Contrast: 15, Edge: 16, Iris: 20,
+  Fuzz: 8, FuzzRoughness: 9, Anisotropy: 10, Hair: 11, Tiling: 12, Bump: 14, Contrast: 15, Edge: 16, Strength: 17, Iris: 20,
   Length: 28,
 } as const;
 
 type Faces = Pick<PmxModel, "vertices" | "indices">;
 
 /** 粗さのほかの値を入れる。粗さは、スフィアの画像が届いてから決まる。UVが使えなければ、模様と、向きのある反射を省く */
-export function fillSurface(out: Float32Array, value: SurfaceLook | null, model: Faces, start: number, end: number): void {
+export function fillSurface(out: Float32Array, value: SurfaceLook | null, strength: number, model: Faces, start: number, end: number): void {
   const S = SurfaceSlot, roughness = out[S.Roughness];
   out.fill(0);
   out[S.Roughness] = roughness;
   if (!value) return;
   out[S.Kind] = value.skin ? 1 : 2;
-  out[S.Metal] = value.metal;
+  out[S.Strength] = strength;
+  // 反射や肌の散乱など、残りの強さは式の側で掛ける
+  out[S.Metal] = value.metal * Math.min(1, strength);
   out[S.Specular] = value.specular;
   out[S.Ior] = value.ior;
   out[S.Coat] = value.coat;
@@ -104,9 +108,9 @@ export function fillSurface(out: Float32Array, value: SurfaceLook | null, model:
   out[S.Glass] = value.glass ? 1 : 0;
   out[S.Fuzz] = value.fuzz;
   out[S.FuzzRoughness] = value.fuzzRoughness;
-  out[S.Bump] = value.bump;
-  out[S.Contrast] = value.contrast;
-  out[S.Edge] = value.edge;
+  out[S.Bump] = value.bump * strength;
+  out[S.Contrast] = value.contrast * strength;
+  out[S.Edge] = Math.min(1, value.edge * strength);
   if (value.pattern === "iris") out.set(irisFrames(model, start, end) ?? [], S.Iris);
   else if (value.pattern) {
     const tiles = metresPerUv(model, start, end) / value.tile * 1000;
@@ -192,7 +196,7 @@ export interface SurfaceFlow {
 /** 模様と、向きのある反射に使う、頂点ごとの向き。使う材質がなければ null */
 export function surfaceFlow(model: Pick<PmxModel, "vertices" | "indices" | "materials">): SurfaceFlow | null {
   const { vertices, indices } = model, { count, positions: p, normals, uvs } = vertices;
-  const ranges = faceRanges(model as PmxModel).map(([start, end], i) => ({ start, end, look: surfaceLook(model.materials[i].surface) })).filter((r) => r.look?.pattern);
+  const ranges = faceRanges(model as PmxModel).map(([start, end], i) => ({ start, end, look: surfaceLook(model.materials[i]) })).filter((r) => r.look?.pattern);
   if (!ranges.length) return null;
 
   const used = new Uint8Array(count);
