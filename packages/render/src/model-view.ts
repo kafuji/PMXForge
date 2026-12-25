@@ -181,7 +181,8 @@ export class ModelView {
     }
     // 色などを動かすたびに測り直さない
     const sameFaces = before.indices === after.indices && before.materials.length === after.materials.length
-      && before.materials.every((m, i) => m.indexCount === after.materials[i].indexCount && m.surface === after.materials[i].surface);
+      && before.materials.every((m, i) => m.indexCount === after.materials[i].indexCount && m.surface === after.materials[i].surface
+        && m.surfaceStrength === after.materials[i].surfaceStrength);
     if (!sameFaces) this.measureFaces();
     if (before.materials !== after.materials || before.textures !== after.textures) this.updateTextures();
     if (before.morphs !== after.morphs) {
@@ -385,9 +386,9 @@ export class ModelView {
     if (!this.model) return;
     const { model } = this;
     faceRanges(model).forEach(([start, end], i) => {
-      const { main, wire, look } = this.sets[i], type = surfaceLook(model.materials[i].surface);
+      const { main, wire, look } = this.sets[i], { surfaceStrength } = model.materials[i], type = surfaceLook(model.materials[i]);
       wire.uniforms.edgeLength.value = edgeLength(model, start, end);
-      fillSurface(look, type, model, start, end);
+      fillSurface(look, type, surfaceStrength, model, start, end);
       main.uniforms.surfacePattern.value = type?.pattern ? this.pattern(type.pattern) : this.white;
     });
     const flow = surfaceFlow(model);
@@ -513,7 +514,7 @@ export class ModelView {
       values[MaterialSlot.HasTexture] = map ? 1 : 0;
       values[MaterialSlot.SphereMode] = sphere ? m.sphereMode : 0;
       values[MaterialSlot.HasToon] = toon ? 1 : 0;
-      const type = surfaceLook(m.surface);
+      const type = surfaceLook(m);
       if (type) look[SurfaceSlot.Roughness] = surfaceRoughness(type, m.sphereMode === 2 && sphere ? this.textures.contrast(model.textures[m.sphereTexture]) : null);
     });
   }

@@ -22,6 +22,7 @@ uniform vec4 look[7]; // SurfaceSlot の並び
 #define patternBump look[3].z
 #define patternContrast look[3].w
 #define edgeDensity look[4].x
+#define strength look[4].y
 #define irisFirst look[5]
 #define irisSecond look[6]
 uniform sampler2D surfacePattern;
@@ -97,20 +98,21 @@ Surface readSurface(vec3 albedo, vec3 n, vec3 eye) {
       vec2 at = uv * patternTiling;
       vec4 fine = texture(surfacePattern, at) - 0.5, coarse = texture(surfacePattern, rotation * at * 0.47 + 0.37) - 0.5;
       vec2 slope = fine.rg * 0.48 + coarse.rg * rotation * 0.19;
+      slope *= strength;
       s.oilNormal = safeNormalize(n + t * slope.x + b * slope.y);
-      s.oilRoughness = clamp(s.oilRoughness + (fine.b + 0.6 * coarse.b) * 0.15, 0.215, 0.7);
-      s.relief = fine.a * 0.22 + coarse.a * 0.08;
+      s.oilRoughness = clamp(s.oilRoughness + (fine.b + 0.6 * coarse.b) * 0.15 * strength, 0.215, 0.7);
+      s.relief = (fine.a * 0.22 + coarse.a * 0.08) * strength;
     }
     s.oil = 0.56 * (1.0 - smoothstep(0.65, 1.0, surfaceRoughness));
   } else if (irisFirst.z > 0.0) {
     // 模様は奥に、角膜は手前にあるように見せる。元の絵は動かさない
     vec2 q = (uv - irisFirst.xy) * irisFirst.zw, other = (uv - irisSecond.xy) * irisSecond.zw;
     if (dot(other, other) < dot(q, q)) q = other;
-    float r2 = clamp(dot(q, q), 0.0, 1.0), disc = 1.0 - smoothstep(0.65, 1.0, r2);
-    vec2 inner = q - vec2(dot(eye, t), dot(eye, b)) * ((1.0 - r2) * 0.13);
+    float r2 = clamp(dot(q, q), 0.0, 1.0), disc = strength * (1.0 - smoothstep(0.65, 1.0, r2));
+    vec2 inner = q - vec2(dot(eye, t), dot(eye, b)) * ((1.0 - r2) * 0.13 * strength);
     float striae = texture(surfacePattern, inner * 0.5 + 0.5).r - 0.5;
     s.normal = safeNormalize(n + (t * q.x + b * q.y) * (0.49 * disc));
-    s.albedo *= 1.0 + disc * (striae * 0.63 + 0.29 * clamp(-inner.y, 0.0, 1.0) - 0.32 * r2);
+    s.albedo *= max(0.0, 1.0 + disc * (striae * 0.63 + 0.29 * clamp(-inner.y, 0.0, 1.0) - 0.32 * r2));
   } else if (patternTiling.x > 0.0) {
     bool sideways = hairWeight > 0.0 && vFlow < 0.0;
     vec3 across = sideways ? -b : t, up = sideways ? t : b;
@@ -201,13 +203,14 @@ vec4 typedSurface(vec3 n, vec3 eye) {
   if (isSkin) {
     vec3 light = softened(irradiance);
     light += max(level - light, 0.0) * vec3(0.23, 0.105, 0.075);
-    color = mix(color, s.albedo * light, 0.78) * (1.0 + s.relief);
+    // 1 を超えた分は、散乱だけになる所で止める
+    color = mix(color, s.albedo * light, min(0.78 * strength, 0.56 + 0.22 * strength)) * (1.0 + s.relief);
   }
   color *= (1.0 - metalness) * (1.0 - coatEdge(nv));
 
   float eta = (surfaceIor - 1.0) / (surfaceIor + 1.0);
   vec3 f0 = vec3(min(eta * eta * specularWeight, 1.0));
-  vec3 shine = keyLight * reflected(s, f0, l, eye, nv) + mirrored(s, f0, eye, nv);
+  vec3 shine = (keyLight * reflected(s, f0, l, eye, nv) + mirrored(s, f0, eye, nv)) * strength;
   if (!isGlass) return vec4(toSrgb(color + shine), base.a);
   // ガラスは、透けていても反射を残す。反射の分だけ不透明にして、背景に重ねる
   vec3 seen = toSrgb(color) * base.a, extra = toSrgb(color * base.a + shine * smoothstep(0.0, 0.05, base.a)) - toSrgb(color * base.a);

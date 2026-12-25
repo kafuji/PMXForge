@@ -30,7 +30,7 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
     - c. ほかの項目が材質を名前か番号で指しているので、付け替える。どの材質かは名前で推測せず、材質が持つ目印（`model.ts` の `origin`）で見る。目印は `{ ...x }` で引き継がれ、JSON や `structuredClone` を通すと消える。写しを作る所（スクリプトの囲い、編集の控え）では付け直す。
     - d. 消した材質の情報は、ファイルから除く。画面を開いている間は、元に戻して保存すれば戻る。
     - e. 書く内容は、PMXを書く前に用意する。片方だけが新しくなるのを防ぐため。
-    - f. 3Dビューでの質感は、値を `render/src/surface.ts` の表、模様を `surface-pattern.ts`、式を `surface-shader.ts` に書く。どれも RevivR に合わせ、表にないタイプは MMD の材質のまま描く。
+    - f. 3Dビューでの質感は、値を `render/src/surface.ts` の表、模様を `surface-pattern.ts`、式を `surface-shader.ts` に書く。どれも RevivR に合わせ、表にないタイプと、強さ 0 の材質は、MMD の材質のまま描く。強さは、模様・縁・金属には `fillSurface` で、反射・肌・虹彩には式の側で掛ける。
 
 ## 画面の言葉
 
