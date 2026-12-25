@@ -2,7 +2,7 @@
   "name": "pmxforge",
   "productName": "PMX Forge",
   "appId": "io.github.kafuji.pmxforge",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "MMDモデル（PMX）のセットアップツール。人とAIが同じ画面で一緒に調整する",
   "author": "kafuji",
   "license": "MIT",
