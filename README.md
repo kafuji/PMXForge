@@ -4,6 +4,10 @@ MMDモデル（PMX）のセットアップを、人とAIが同じ画面で一緒
 
 画面に、形（頂点と面）を編集する機能はありません。セットアップ専用の道具なので、モデリングは Blender などで行ってください。
 
+紹介動画（1分32秒、BGMあり）。サンプルモデルの「てるてるちゃん」を使って、材質、剛体とジョイント、物理、AI への依頼、プラグインを順に見せます。
+
+https://github.com/user-attachments/assets/729f40cf-2b76-40c4-b9be-4bbca342c921
+
 ![PMX Forge の画面。サンプルモデルの剛体を選んだところ](docs/images/main.png)
 
 [ダウンロード](https://github.com/kafuji/PMXForge/releases) ・ [キーと操作の一覧](docs/keys.md) ・ [変更履歴](CHANGELOG.md) ・ [English](#english)
