@@ -5,6 +5,7 @@ import {
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PmxModel, QueryOptions, Severity } from "@pmxforge/core";
 import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import { rgb } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
@@ -147,6 +148,8 @@ export interface EditorState {
   /** 項目を選んでコピーする画面。all: 初めから、選んだものではなくすべてを対象にする */
   readonly csvDialog: { readonly all: boolean } | null;
   readonly theme: "dark" | "light";
+  /** 3Dビューの背景の色（#rrggbb）。空なら明るさの設定に合わせる */
+  readonly background: string;
   /** 3Dビューで描く奥行きの範囲。null なら自動 */
   readonly clip: ClipRange | null;
 }
@@ -175,7 +178,7 @@ let state: EditorState = {
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, loading: null, toast: null, update: null, about: false,
-  clip: null, theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
+  clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
 const listeners = new Set<() => void>();
 export const getState = () => state;
@@ -214,7 +217,7 @@ export function startStage(container: HTMLElement): () => void {
   stage = new Stage(container);
   stage.setPhysicsSettings(state.physicsSettings);
   const v = stage.viewport;
-  v.setTheme(state.theme);
+  v.setTheme(state.theme, backgroundRgb());
   v.onPick = onPick;
   v.onGizmo = onGizmo;
   v.onBox = onBox;
@@ -833,8 +836,15 @@ export function stepScale(step: 1 | -1): void {
 export function setTheme(theme: "dark" | "light"): void {
   store("theme", theme);
   set({ theme });
-  stage.viewport.setTheme(theme);
+  stage.viewport.setTheme(theme, backgroundRgb());
   desktop?.setTheme(theme);
+}
+const backgroundRgb = () => (state.background ? rgb(parseInt(state.background.slice(1), 16)) : null);
+/** 3Dビューの背景の色（#rrggbb）。空なら標準に戻す */
+export function setBackground(background: string): void {
+  store("view-background", background);
+  set({ background });
+  stage.viewport.setTheme(state.theme, backgroundRgb());
 }
 /** 描く奥行きの範囲。ちょうどよい値はモデルの大きさで変わるので、ファイルごとに覚える */
 const clips = (): [path: string, range: ClipRange][] => stored<[string, ClipRange][]>("clip-ranges", [], (all) => all.every((c) => Array.isArray(c) && typeof c[0] === "string" && typeof c[1]?.near === "number"));

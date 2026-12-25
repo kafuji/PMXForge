@@ -244,6 +244,7 @@ export const commands: readonly Command[] = [
   { id: "texture.reload", label: "テクスチャを読み直す", icon: "reset", enabled: has, run: () => attempt(reloadTextures) },
   { id: "texture.watch", label: "テクスチャの更新を監視", icon: "eye", enabled: () => getState().source?.watch != null, checked: () => getState().watching, run: () => setWatching(!getState().watching) },
   { id: "view.clip", label: "描く範囲（クリップ）…", icon: "view", enabled: has, run: () => setPreferences("view") },
+  { id: "view.background", label: "背景の色…", icon: "view", run: () => setPreferences("view") },
   { id: "app.preferences", label: "環境設定", icon: "properties", keys: ["ctrl+,"], checked: () => getState().preferences !== null, run: () => setPreferences(getState().preferences ? null : "last") },
   { id: "app.keymap", label: "キー割り当て", icon: "keyboard", run: () => setPreferences("keys") },
   { id: "app.scaleUp", label: "UIを大きくする", icon: "plus", enabled: canScale, run: () => stepScale(1) },

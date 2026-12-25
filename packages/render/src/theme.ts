@@ -2,7 +2,7 @@ import { BoneFlag } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
 
 export type ThemeName = "dark" | "light";
-type Rgb = readonly [number, number, number];
+export type Rgb = readonly [number, number, number];
 
 export function rgb(hex: number): Rgb {
   return [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
@@ -51,6 +51,15 @@ export const themes: Record<ThemeName, Theme> = {
     joint: rgb(0xc77f00), selected: rgb(0xf25c05), mirrored: rgb(0xc8288a), mark: rgb(0x7a2cf0), halo: rgb(0xffffff),
   },
 };
+
+/** 背景の色に合わせた配色。縁取りのない格子や線が埋もれないように、背景の明るさに合う側の色に替える。ボーンは縁取りがあり、一覧と同じ色にするので替えない */
+export function sceneTheme(name: ThemeName, background: Rgb | null): Theme {
+  if (!background) return themes[name];
+  const { grid, gridAlpha, wire, wireAlpha, ghost, normal, joint } = themes[isLight(background) ? "light" : "dark"];
+  return { ...themes[name], top: background, bottom: background, grid, gridAlpha, wire, wireAlpha, ghost, normal, joint };
+}
+/** 上に暗い文字や線を置くほうが読みやすい、明るい色か */
+export const isLight = ([r, g, b]: Rgb): boolean => r * 0.299 + g * 0.587 + b * 0.114 > 0.5;
 
 /** 剛体のグループ 0〜15 の色。PMX Editor と同じ */
 export const groupColors: readonly Rgb[] = [

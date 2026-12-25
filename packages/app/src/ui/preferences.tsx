@@ -1,12 +1,13 @@
 /** 環境設定。動きを見ながら値を変えられるように、開いたまま画面を操作できる窓にする。 */
+import { rgb } from "@pmxforge/render";
 import { physicsPresets } from "@pmxforge/runtime";
 import type { PhysicsSettings } from "@pmxforge/runtime";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { setClip, setDisplay, setPhysicsSettings, setPreferences, setTheme, stage, textSizes, uiScales, useEditor } from "../editor.ts";
+import { setBackground, setClip, setDisplay, setPhysicsSettings, setPreferences, setTheme, stage, textSizes, uiScales, useEditor } from "../editor.ts";
 import type { PreferencesTab } from "../editor.ts";
 import { desktop } from "../server.ts";
-import { IconButton, Select, useFocusReturn } from "./controls.tsx";
+import { ColorInput, IconButton, Select, toHex, useFocusReturn } from "./controls.tsx";
 import { KeyPane } from "./keys.tsx";
 import { NumberInput, resolve } from "./number.tsx";
 
@@ -66,24 +67,42 @@ function DisplayPane() {
 /** 有効数字3桁。端が切れないよう、手前は切り捨て、奥は切り上げる */
 const tidy = (v: number, round: "floor" | "ceil") => { const unit = 10 ** (Math.floor(Math.log10(Math.abs(v) || 1)) - 2); return Number((Math[round](v / unit) * unit).toPrecision(4)); };
 
+const backgrounds = [["#000000", "黒"], ["#808080", "灰"], ["#ffffff", "白"], ["#5b8fb0", "青"]] as const;
+
 function ViewPane() {
+  const background = useEditor((s) => s.background);
+  return (
+    <div className="pane">
+      <Row label="背景の色" help="モデルや輪郭線が背景に埋もれて見えにくいときに変えます">
+        <span className="backgrounds">
+          <button type="button" className={background ? "" : "active"} aria-pressed={!background} title="明るさの設定に合わせた色" onClick={() => setBackground("")}>標準</button>
+          {backgrounds.map(([color, name]) => <button key={color} type="button" className={`color ${background === color ? "active" : ""}`} style={{ background: color }} aria-label={name} aria-pressed={background === color} title={name} onClick={() => setBackground(color)} />)}
+          <ColorInput label="好きな色を選ぶ" value={background ? rgb(parseInt(background.slice(1), 16)) : null} onChange={(c) => setBackground(toHex(c))} onEnd={() => {}} />
+        </span>
+      </Row>
+      <ClipRows />
+    </div>
+  );
+}
+
+function ClipRows() {
   const clip = useEditor((s) => s.clip), model = useEditor((s) => s.model), [depth, setDepth] = useState(() => stage.viewport.depth);
   // 自動の範囲は、視点とともに変わる
   useEffect(() => { const timer = setInterval(() => setDepth(stage.viewport.depth), 200); return () => clearInterval(timer); }, []);
-  if (!model) return <div className="pane"><p className="note">モデルを開くと、描く範囲を変えられます。</p></div>;
+  if (!model) return <p className="note">モデルを開くと、描く範囲を変えられます。</p>;
   const range = clip ?? { near: tidy(depth.near, "floor"), far: tidy(depth.far, "ceil") };
   const number = (key: "near" | "far", label: string) => (clip
     ? <NumberInput label={label} value={clip[key]} step={0.1} onEnd={() => {}} onChange={(c) => setClip({ ...clip, [key]: resolve(clip[key], c) })} />
     : <output className="reading">{range[key]}</output>);
   const step = depth.step * 80;
   return (
-    <div className="pane">
+    <>
       <Row label="描く範囲"><Select label="描く範囲" value={clip ? 1 : 0} options={[[0, "自動（モデルに合わせる）"], [1, "手動"]]} onChange={(v) => setClip(v === 0 ? null : range)} /></Row>
       <Row label="手前" help="カメラからこの距離より手前にあるものを描きません（PMXの単位）">{number("near", "手前")}</Row>
       <Row label="奥" help="カメラからこの距離より奥にあるものを描きません（PMXの単位）">{number("far", "奥")}</Row>
       <Row label="奥行きの細かさ" help="画面の中心あたりで、前後を見分けられる最小の差。手前の値を大きくするほど細かくなります"><output className="reading">{`${Number(step.toPrecision(2))}mm（深度 ${depth.bits}ビット）`}</output></Row>
       <p className="note">{clip ? "手動の範囲は視点を動かしても変わりません。モデルが欠けたら自動に戻してください。範囲はモデルのファイルごとに覚えます。" : "モデルの大きさと視点に合わせて、いつも最も細かくなる範囲にします。中を覗くために手前を切りたいときなどは、手動にしてください。"}</p>
-    </div>
+    </>
   );
 }
 

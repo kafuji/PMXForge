@@ -1,4 +1,5 @@
 import { appName } from "@pmxforge/core";
+import { isLight, rgb } from "@pmxforge/render";
 import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
 import { useEffect, useRef, useState } from "react";
 import { command, keysOf, runCommand, withKey } from "../commands.ts";
@@ -16,7 +17,7 @@ import type { MenuItem } from "./menus.tsx";
 
 const shadings = (["material", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
-  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
+  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
@@ -33,6 +34,8 @@ export function ViewArea() {
   const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror);
   const proposal = useEditor((s) => s.proposal), previewing = useEditor((s) => s.previewing), view = useEditor((s) => s.view), transform = useEditor((s) => s.transform);
   const connection = useEditor((s) => s.connection), pointing = useEditor((s) => s.pointing);
+  const background = useEditor((s) => s.background), theme = useEditor((s) => s.theme);
+  const scene = background ? (isLight(rgb(parseInt(background.slice(1), 16))) ? "light" : "dark") : theme;
   useEffect(() => startStage(box.current!), []);
   return (
     <>
@@ -49,7 +52,7 @@ export function ViewArea() {
         <div ref={box} className="stage" />
         {model ? <>
           <div className="toolbar">{gizmos.map(([m, icon]) => <IconButton key={m} icon={icon} label={command(`tool.${m}`).label} active={gizmo === m} onClick={() => setGizmo(m)} />)}</div>
-          <span className="view-label">{view.view && `${viewNames[view.view]}・`}{view.orthographic ? "平行投影" : "透視投影"}</span>
+          <span className={`view-label on-${scene}`}>{view.view && `${viewNames[view.view]}・`}{view.orthographic ? "平行投影" : "透視投影"}</span>
           <div className="navigation">
             <AxisBalls />
             <IconButton icon="grid" label={withKey("view.projection")} active={view.orthographic} onClick={() => runCommand(command("view.projection"))} />
