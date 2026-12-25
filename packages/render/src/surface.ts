@@ -5,7 +5,7 @@ import type { SurfacePattern } from "./surface-pattern.ts";
 /**
  * 材質タイプ（core/src/surface.ts）を、RevivR と同じ質感で描くための値。
  * 値は RevivR の RvrSurfacePreset.cs、測り方は PmxSurfaceDetail.cs・PmxModelBuilder.cs に合わせる。式は surface-shader.ts。
- * ここにないタイプは、MMD の材質として描く。
+ * ここにないタイプは、タイプの指定がない材質として描く。
  */
 export interface SurfaceLook {
   /** 滑らかさ。加算スフィアの明暗差で、range の幅だけ前後する */
@@ -73,6 +73,16 @@ const looks: Readonly<Record<string, SurfaceLook>> = {
 };
 /** 背後に光として足す材質か */
 export const isAdditive = ({ blend }: Pick<PmxMaterial, "blend">): boolean => blend === "additive";
+/**
+ * 光らせる色。リニアの色で、材質の色に掛けて足す。
+ * メタ情報の指定がなければ、反射強度が 100 を超える材質を光らせる（AutoLuminous の約束。値は RevivR の PmxAutoLuminous.cs）
+ */
+export function emissionOf(m: Pick<PmxMaterial, "emission" | "emissionColor" | "emissionIntensity" | "specular" | "specularPower">): readonly number[] {
+  if (m.emission) return m.emissionColor.map((v) => v * m.emissionIntensity);
+  if (!(m.specularPower > 100.01)) return [0, 0, 0];
+  const strength = Math.min(4, Math.max(0.2, (m.specularPower - 100) * 0.25)), colored = m.specular.some((v) => v > 0.001);
+  return m.specular.map((v) => (colored ? Math.max(0, v) : 1) * strength);
+}
 type Hint = Pick<PmxMaterial, "surface" | "surfaceStrength" | "blend">;
 /** 強さが 0 か、加算の材質なら、タイプの指定がないのと同じに描く */
 export const surfaceLook = ({ surface, surfaceStrength, blend }: Hint): SurfaceLook | null => (surfaceStrength > 0 && !isAdditive({ blend }) && Object.hasOwn(looks, surface) ? looks[surface] : null);

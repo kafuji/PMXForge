@@ -120,6 +120,7 @@ main { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidde
 .actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 6px; } .actions .icon-button { background: var(--raised); padding: 0 8px; }
 .group { margin: 0 6px 3px; padding: 1px 8px 7px; border-radius: 4px; background: var(--card); } .group.closed { padding-bottom: 1px; }
 .group h3 { display: flex; align-items: center; height: calc(23 * var(--u)); font-size: calc(12 * var(--u)); font-weight: 400; } .group h3 > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0; margin-left: -4px; height: 100%; background: none; text-align: left; } .group h3 > button .icon { color: var(--dim); transform: rotate(90deg); } .group.closed h3 > button .icon { transform: none; }
+.shading-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 8px; } .shading-note p { margin: 0; font-size: calc(11.5 * var(--u)); }
 .group-tools { display: flex; opacity: 0; } .group:hover .group-tools, .group-tools:focus-within { opacity: 1; } .group-tools .icon-button { height: calc(20 * var(--u)); min-width: 22px; }
 .field { display: grid; grid-template-columns: 34% minmax(0, 1fr); align-items: center; gap: 7px; min-height: calc(25 * var(--u)); }
 .field .label { display: flex; align-items: center; justify-content: flex-end; text-align: right; gap: 2px; line-height: 1.2; color: var(--text); } .field .value { min-width: 0; display: flex; } .field .value > * { flex: 1; min-width: 0; }

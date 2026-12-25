@@ -4,7 +4,7 @@ import {
   builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
-import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, TransformKind, ViewName, ViewState } from "@pmxforge/render";
+import type { ClipRange, GizmoChange, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
 import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
@@ -97,6 +97,7 @@ export interface EditorState {
   readonly hidden: Hidden;
   readonly overlays: Readonly<Record<Overlay, boolean>>;
   readonly shading: Shading;
+  readonly shadingModel: ShadingModel;
   readonly gizmo: GizmoMode;
   readonly gizmoSpace: GizmoSpace;
   /** ミラー編集。名前で左右の組になるものへ、同じ編集を反転して加える */
@@ -190,8 +191,8 @@ function listedIn(layout: Part): EditTarget[] {
 let state: EditorState = {
   layout, maximized: null, closedPanels: stored<string[]>("closed-panels", [], allText),
   model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
-  overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false, surfaces: true },
-  shading: "material",
+  overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
+  shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], tool: null, trial: null,
@@ -254,6 +255,7 @@ export function startStage(container: HTMLElement): () => void {
   v.onLook = (look) => { const looking = lookWords(look); if (looking !== state.looking) set({ looking }); };
   v.setGizmo(state.gizmo, state.gizmoSpace);
   v.setShading(state.shading);
+  v.setShadingModel(state.shadingModel);
   for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
   return () => v.dispose();
 }
@@ -852,6 +854,13 @@ export function setShading(shading: Shading): void {
   set({ shading });
   stage.viewport.setShading(shading);
 }
+/** 材質の表示にして、使う式を選ぶ */
+export function setShadingModel(shadingModel: ShadingModel): void {
+  store("shading-model", shadingModel);
+  set({ shadingModel });
+  stage.viewport.setShadingModel(shadingModel);
+  setShading("material");
+}
 /** 材質と、最後に使った見え方を行き来する */
 export const swapShading = () => setShading(state.shading === "material" ? lastShading : "material");
 export function setGizmo(gizmo: GizmoMode, gizmoSpace = state.gizmoSpace): void {
@@ -1170,7 +1179,7 @@ function dropAttachments(): void {
 }
 
 function viewContext(): unknown {
-  const { model, hidden, shading, motion, motionOn, physics, view } = state, { look } = stage.viewport;
+  const { model, hidden, shading, shadingModel, motion, motionOn, physics, view } = state, { look } = stage.viewport;
   if (!model) return null;
   const vec = (v: readonly number[]) => v.map((x) => Math.round(x * 100) / 100), seen = stage.viewport.visibleMaterials();
   return {
@@ -1178,7 +1187,7 @@ function viewContext(): unknown {
     visibleMaterials: seen.slice(0, 15).map(({ index, share }) => ({ index, name: model.materials[index].name, share: Math.round(share * 100) / 100 })),
     ...(seen.length > 15 ? { otherVisibleMaterials: seen.length - 15 } : {}),
     ...(hidden.materials.size > 0 ? { hiddenByUser: [...hidden.materials].slice(0, 30).map((index) => ({ index, name: model.materials[index].name })) } : {}),
-    ...(shading === "material" ? {} : { shading }),
+    ...(shading === "material" ? { shadingModel } : { shading }),
     pose: motion && motionOn ? `モーション「${motion.name}」の ${stage.time.toFixed(1)}秒` : physics ? "初期姿勢（物理は動作中）" : "初期姿勢",
   };
 }
@@ -1334,7 +1343,7 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     }
     case "screenshot": {
       needModel();
-      const blob = await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view });
+      const blob = await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel });
       return toBase64(blob);
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);

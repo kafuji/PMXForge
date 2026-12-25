@@ -2,7 +2,7 @@ import { collectionLabels, getCollection, isMirrorTarget, itemFields, itemName, 
 import type { Change, Field, PmxBone, PmxDisplayFrame, PmxModel, PmxMorph } from "@pmxforge/core";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { attempt, edit, editSelection, endEdit, reveal, setSelection, useEditor } from "../editor.ts";
+import { attempt, edit, editSelection, endEdit, reveal, setSelection, setShadingModel, useEditor } from "../editor.ts";
 import type { EditTarget, Selection } from "../editor.ts";
 import { copyItems, pasteFields } from "../csv.ts";
 import { gradientCommands, renamed } from "../tools.ts";
@@ -59,6 +59,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
           {target === "materials" && name === "テクスチャ"
             ? entries.map(([key, field]) => key === "toon" ? <ToonField key={key} model={model} items={items} change={change} /> : <FieldRow key={key} {...{ model, target, indices, items, path: key, field, change }} />)
             : entries.map(([key, field]) => <FieldRow key={key} {...{ model, target, indices, items, path: key, field, change }} />)}
+          {(name === "質感" ? items.some((x) => x.surface) : name === "発光・合成" && items.some((x) => x.emission || x.blend)) && <ShadingNote />}
         </Section>
       ))}
       {single && target === "bones" && <BoneExtras model={model} item={single as unknown as PmxBone} commit={commit} end={endEdit} />}
@@ -68,6 +69,12 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
       {single && target === "morphs" && <p className="note pad">種類: {morphTypeName(single.type as number)}</p>}
     </aside>
   );
+}
+
+/** MMD の表示では、指定しても見た目が変わらないことを知らせる */
+function ShadingNote() {
+  const mmd = useEditor((s) => s.shadingModel === "mmd");
+  return mmd && <div className="shading-note"><p className="note">MMD の表示では見えません。</p><button type="button" onClick={() => setShadingModel("revivr")}>RevivR の表示にする</button></div>;
 }
 
 /** 元になる指定がなく、変えても意味のない項目か */

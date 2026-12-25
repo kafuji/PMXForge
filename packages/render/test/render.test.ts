@@ -12,7 +12,7 @@ import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
 import { dotnetRandom } from "../src/surface-pattern.ts";
-import { SurfaceSlot, discContrast, fillSurface, irisFrames, metresPerUv, surfaceFlow, surfaceLook, surfaceRoughness } from "../src/surface.ts";
+import { SurfaceSlot, discContrast, emissionOf, fillSurface, irisFrames, metresPerUv, surfaceFlow, surfaceLook, surfaceRoughness } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
 import type { TransformKind } from "../src/types.ts";
@@ -230,4 +230,12 @@ test("材質タイプの質感: 横長の毛束は向きを変え、UVの継ぎ�
   near([0, 1, 2].map((k) => Math.abs(tangents[k])), [1, 0, 0]);
   near([0, 1, 2].map((k) => Math.abs(tangents[12 + k])), [0, 1, 0]);
   assert.equal(surfaceFlow({ ...model, materials: [{ ...typed("hair", 0), indexCount: 6 }] } as unknown as PmxModel), null);
+});
+
+test("発光: メタ情報の指定を先に見て、なければ反射強度が100を超える材質を光らせる", () => {
+  const m = { emission: false, emissionColor: [1, 0.5, 0] as const, emissionIntensity: 2, specular: [0.5, 0, 0] as const, specularPower: 110 };
+  assert.deepEqual(emissionOf({ ...m, emission: true }), [2, 1, 0]);
+  assert.deepEqual(emissionOf(m), [1.25, 0, 0]);
+  assert.deepEqual(emissionOf({ ...m, specular: [0, 0, 0] }), [2.5, 2.5, 2.5]);
+  assert.deepEqual(emissionOf({ ...m, specularPower: 100 }), [0, 0, 0]);
 });

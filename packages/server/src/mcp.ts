@@ -194,10 +194,11 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   });
 
   server.registerTool("screenshot", {
-    description: "現在のモデルの表示を画像で返す。見た目の変更を確かめるのに使う。view を省くと人間が見ている向き。",
+    description: "現在のモデルの表示を画像で返す。見た目の変更を確かめるのに使う。view を省くと人間が見ている向き、shadingModel を省くと人間が見ている式で描く。材質タイプ・発光・合成は revivr でだけ見た目に出る。",
     inputSchema: {
       view: z.enum(["front", "back", "left", "right", "top", "bottom", "three-quarter"]).optional(),
       width: z.number().int().min(64).max(2048).default(768), height: z.number().int().min(64).max(2048).default(768),
+      shadingModel: z.enum(["mmd", "revivr"]).optional().describe("mmd はMMDでの見え方、revivr はRevivRに近い見え方"),
     },
     annotations: { readOnlyHint: true },
   }, async (args, extra) => {

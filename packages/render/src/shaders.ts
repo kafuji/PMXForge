@@ -1,4 +1,4 @@
-import { surfaceHeader, surfaceShader } from "./surface-shader.ts";
+import { revivrLight, surfaceHeader, surfaceShader } from "./surface-shader.ts";
 import type { Shading } from "./types.ts";
 
 /** 材質1つ分の値。uniform vec4 m[11] の並び。質感の値は surface.ts の SurfaceSlot */
@@ -188,13 +188,14 @@ in vec3 vEye;
 in vec2 vSphere;
 in vec3 vViewNormal;
 in vec3 vViewEye;
-uniform bool surfaces; // 材質タイプの質感、発光、加算を出すか
+uniform bool revivr; // RevivR の式で、質感、発光、加算も描くか
 uniform vec3 emission; // 発光の色×強さ。リニアの色
 uniform bool additive; // 光として足すか
 out vec4 result;
 
 vec4 baseColor() {
-  vec4 color = clamp(vec4(ambient.rgb + diffuse.rgb * lightColor, diffuse.a), 0.0, 1.0);
+  // 光の色で材質の色が変わるのは MMD の式だけ。ほかは、MMD の初めの光での色を使う
+  vec4 color = clamp(vec4(ambient.rgb + diffuse.rgb * (revivr || shading != 0 ? vec3(154.0 / 255.0) : lightColor), diffuse.a), 0.0, 1.0);
   if (hasTexture) {
     vec4 t = texture(map, vUv);
     t.rgb = mix(vec3(1.0), t.rgb * textureTint.rgb + textureAdd.rgb, clamp(textureTint.a + textureAdd.a, 0.0, 1.0));
@@ -211,7 +212,7 @@ vec3 facingNormal() {
   return vec3(dot(n, x), dot(n, cross(z, x)), dot(n, z));
 }
 
-/** 確認用の表示。材質の色や光の設定には左右されない */
+/** 確認用の表示。光の設定には左右されない */
 vec4 inspect() {
   vec4 base = baseColor();
   float cover = hasTexture ? texture(map, vUv).a : 1.0;
@@ -237,6 +238,7 @@ vec4 inspect() {
   return vec4(vec3(0.15, 0.155, 0.17) + key * vec3(0.62, 0.61, 0.59) + fill * vec3(0.12, 0.14, 0.17) + shine * 0.12, 1.0);
 }
 
+/** MMD の式。光の色は、材質の色に掛けてから環境色に足し、1 で止める */
 vec4 material(vec3 n, vec3 eye) {
   float light = dot(n, -lightDirection);
   vec4 color = baseColor();
@@ -260,9 +262,7 @@ ${surfaceShader}
 void main() {
   vec3 n = normalize(vNormal);
   vec3 eye = normalize(vEye);
-  bool hinted = surfaces && shading == 0;
-  vec4 color = shading != 0 ? inspect() : hinted && surfaceKind != 0 ? typedSurface(gl_FrontFacing ? n : -n, eye) : material(n, eye);
-  if (hinted && surfaceKind == 0 && emission != vec3(0.0)) color.rgb = toSrgb(toLinear(color.rgb) + toLinear(baseColor().rgb) * emission);
+  vec4 color = shading != 0 ? inspect() : !revivr ? material(n, eye) : surfaceKind == 0 ? plainSurface(n) : typedSurface(gl_FrontFacing ? n : -n, eye);
   if (color.a < 0.004) discard;
   float mark = highlight * highlightGain;
   if (mark > 0.0) {
@@ -271,7 +271,7 @@ void main() {
     color.a = mix(color.a, 1.0, mark * 0.4);
   }
   // 足す光は、透け具合を掛けてから画面の明るさに収める
-  if (hinted && additive) color.rgb = toSrgb(toLinear(color.rgb) * color.a);
+  if (additive) color.rgb = toSrgb(toLinear(color.rgb) * color.a);
   result = vec4(clamp(color.rgb, 0.0, 1.0), color.a);
 }`;
 
@@ -285,7 +285,10 @@ export const edgeVertex = skinning + /* glsl */`
 uniform vec4 m[11];
 const float thickness = 0.0042;
 const float tanHalfFov = 0.2217; // 25度
+in vec2 uv;
+out vec2 vUv;
 void main() {
+  vUv = uv;
   vec3 p, n;
   skin(p, n);
   float depth = (projectionMatrix * modelViewMatrix * vec4(p, 1.0)).w;
@@ -294,13 +297,16 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
-export const edgeFragment = /* glsl */`
-precision highp float;
-uniform vec4 m[11];
+/** MMD では輪郭色のまま。RevivR では光の明るさを掛け、材質が透けていれば輪郭も透かす */
+export const edgeFragment = materialHeader + revivrLight + /* glsl */`
+uniform bool revivr;
+in vec2 vUv;
 out vec4 result;
 void main() {
-  if (m[3].a < 0.004) discard;
-  result = clamp(m[3], 0.0, 1.0);
+  vec4 color = clamp(m[3], 0.0, 1.0);
+  if (revivr) color = vec4(toSrgb(toLinear(color.rgb) * softened(keyLight + skyLight)), color.a * diffuse.a * (hasTexture ? texture(map, vUv).a : 1.0));
+  if (color.a < 0.004) discard;
+  result = clamp(color, 0.0, 1.0);
 }`;
 
 export const pickVertex = skinning + /* glsl */`

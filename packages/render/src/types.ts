@@ -39,10 +39,11 @@ export interface TextureSource {
   load(path: string): Promise<ImageBitmap | null>;
 }
 
-/** surfaces は、メタ情報の質感・発光・合成（材質の表示のときだけ効く） */
-export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals" | "surfaces";
+export type Overlay = "bones" | "rigidBodies" | "joints" | "grid" | "wireframe" | "normals";
+/** 材質の表示で使う計算式。mmd はPMXに書かれた値だけで、revivr はメタ情報の質感・発光・合成も含めて描く */
+export type ShadingModel = "mmd" | "revivr";
 /**
- * モデルの面の見せ方。material は MMD に近い本来の表示で、ほかは確認用。
+ * モデルの面の見せ方。material は本来の表示（ShadingModel の式で描く）で、ほかは確認用。
  * texture 光や輪郭のない色だけ、solid 灰色の粘土、normals 法線の向きの色、zebra 映り込みの縞、facing 面の表と裏、xray 透ける面、wireframe 透ける辺
  */
 export type Shading = "material" | "texture" | "solid" | "normals" | "zebra" | "facing" | "xray" | "wireframe";
@@ -108,6 +109,8 @@ export interface ScreenshotOptions {
   view?: string;
   /** 補助表示と確認用の見え方を、画面のとおりに入れる。省略時は本来の材質だけ */
   overlays?: boolean;
+  /** 省略時は画面と同じ式 */
+  shadingModel?: ShadingModel;
   /** 指した所の印と番号を入れる */
   marks?: boolean;
   background?: "theme" | "transparent";
