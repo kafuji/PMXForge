@@ -91,7 +91,7 @@ export const agentInfo = ({ id, label, sendsTo, command, setup }: Agent): AgentI
 /** 「AI」の欄から使わせる道具。モデルを開くことと保存は、人間が画面で決める */
 export const panelTools: ReadonlySet<string> = new Set([
   "get_state", "query_items", "get_schema", "list_tools", "run_tool", "propose_edit", "run_script", "view_texture", "view_attachments", "wait_for_decision", "undo_last_ai_edit",
-  "validate_model", "select_items", "screenshot", "test_physics",
+  "validate_model", "select_items", "screenshot", "test_physics", "list_skills", "read_skill",
 ]);
 /** 編集画面の道具を出すMCPサーバーの起動のしかた。保存など、人間が画面で決めるものは入らない（--panel）。 */
 export const panelMcp = () => ({

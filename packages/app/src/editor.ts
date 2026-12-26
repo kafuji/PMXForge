@@ -15,7 +15,7 @@ import {
 } from "./server.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
-import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
+import type { AgentInfo, ModelSource, ServerInfo, Skill, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
 import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
@@ -73,6 +73,8 @@ export interface PluginEntry {
   readonly error: string | null;
   readonly on: boolean;
 }
+/** AIへの手順書。標準のものは、いつもオン */
+export interface SkillEntry extends Skill { readonly on: boolean }
 /** 開いている道具。どちらも id */
 export interface OpenTool { readonly plugin: string; readonly tool: string }
 /** 道具の結果の試し。適用するまでは、3Dビューに見せるだけ */
@@ -142,6 +144,9 @@ export interface EditorState {
   readonly motion: { readonly name: string; readonly duration: number } | null;
   readonly morphWeights: Readonly<Record<string, number>>;
   readonly plugins: readonly PluginEntry[];
+  readonly skills: readonly SkillEntry[];
+  /** 中身を見せているスキルの名前 */
+  readonly shownSkill: string | null;
   readonly tool: OpenTool | null;
   readonly trial: Trial | null;
   readonly proposal: Proposal | null;
@@ -191,7 +196,7 @@ export interface EditorState {
 export interface LightSheet { readonly shots: readonly (LightPreset & { readonly url: string })[]; readonly image: Blob; readonly shadingModel: ShadingModel }
 /** 知らせに付けるボタン */
 export interface ToastAction { readonly label: string; readonly run: () => void }
-export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins";
+export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins" | "skills";
 export const uiScales: readonly number[] = [70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200];
 export const textSizes: readonly number[] = [10, 11, 12, 13, 14, 15, 16];
 export const rowHeightFor = (textSize: number) => Math.round(20 * textSize / 12);
@@ -212,7 +217,7 @@ let state: EditorState = {
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
-  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], tool: null, trial: null,
+  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, loading: null, toast: null, update: null, about: false,
   clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
@@ -656,6 +661,8 @@ function showSelection(): void {
   stage.viewport.setSelection(chosen);
 }
 export const setPlugins = (plugins: readonly PluginEntry[]) => set({ plugins });
+export const setSkills = (skills: readonly SkillEntry[]) => set({ skills });
+export const showSkill = (shownSkill: string | null) => set({ shownSkill });
 export function openTool(tool: OpenTool | null): void { commitInput(); set({ tool }); if (!tool) setTrial(null); }
 export function setTrial(trial: Trial | null): void {
   if (trial === state.trial) return;
@@ -1376,13 +1383,14 @@ export function answerPermission(allow: boolean): void {
 }
 
 /** 外部のAIが待ち受けていれば渡し、いなければ選んだエージェントを動かす。 */
-export async function askAi(text: string): Promise<void> {
+/** shown は、会話の欄に出す文。スキルの本文のように長いものを、出さずに送るときに使う */
+export async function askAi(text: string, shown = text): Promise<void> {
   const { summary, selection } = selectionContext(), { without, marks, shots, looking, model } = state;
   const request: Request = {
     id: String(++serial), text, selection: without.selection ? undefined : selection, view: without.view ? undefined : viewContext(), marks, shots: shots.map((s) => s.blob),
   };
   addChat({
-    from: "user", text, images: shots.map((s) => s.url),
+    from: "user", text: shown, images: shots.map((s) => s.url),
     context: [without.selection ? "" : summary, without.view ? "" : looking, ...marks.map((m) => `${markSign(m.number)} ${describeMark(model!, m.mark).label}`)].filter(Boolean).join("、"),
   });
   // 画像のURLは、会話の欄で使い続ける
@@ -1427,7 +1435,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
