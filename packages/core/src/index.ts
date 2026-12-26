@@ -23,4 +23,6 @@ export type { CsvContent, CsvFields, CsvPlan, CsvTarget } from "./csv.ts";
 export { checkSelection, cloneModel, defaultParams, fillParams, freshSidePairs, missingSelection, openDraft, pluginApi, pluginInfo, readPlugin, readPluginInfo, runTool } from "./plugin.ts";
 export type { Param, ParamValue, ParamValues, Plugin, PluginInfo, Tool, ToolContext, ToolInfo, ToolNote, ToolRun, ToolSelection } from "./plugin.ts";
 export { setWeights, splitWeight, weightsOf } from "./weights.ts";
+export { canConvert, convertModel } from "./convert/index.ts";
+export type { Converted } from "./convert/index.ts";
 export { builtinPlugin, jointsBetween, physicsForBones, tailOf } from "./builtin/index.ts";
