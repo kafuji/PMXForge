@@ -28,6 +28,9 @@ export async function serve(port: number | undefined, onExit: () => void): Promi
 
 /** デスクトップアプリ用。画面とサーバーの版を揃えるため、動いているサーバーは使わず、必ず自分で動かす。 */
 export async function serveApp(onStop: () => void): Promise<RunningServer> {
+  // 前回の番号を使えたら、そこで動いているサーバーはない
+  const first = await startAt(undefined, { onStop });
+  if (first) return first;
   const running = await findRunning();
   if (running && !running.status.editorConnected) {
     await requestJson(running.session, "POST", "/api/stop", {}, { timeoutMs: 5000 }).catch(() => {});

@@ -250,6 +250,9 @@ export function attempt(run: () => void | Promise<void>): void {
 
 // ---- 起動 ----
 
+let stageStarted: () => void;
+/** 3Dビューができると解決する */
+const stageReady = new Promise<void>((done) => { stageStarted = done; });
 export function startStage(container: HTMLElement): () => void {
   stage = new Stage(container);
   stage.setPhysicsSettings(state.physicsSettings);
@@ -277,16 +280,20 @@ export function startStage(container: HTMLElement): () => void {
   v.setShadows(state.shadows);
   v.onLight = onLight;
   for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
+  stageStarted();
   return () => v.dispose();
 }
 
 export function startConnection(initial: string | null): void {
   if (!serverAvailable) return;
-  connect(handleRemote, (connection) => set({ connection }));
-  attempt(findAi);
+  // AIからの依頼は、3Dビューができてから受ける
+  void stageReady.then(() => connect(handleRemote, (connection) => set({ connection })));
+  const ahead = initial && /\.pmx$/i.test(initial) ? readFile(initial) : undefined;
+  // 失敗は、openPath が受け取って知らせる
+  ahead?.catch(() => {});
   attempt(async () => {
     const restored = await offerRecovery().catch((e) => { report(e); return null; });
-    if (initial && initial !== restored) await openPath(initial);
+    if (initial && initial !== restored) await openPath(initial, ahead);
     desktop?.onOpen((path) => attempt(() => openPath(path)));
   });
   if (!desktop) return;
@@ -319,11 +326,12 @@ export const recentFiles = () => stored<string[]>("recent", [], allText);
 const forget = (path: string) => store("recent", recentFiles().filter((p) => p !== path));
 const remember = (path: string) => store("recent", [path, ...recentFiles().filter((p) => p !== path)].slice(0, 12));
 
-export async function openPath(path: string): Promise<void> {
+/** ahead: 先に読み始めておいた中身 */
+export async function openPath(path: string, ahead?: ReturnType<typeof readFile>): Promise<void> {
   if (/\.pmd$/i.test(path)) throw new Error("PMDには対応していません。PMX Editor などでPMXに変換してください");
   if (/\.vmd$/i.test(path)) { loadMotion((await readFile(path)).bytes, fileName(path)); return; }
   const opened = await loadModel(fileName(path), async () => {
-    const { bytes, mtime } = await readFile(path).catch((e) => {
+    const { bytes, mtime } = await (ahead ?? readFile(path)).catch((e) => {
       if (!(e instanceof ApiError) || e.code !== "not-found" || !recentFiles().includes(path)) throw e;
       forget(path);
       throw new Error(`${e.message}\n「最近使ったモデル」から外しました`);
@@ -379,6 +387,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     const plain = restored?.saved ? parse(name, restored.saved) : restored ? { ...opened, materials: [] } : opened, onDisk = withMeta(markMaterials(plain));
     const model = restored ? recallMaterials(onDisk, opened, restored.note) : onDisk, saved = restored && !restored.saved ? model : onDisk;
     await saving;
+    await stageReady;
     // 読んでいる間に編集されていたら、もう一度尋ねる
     if (doc?.model !== before && !await mayDiscard()) return false;
     if (id !== opening) return false;
