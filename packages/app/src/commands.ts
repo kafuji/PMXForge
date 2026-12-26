@@ -3,7 +3,7 @@ import { builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemNam
 import type { Collection, Command as Edit } from "@pmxforge/core";
 import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKind, ViewName } from "@pmxforge/render";
 import {
-  attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setCsvDialog, setDialog, setGizmo,
+  attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setBlenderOpen, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
   compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
@@ -254,6 +254,7 @@ export const commands: readonly Command[] = [
   { id: "texture.watch", label: "テクスチャの更新を監視", icon: "eye", enabled: () => getState().source?.watch != null, checked: () => getState().watching, run: () => setWatching(!getState().watching) },
   { id: "view.clip", label: "描く範囲（クリップ）…", icon: "view", enabled: has, run: () => setPreferences("view") },
   { id: "view.background", label: "背景の色…", icon: "view", run: () => setPreferences("view") },
+  { id: "app.blender", label: "Blenderとつなぐ…", icon: "properties", run: () => setBlenderOpen(true) },
   { id: "app.preferences", label: "環境設定", icon: "properties", keys: ["ctrl+,"], checked: () => getState().preferences !== null, run: () => setPreferences(getState().preferences ? null : "last") },
   { id: "app.skills", label: "AIのスキルを管理…", icon: "spark", run: () => setPreferences("skills") },
   { id: "app.plugins", label: "プラグインを管理…", icon: "properties", run: () => setPreferences("plugins") },

@@ -96,9 +96,29 @@ PMX Editor と同じ CSV を使うので、片方でコピーして、もう片�
    - c. 空欄の項目は、今の値のままです。
 3. やり取りできないもの: 頂点、面、ソフトボディ、モデル情報（名前とコメントは、文字としてコピーしてください）
 
+## Blender とつなぐ
+
+Blender でメッシュを編集すると、開いているモデルにすぐ反映します。Blender 4.2 以降と、[mmd_tools](https://extensions.blender.org/add-ons/mmd-tools/) を使います。
+
+1. 準備（1回だけ）
+   - a. 「ファイル」→「Blenderとつなぐ…」の「アドオンを保存」で、zip ファイルを保存します。
+   - b. Blender の「編集」→「プリファレンス」→「アドオン」を開き、右上の「∨」→「ディスクからインストール」で、その zip を選びます。
+2. 使い方
+   - a. PMX Forge と Blender で、同じモデルを開きます。Blender では mmd_tools で取り込みます。取り込みの倍率を 0.08 から変えているときは、アドオンの設定も同じ値にします。
+   - b. 編集するメッシュを選びます。アーマチュアを選ぶと、その下のメッシュ全部をつなぎます。
+   - c. 3Dビューのサイドバー（`N`）の「MMD」タブで、「PMX Forge とつなぐ」を押します。
+3. 受け取るもの: 頂点、面、UV、ウェイト、シェイプキー（頂点モーフ）の、つないだ後に変わった分だけです。つなぐ前からある違いは、そのままにします。PMX Forge で済ませた材質、ボーン、剛体、ジョイント、表示枠の設定は残ります。
+4. 知っておくこと
+   - a. 続けて届いた編集は、PMX Forge の履歴では1つにまとまります。細かく戻すときは、Blender で元に戻してください。PMX Forge で元に戻しても、Blender で次に編集すると、そのメッシュは Blender の今の形にそろいます。
+   - b. ミラーなどのモディファイアがあるメッシュは、かけた後の形を送ります。このときシェイプキーの変更は届かず、ポーズやシェイプキーの値を初期に戻すまで待ちます。
+   - c. 面を別のオブジェクトに分けると、分けた方は PMX Forge から消えます。残したいときは、分けた方もつなぎ、「新しい頂点と面として加える」を押します。
+   - d. 新しいシェイプキー、ボーン、材質の見た目は届きません。新しい材質は、初期設定のまま加わります。
+   - e. ソフトボディのあるモデル（PMX 2.1）では、頂点の数を変える編集を受け取れません。
+5. 通信は、このPCの中だけで行います。.blend ファイルには何も書き込みません。
+
 ## まだできないこと
 
-1. 画面での、形の編集（頂点、面、ウェイト、UV）。頂点モーフとUVモーフは、強さを変えて見ることと、名前や並び順の変更、複製、削除だけできます。今後も、画面には加えない方針です。AI に頼めば、形も変えられます。
+1. 画面での、形の編集（頂点、面、ウェイト、UV）。頂点モーフとUVモーフは、強さを変えて見ることと、名前や並び順の変更、複製、削除だけできます。今後も、画面には加えない方針です。Blender とつないで編集するか、AI に頼めば、形も変えられます。
 2. 材質を新しく作って、面を割り当てること。結合、並べ替え、削除はできます。
 3. ソフトボディの編集。モデルに入っていれば、そのまま残します。
 4. PMD ファイル。PMX Editor などで PMX に変えてから開いてください。
@@ -200,7 +220,8 @@ AI がモデルの編集以外にできることは、頼む相手によって�
 
 1. PMX Forge: [MIT](LICENSE)
 2. サンプルモデル（`samples/`）: [CC0 1.0](samples/README.md)
-3. 使っているソフトウェア: アプリに入っている `THIRD_PARTY_NOTICES.txt` に一覧があります。
+3. Blender のアドオン（`blender/pmxforge_bridge/`）: [GPL-3.0-or-later](blender/pmxforge_bridge/LICENSE)。PMX Forge とは別のプログラムで、通信でだけつながります。
+4. 使っているソフトウェア: アプリに入っている `THIRD_PARTY_NOTICES.txt` に一覧があります。
 
 PMX Forge は個人が作っているもので、MikuMikuDance と PMX Editor の作者とは関係ありません。
 
@@ -213,6 +234,7 @@ It is a pure setup tool. The window has no geometry editing (vertices and faces)
 1. Requirements: Windows 10 or 11, 64-bit. The AI panel also needs one agent, installed and signed in: [Claude Code](https://claude.com/claude-code), [Codex CLI](https://developers.openai.com/codex/cli), [Antigravity CLI](https://antigravity.google), or another agent that speaks ACP. Everything else works without it.
 2. Install: download the installer from [Releases](https://github.com/kafuji/PMXForge/releases). The app is not code-signed yet, so Windows SmartScreen warns you: choose "More info", then "Run anyway". Later versions install automatically.
 3. PMX Editor: copy and paste between the two apps, or exchange CSV files. This covers materials, bones, rigid bodies, joints, morphs and display frames, not vertices or faces.
-4. Privacy: when you use the AI panel, your request, the parts of the model the AI reads, the file path and rendered images go to the service behind the agent you chose (Anthropic, OpenAI, Google and so on). Otherwise the app only contacts GitHub to check for updates.
-5. Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
-6. Licence: [MIT](LICENSE). The sample model is CC0.
+4. Blender: "File" → "Blenderとつなぐ…" saves an add-on (Blender 4.2 or later, with mmd_tools) that sends mesh edits to the open model as you make them. Your materials, bones and physics settings stay as they are.
+5. Privacy: when you use the AI panel, your request, the parts of the model the AI reads, the file path and rendered images go to the service behind the agent you chose (Anthropic, OpenAI, Google and so on). Otherwise the app only contacts GitHub to check for updates.
+6. Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
+7. Licence: [MIT](LICENSE). The sample model is CC0. The Blender add-on is GPL-3.0-or-later.

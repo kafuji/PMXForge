@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+id = "pmxforge_bridge"
+version = "1.0.0"
+name = "PMX Forge Bridge"
+tagline = "Sends mesh edits to PMX Forge as you make them"
+maintainer = "kafuji"
+type = "add-on"
+website = "https://github.com/kafuji/PMXForge"
+tags = ["Import-Export", "Mesh"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+network = "Send mesh edits to PMX Forge on this computer (127.0.0.1 only)"
+files = "Read ~/.pmxforge/session.json to find PMX Forge"

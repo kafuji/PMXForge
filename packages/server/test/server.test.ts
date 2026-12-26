@@ -254,6 +254,22 @@ test("画面への中継: 往復、エラー、取り消し、画面の交代", 
   next.close();
 });
 
+test("Blenderの形: 番号を付けて画面に渡し、済んだら消す", async () => {
+  assert.equal((await call("POST", "/api/bridge", {}, "形")).json.code, "no-editor");
+  const ws = await openSocket(), bytes = Buffer.from([1, 2, 3, 0, 255]);
+  let id = "";
+  ws.on("message", async (data) => {
+    const m = JSON.parse(String(data));
+    id = m.params.id;
+    const got = await call("GET", `/api/bridge?id=${id}`);
+    ws.send(JSON.stringify({ id: m.id, result: { state: got.body.equals(bytes) ? "ok" : "違う" } }));
+  });
+  assert.deepEqual((await call("POST", "/api/bridge", {}, bytes)).json, { state: "ok" });
+  assert.equal((await call("GET", `/api/bridge?id=${id}`)).status, 404);
+  assert.equal((await call("POST", "/api/bridge", { "x-editor-token": "x" }, bytes)).status, 401);
+  ws.close();
+});
+
 test("使えないポートでは、指定がなければ空いている番号で始める", async () => {
   const busy = createServer((_, res) => { res.writeHead(404).end(); }).listen(0, "127.0.0.1");
   await new Promise((ok) => busy.once("listening", ok));

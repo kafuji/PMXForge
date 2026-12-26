@@ -1,7 +1,7 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
   MetaError, PmxFormatError, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
-  builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
+  bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
 import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
@@ -11,8 +11,10 @@ import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, answerAssistant, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
+  ApiError, answerAssistant, api, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
 } from "./server.ts";
+import { BridgeReceiver } from "./bridge.ts";
+import type { BridgeStatus } from "./bridge.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
 import type { AgentInfo, Converted, ModelSource, ServerInfo, Skill, UpdateState } from "./server.ts";
@@ -192,6 +194,9 @@ export interface EditorState {
   readonly about: boolean;
   /** 項目を選んでコピーする画面。all: 初めから、選んだものではなくすべてを対象にする */
   readonly csvDialog: { readonly all: boolean } | null;
+  /** つながっているBlender。null なら、つながっていない */
+  readonly blender: BridgeStatus | null;
+  readonly blenderOpen: boolean;
   readonly theme: "dark" | "light";
   /** 3Dビューの背景の色（#rrggbb）。空なら明るさの設定に合わせる */
   readonly background: string;
@@ -226,7 +231,7 @@ let state: EditorState = {
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
-  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, loading: null, toast: null, update: null, about: false,
+  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
   clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
 const listeners = new Set<() => void>();
@@ -454,6 +459,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     doc = new PmxDocument(model, restored || notes ? null : model);
     meta = { base: saved, text, file: text, saved };
     doc.subscribe(onDocumentChange);
+    receiver.reset();
     set({
       model, source, dirty: doc.dirty, revision: state.revision + 1, selection: null, textures: [], hidden: nothingHidden, playing: false,
       morphWeights: {}, report: null, missing: [], dialog: null, loading: null,
@@ -541,6 +547,12 @@ function download(name: string, content: BlobPart): void {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+/** 配布物に入れてある、Blenderのアドオンを書き出す（tools/build.mjs が作る） */
+export async function saveAddon(): Promise<void> {
+  const file = "pmxforge_bridge.zip", got = await fetch(`/${file}`);
+  if (!got.ok || got.headers.get("content-type")?.includes("html")) throw new Error("アドオンが見つかりません。npm run build で作ってください");
+  download(file, await got.arrayBuffer());
 }
 async function saveNow(path: string | undefined, existing: "ask" | "overwrite" | "refuse"): Promise<string | null> {
   const { source } = state, now = doc;
@@ -1195,6 +1207,7 @@ export function setDialog(dialog: EditorState["dialog"]): void {
     await (dialog === "openReference" ? openReference(path) : openPath(path));
   });
 }
+export const setBlenderOpen = (blenderOpen: boolean) => set({ blenderOpen });
 export const setCsvDialog = (csvDialog: EditorState["csvDialog"]) => set({ csvDialog });
 export function setAutoApply(autoApply: boolean): void { store("auto-apply", autoApply); set({ autoApply }); }
 /** テクスチャを読み直す。paths を省くと、すべて。 */
@@ -1539,6 +1552,11 @@ const wait = <T,>(timeoutMs: number, signal: AbortSignal, fallback: T, start: (d
     cancel = start(finish);
   });
 
+const receiver = new BridgeReceiver();
+/** Blenderからの合図（3秒ごと）が、これだけ途絶えたら切れたとみなす */
+const blenderSilentMs = 10_000;
+let blenderTimer: ReturnType<typeof setTimeout> | undefined;
+
 export const needReference = () => state.reference ?? (() => { throw new Error("お手本モデルが開かれていません。人間に、「ビュー」→「お手本モデルを開く…」で開いてもらってください"); })();
 export const needModel = () => state.model ?? (() => { throw new Error("モデルが開かれていません"); })();
 
@@ -1555,6 +1573,16 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "save": {
       const path = await save(p.path, "refuse"), base = state.source?.base?.path;
       return { path, ...(path && base && folderOf(base) !== folderOf(path) ? { note: "テクスチャはコピーしていません。新しいフォルダーで使うには、同じ配置でコピーが必要です" } : {}) };
+    }
+    case "bridge": {
+      const bytes = await (await api(`bridge?id=${encodeURIComponent(p.id)}`)).arrayBuffer();
+      // 変形の途中に割り込むと、取り消したときにBlenderの編集まで消える
+      const before = state.transform ? null : state.model, { reply, status, model } = receiver.receive(bytes, before);
+      if (model && before) apply([bridgeCommand(before, model)], "Blenderの編集を反映", "blender");
+      if (JSON.stringify(status) !== JSON.stringify(state.blender)) set({ blender: status });
+      clearTimeout(blenderTimer);
+      if (status) blenderTimer = setTimeout(() => set({ blender: null }), blenderSilentMs);
+      return state.transform ? { ...reply, state: "wait", message: "PMX Forge で変形しています。終わると反映します" } : reply;
     }
     case "query": return queryItems(p.of === "reference" ? needReference().model : needModel(), p as QueryOptions);
     case "compare": return remoteCompare();

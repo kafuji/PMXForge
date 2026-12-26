@@ -1,6 +1,6 @@
 # 構成
 
-PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は、画面では扱わず、AIのスクリプトだけができる。
+PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は、画面では扱わない。AIのスクリプトと、Blenderから届いた編集だけが変える。
 
 | パッケージ | 役割 | 依存 |
 | --- | --- | --- |
@@ -42,6 +42,12 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
     - a. `render` のシェーダーは、最初の表示に使わない式を `#ifdef` で分ける。uniform の値で分けると、使わない式まで GPU 用に翻訳される。Windows では、更新後の初回にこれが数秒かかる。
     - b. サーバー、窓、画面、モデルの読み込みは、前の段階を待たずに始める。AIの検索、プラグイン、自動更新、物理エンジンは、最初の表示のあとか、使うときに読む。
     - c. モデルがないあいだは、3Dビューを描かない。
+17. Blenderの編集（`core/src/bridge.ts`）は、届いた値で上書きせず、つないだ時からBlenderで変わった分だけを当てる。
+    - a. 対応は、材質の名前、位置、UV、法線で取る。.blend には何も書かない。残った頂点と面の順は変えない（モーフと、半透明の重なり順のため）。
+    - b. つながりが変わったかは、三角形ではなく、分ける前の面で比べる。四角形は動かすだけで分け方が変わる。
+    - c. つないだ時に合わなかった所（腕の角度が違うなど）は、頼まれるまで足さない。
+    - d. 形の正本はBlender。こちらで元に戻したら、その時のつながりを思い出し、次に届いた形との違いをまとめて当てる。
+    - e. アドオン（`blender/pmxforge_bridge/`）は GPL の別のプログラム。コードを本体と行き来させない。書式を変えたら、両方の版（`bridgeProtocol` と `PROTOCOL`）を上げる。
 
 ## 画面の言葉
 
@@ -211,6 +217,8 @@ class Viewport {
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
 | `PUT /api/texture?model=絶対パス&path=PMX内のパス` | 変換で取り出した画像を、同じ配置で書く。書き換えない・外に書かないのは `copy-textures` と同じ |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
+| `POST /api/bridge` | Blenderのアドオンからの形と、つながっているという合図（書式は `app/src/bridge.ts`）。番号を付けて画面へ中継し、画面の返事を返す |
+| `GET /api/bridge?id=` | 画面が、その番号の中身を受け取る。返事が済むと消える |
 | `/api/skills` | スキル。`GET` で `{ folder, skills }`、`POST { text, overwrite }`（`text` は SKILL.md の中身）で加え、`DELETE ?name=` で消す |
 | `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集（`noteMaterials`）は `/api/recovery/note`（`POST { text }`、`GET`）に、PMXより先に書く |
 | `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |

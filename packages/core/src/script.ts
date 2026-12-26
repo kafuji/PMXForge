@@ -232,6 +232,18 @@ export function replaceWith(from: PmxModel, draft: unknown, materials?: readonly
   return command;
 }
 
+/** Blenderのブリッジの結果。core の Bridge だけが作るので、全体を確かめ直さない（編集のたびに届くため） */
+export function bridgeCommand(from: PmxModel, to: PmxModel): Command {
+  const command: Replace = { op: "replace", from, to };
+  sealed.add(command);
+  return command;
+}
+
+/** 続けて届いた置き換えを1つにまとめる。途中のモデルを履歴に溜めないため。まとめられなければ、そのまま並べる */
+export function joinCommands(first: readonly Command[], next: readonly Command[], before: PmxModel, after: PmxModel): readonly Command[] {
+  return [first, next].every((x) => x.length === 1 && x[0].op === "replace") ? [bridgeCommand(before, after)] : [...first, ...next];
+}
+
 /** 番号の意味が同じか。数と名前の並びで見る */
 const sameOrder = (a: PmxModel, b: PmxModel): boolean => a.vertices.count === b.vertices.count && a.indices.length === b.indices.length
   && collections.every((c) => {
