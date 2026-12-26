@@ -2,7 +2,7 @@ import { collectionLabels, collections } from "@pmxforge/core";
 import { useEffect, useState } from "react";
 import { command, commandForKey, keysOf, runCommand, toolCommand, withKey } from "../commands.ts";
 import {
-  attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, setPointing, stage, undo, useEditor,
+  attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, setPointing, stage, undo, useEditor, setBlenderOpen,
 } from "../editor.ts";
 import { readCsv } from "../csv.ts";
 import { installPlugin, usableTools } from "../plugins.ts";
@@ -11,6 +11,7 @@ import { isTypingKey, keyName, showKey } from "../keys.ts";
 import { fileLabels } from "../text.ts";
 import { About } from "./about.tsx";
 import { Areas } from "./areas.tsx";
+import { BlenderDialog, describeBlender } from "./blender.tsx";
 import { IconButton } from "./controls.tsx";
 import { CsvDialog } from "./csv.tsx";
 import { FileDialog } from "./dialogs.tsx";
@@ -45,6 +46,7 @@ export function App() {
       <StatusBar />
       <FileDialog />
       <CsvDialog />
+      <BlenderDialog />
       <PieMenu />
       <CommandSearch />
       <Preferences />
@@ -67,7 +69,7 @@ function Toast() {
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ファイル", () => {
     const recent = desktop ? recentFiles().slice(0, 8) : [], labels = fileLabels(recent);
-    return ["file.open", "file.save", "file.saveAs", null, "file.importCsv", "file.exportCsv", null, "motion.open", "motion.clear", null, "texture.reload", "texture.watch", ...(getState().update?.zip ? [null, "app.shortcut"] : []),
+    return ["file.open", "file.save", "file.saveAs", null, "file.importCsv", "file.exportCsv", null, "motion.open", "motion.clear", null, "app.blender", null, "texture.reload", "texture.watch", ...(getState().update?.zip ? [null, "app.shortcut"] : []),
       ...(recent.length > 0 ? [null, ...recent.map((path, i): MenuItem => ({ label: labels[i], icon: "file", run: () => attempt(() => openPath(path)) }))] : [])];
   }],
   ["編集", () => ["edit.undo", "edit.redo", "tab.history", null, "edit.copy", "edit.copyFields", "edit.paste", "edit.pasteNew", null, "edit.rename", "edit.duplicate", "edit.delete", null, "search", null, "app.keymap", "app.preferences"]],
@@ -97,6 +99,7 @@ function TopBar() {
 }
 
 function StatusBar() {
+  const blender = useEditor((s) => s.blender);
   const model = useEditor((s) => s.model), transform = useEditor((s) => s.transform !== null), pointing = useEditor((s) => s.pointing), maximized = useEditor((s) => s.maximized !== null);
   const hints: [string, string][] = transform ? [["左クリック", "確定"], ["右クリック", "取り消し"], ["X Y Z", "軸を固定"], ["数字", "量を指定"]]
     : pointing ? [["左", "AIに伝える所を塗る"], ["Shift+左", "消す"], ["ホイール", "ブラシの大きさ"], ["右クリック", "終わる"], ["右ドラッグ", "回転"], ["Ctrl+ホイール", "拡大"]]
@@ -105,6 +108,7 @@ function StatusBar() {
     <footer className="status">
       {hints.map(([key, text]) => <span key={key}><b>{key}</b>{text}</span>)}
       <span className="spacer" />
+      {blender && <button type="button" className="blender" title={describeBlender(blender)} onClick={() => setBlenderOpen(true)}>{blender.objects.some((x) => x.problem) ? "Blender（確認が必要）" : "Blenderと接続中"}</button>}
       {model && <><span>頂点 {model.vertices.count.toLocaleString()}</span><span>面 {(model.indices.length / 3).toLocaleString()}</span>
         {collections.filter((c) => c !== "displayFrames" && c !== "textures").map((c) => <span key={c}>{collectionLabels[c]} {model[c].length.toLocaleString()}</span>)}</>}
     </footer>

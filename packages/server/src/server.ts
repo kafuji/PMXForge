@@ -117,8 +117,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     }
   };
   const relay = createRelay(() => touch());
-  /** Blenderから届いた最新の1つ。画面が受け取りに来る */
-  let bridged: Buffer = Buffer.alloc(0);
+  /** Blenderから届いた形。画面が受け取りに来るまで、番号を付けて置いておく */
+  const bridged = new Map<string, Buffer>();
 
   const sameToken = (given: string | null | undefined) => {
     if (typeof given !== "string") return false;
@@ -191,10 +191,18 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       case "GET /api/list": return sendJson(res, 200, await listDirectory(q.get("dir")));
       case "POST /api/assistant": return runAssistant(res, await readJson(req, 1 << 20));
       case "POST /api/assistant/answer": answerAssistant(await readJson(req, 1 << 16)); return sendJson(res, 200, { ok: true });
-      case "POST /api/bridge":
-        bridged = await readBody(req, 512 << 20);
-        return sendJson(res, 200, await relay.call("bridge", {}) as object);
-      case "GET /api/bridge": res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" }); res.end(bridged); return;
+      case "POST /api/bridge": {
+        const id = randomBytes(8).toString("hex");
+        bridged.set(id, await readBody(req, 512 << 20));
+        try { return sendJson(res, 200, await relay.call("bridge", { id }) as object); } finally { bridged.delete(id); }
+      }
+      case "GET /api/bridge": {
+        const bytes = bridged.get(q.get("id") ?? "");
+        if (!bytes) throw new UserError(404, "not-found", "Blenderから届いた形がありません");
+        res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+        res.end(bytes);
+        return;
+      }
       case "POST /api/agent": {
         const body: { method?: unknown; params?: unknown } = await readJson(req, 64 << 20);
         const abort = new AbortController();

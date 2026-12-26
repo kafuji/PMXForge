@@ -11,7 +11,7 @@ export type EditorMethod = (typeof editorMethods)[number];
 
 export const maxWaitMs = 10 * 60_000;
 const waitMethods: readonly string[] = ["waitProposal", "waitForRequest"];
-const slowMethods: readonly string[] = ["open", "save", "physicsTest", "runScript", "runTool"];
+const slowMethods: readonly string[] = ["open", "save", "physicsTest", "runScript", "runTool", "bridge"];
 
 export function timeoutFor(method: string, params: unknown): number {
   if (waitMethods.includes(method)) {

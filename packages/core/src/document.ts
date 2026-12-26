@@ -1,6 +1,7 @@
 import { applyCommands } from "./commands.ts";
 import type { Command } from "./commands.ts";
 import type { PmxModel } from "./model.ts";
+import { joinCommands } from "./script.ts";
 
 export type Author = "user" | "ai";
 
@@ -47,7 +48,7 @@ export class PmxDocument {
     const author = options.author ?? "user";
     const last = this.undoStack.at(-1);
     if (options.mergeKey !== undefined && options.mergeKey === this.mergeKey && last) {
-      this.undoStack[this.undoStack.length - 1] = { ...last, commands: [...last.commands, ...commands], after };
+      this.undoStack[this.undoStack.length - 1] = { ...last, commands: joinCommands(last.commands, commands, last.before, after), after };
     } else {
       this.undoStack.push({ label: options.label, author, commands, before, after });
       this.keptRedo = this.redoStack;
