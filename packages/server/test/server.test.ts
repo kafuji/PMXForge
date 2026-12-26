@@ -152,9 +152,11 @@ test("送信が途中で切れたら元のファイルを残す", async () => {
     req.write("PMX broken");
     setTimeout(() => req.destroy(new Error("cut")), 50);
   });
-  await new Promise((r) => setTimeout(r, 100));
+  // サーバーが切断に気づいて一時ファイルを消すまでの時間は、環境で変わる
+  const left = async () => (await readdir(dir)).filter((n) => n.endsWith(".tmp"));
+  for (let i = 0; i < 50 && (i === 0 || (await left()).length > 0); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await left(), []);
   assert.deepEqual(await readFile(path), one);
-  assert.ok(!(await readdir(dir)).some((n) => n.endsWith(".tmp")));
 });
 
 test("テクスチャの検索と一覧", async () => {
