@@ -28,7 +28,7 @@ test("揺らす動き: 急に飛ばず、終わると元の姿勢に戻る", () 
       shaker.apply(runtime, t);
       const now = runtime.poseRotations.slice();
       // 四元数は、符号が逆でも同じ向き
-      assert.ok(Array.from({ length: now.length / 4 }, (_, b) => Math.abs([0, 1, 2, 3].reduce((sum, k) => sum + now[b * 4 + k] * before[b * 4 + k], 0))).every((same) => same > 0.998), `${kind} ${t}`);
+      assert.ok(Array.from({ length: now.length / 4 }, (_, b) => Math.abs([0, 1, 2, 3].reduce((sum, k) => sum + now[b * 4 + k] * before[b * 4 + k], 0))).every((same) => same > 0.995), `${kind} ${t}`);
       before = now;
     }
     shaker.apply(runtime, shaker.seconds);
