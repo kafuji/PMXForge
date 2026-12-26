@@ -58,6 +58,7 @@ export class ModelView {
   private readonly hidden = new Set<number>();
   private shading: Shading = "material";
   private wireOverlay = false;
+  private revivr = false;
 
   private positionsVersion = -1;
   private uvsVersion = -1;
@@ -107,7 +108,6 @@ export class ModelView {
       resolution: { value: new THREE.Vector2(1, 1) },
       ghost: { value: new THREE.Vector3() },
       shading: { value: shadingCode.material },
-      revivr: { value: false },
       ...this.lights, ...this.shadows.uniforms, shadowLift: this.shadowLift,
     };
     this.normalMaterial = new THREE.RawShaderMaterial({
@@ -140,7 +140,7 @@ export class ModelView {
     this.shadowScene.add(this.casters);
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: floorVertex, fragmentShader: floorFragment, transparent: true, depthTest: false, depthWrite: false,
-      uniforms: { ...this.lights, ...this.shadows.uniforms, shadowLift: { value: 0 }, receivesShadow: { value: true }, revivr: this.shared.revivr, extent: { value: 1 } },
+      uniforms: { ...this.lights, ...this.shadows.uniforms, shadowLift: { value: 0 }, receivesShadow: { value: true }, extent: { value: 1 } },
     }));
     this.floor.frustumCulled = this.floor.visible = false;
     this.floor.renderOrder = -4;
@@ -265,7 +265,7 @@ export class ModelView {
 
   /** 影の画像を作り直す。描く直前に、光と式を決めてから呼ぶ。casters は灯りの順で、空なら影なし。size はモデルの大きさ */
   renderShadows(renderer: THREE.WebGLRenderer, casters: readonly Caster[], reach: Reach, size: number): void {
-    const materials = this.model?.materials ?? [], revivr = this.shared.revivr.value, shown = this.shading === "material" && this.root.visible && casters.length > 0;
+    const materials = this.model?.materials ?? [], { revivr } = this, shown = this.shading === "material" && this.root.visible && casters.length > 0;
     this.floor.visible = false;
     this.shadowLift.value = size * 0.003;
     if (!shown) { this.shadows.clear(); this.ground.clear(); return; }
@@ -282,13 +282,24 @@ export class ModelView {
   }
 
   setShadingModel(model: ShadingModel): void {
-    this.shared.revivr.value = model === "revivr";
+    const revivr = model === "revivr";
+    if (revivr === this.revivr) return;
+    this.revivr = revivr;
+    for (const material of this.formulas) this.variant(material);
     this.applyVisibility();
   }
 
+  /** 式ごとに別のシェーダーになる材質 */
+  get formulas(): THREE.RawShaderMaterial[] {
+    return [this.floor.material as THREE.RawShaderMaterial, ...this.sets.flatMap(({ main, edge }) => [main, edge])];
+  }
+  private variant(material: THREE.RawShaderMaterial): void {
+    material.defines = this.revivr ? { REVIVR: "" } : {};
+    material.needsUpdate = true;
+  }
   /** 画面での見え方に関わらず、本来の材質で描く */
   withMaterials(model: ShadingModel | undefined, draw: () => void): void {
-    const before = this.shading, shown = this.shared.revivr.value ? "revivr" : "mmd";
+    const before = this.shading, shown = this.revivr ? "revivr" : "mmd";
     this.setShading("material");
     this.setShadingModel(model ?? shown);
     try { draw(); } finally { this.setShading(before); this.setShadingModel(shown); }
@@ -475,7 +486,11 @@ export class ModelView {
   private syncMaterialCount(): void {
     const count = this.model?.materials.length ?? 0;
     while (this.sets.length > count) disposeSet(this.sets.pop()!);
-    while (this.sets.length < count) this.sets.push(this.createSet(this.sets.length));
+    while (this.sets.length < count) {
+      const set = this.createSet(this.sets.length);
+      if (this.revivr) for (const material of [set.main, set.edge]) this.variant(material);
+      this.sets.push(set);
+    }
     this.edge.material = this.sets.map((set) => set.edge);
     this.pick.material = this.sets.map((set) => set.pick);
     this.sets.forEach((set, i) => { set.values[MaterialSlot.Highlight] = this.selected.has(i) ? 1 : 0; });
@@ -497,7 +512,7 @@ export class ModelView {
       }),
       edge: new THREE.RawShaderMaterial({
         ...common, vertexShader: edgeVertex, fragmentShader: edgeFragment, side: THREE.BackSide,
-        uniforms: { bones: this.boneTexture, m, map, revivr: this.shared.revivr, ...this.lights, ...this.shadows.uniforms, shadowLift: this.shadowLift, receivesShadow },
+        uniforms: { bones: this.boneTexture, m, map, ...this.lights, ...this.shadows.uniforms, shadowLift: this.shadowLift, receivesShadow },
       }),
       pick: new THREE.RawShaderMaterial({
         ...common, transparent: false, vertexShader: pickVertex, fragmentShader: pickFragment,
@@ -542,7 +557,7 @@ export class ModelView {
 
   private applyVisibility(): void {
     const materials = this.model?.materials ?? [];
-    const wires: THREE.Material[] = [], { shading } = this, hinted = shading === "material" && this.shared.revivr.value;
+    const wires: THREE.Material[] = [], { shading } = this, hinted = shading === "material" && this.revivr;
     const solids: THREE.Material[] = [], lights: THREE.Material[] = [];
     this.wire.visible = this.wireOverlay || shading === "wireframe";
     this.sets.forEach((set, i) => {

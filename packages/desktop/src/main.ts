@@ -6,6 +6,7 @@ import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, screen, session
 import type { Rectangle } from "electron";
 import { appId, appName as name, repository } from "@pmxforge/core";
 import { clearRecovery, editorUrl, home, pluginFolder, serveApp, skillFolder } from "@pmxforge/server";
+import type { RunningServer } from "@pmxforge/server";
 import { startUpdater } from "./updater.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -44,10 +45,9 @@ function openInWindow(path: string | null): void {
   win?.focus();
 }
 
-async function start(): Promise<void> {
-  // 裏のサーバーを止める依頼（stop コマンド）が来たら、確認済みなのでそのまま終える
-  const server = await serveApp(() => app.exit());
-  const origin = `http://127.0.0.1:${server.port}`;
+/** serving は、窓を作れるようになる前から始めておいたサーバー */
+async function start(serving: Promise<RunningServer>): Promise<void> {
+  let origin: string | null = null;
   const state = readState();
   let theme: Theme = state.theme === "light" ? "light" : "dark", dirty = false, edited = false;
   // 画面全体の拡大率と、上の帯の高さ。最初の表示から前回の大きさにする
@@ -65,11 +65,16 @@ async function start(): Promise<void> {
       preload: join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, zoomFactor: scale,
       // ほかの窓に隠れていても、AIの作業と物理テストを止めない
       backgroundThrottling: false,
+      // 画面のコードの下ごしらえを、2回目の起動から使い回す（既定では、短い間に何度か開くまで残さない）
+      v8CacheOptions: "bypassHeatCheck",
     },
   });
   const w = win, page = w.webContents;
+  // 前回最大化していたら、初めからその大きさで中身を用意するために、先に出す
   if (state.maximized) w.maximize();
-  w.once("ready-to-show", () => w.show());
+  // 先に窓だけを出すと、中身の用意が0.1秒ほど遅れる。中身を待つが、PCの起動直後などで長くかかるときは、窓だけを先に出す
+  const show = () => { clearTimeout(late); w.off("ready-to-show", show); if (!w.isDestroyed()) w.show(); }, late = setTimeout(show, 700);
+  w.once("ready-to-show", show);
 
   // 画面はこのサーバーのページだけを表示し、ほかへは移動しない
   page.setWindowOpenHandler(({ url }) => {
@@ -88,7 +93,7 @@ async function start(): Promise<void> {
   });
 
   const handle = (channel: string, run: (...args: any[]) => unknown) => ipcMain.handle(channel, (event, ...args) => {
-    if (event.sender !== page || !event.senderFrame?.url.startsWith(`${origin}/`)) throw new Error("この画面からは使えません");
+    if (event.sender !== page || !origin || !event.senderFrame?.url.startsWith(`${origin}/`)) throw new Error("この画面からは使えません");
     return run(...args);
   });
   handle("ready", () => { ready = true; if (waiting) page.send("open", waiting); waiting = null; });
@@ -166,6 +171,9 @@ async function start(): Promise<void> {
     app.exit(1);
   });
   w.on("closed", () => { win = null; app.quit(); });
+  const server = await serving;
+  if (w.isDestroyed()) return;
+  origin = `http://127.0.0.1:${server.port}`;
   await w.loadURL(editorUrl(server.port, server.token, file ?? undefined));
 }
 
@@ -173,7 +181,11 @@ async function start(): Promise<void> {
 if (!app.requestSingleInstanceLock({ file })) app.quit();
 else {
   app.on("second-instance", (_, _argv, _cwd, data) => openInWindow((data as { file: string | null }).file));
-  app.whenReady().then(start).catch((e: Error) => {
+  // 裏のサーバーを止める依頼（stop コマンド）が来たら、確認済みなのでそのまま終える
+  const serving = serveApp(() => app.exit());
+  // 窓を作れるようになる前の失敗も、start の中で受け取る
+  serving.catch(() => {});
+  app.whenReady().then(() => start(serving)).catch((e: Error) => {
     dialog.showErrorBox(name, `起動できませんでした。\n${e.message}`);
     app.exit(1);
   });

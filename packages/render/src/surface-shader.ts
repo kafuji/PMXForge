@@ -115,7 +115,8 @@ vec3 lightLevel(vec3 p) {
 }
 `;
 
-export const surfaceShader = revivrLight + /* glsl */`
+/** revivrLight のあとに置く */
+export const surfaceShader = /* glsl */`
 const vec3 surroundings = vec3(0.0451, 0.0685, 0.1067);
 float pow5(float x) { return x * x * x * x * x; }
 vec3 safeNormalize(vec3 v) { return v / sqrt(max(dot(v, v), 1e-12)); }

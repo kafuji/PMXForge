@@ -119,6 +119,8 @@ export class Viewport {
   /** 視点をそろえる、もう1つの画面 */
   private beside: Viewport | null = null;
   private viewKey = "";
+  /** 式ごとの、シェーダーの用意。できたものは true */
+  private readonly prepared = new Map<ShadingModel, boolean>();
   private readonly extent = new Extent();
   private clip: ClipRange | null = null;
   private readonly depthBits: number;
@@ -201,6 +203,25 @@ export class Viewport {
     };
     this.applyLighting();
     this.resize();
+  }
+
+  /**
+   * 式を切り替えるときのシェーダーを裏で用意し、できていれば true。できると描き直す。それまでは、前の絵のまま操作できる。
+   * 起動して最初に使う式は、待たずに描くときに用意する。裏で用意するより早く見えるため。
+   */
+  private prepare(model: ShadingModel): boolean {
+    const done = this.prepared.get(model);
+    if (done === undefined) {
+      this.prepared.set(model, this.prepared.size === 0);
+      if (this.prepared.size === 1) return true;
+      const scene = new THREE.Scene(), geometry = new THREE.BufferGeometry();
+      for (const material of this.model.formulas) scene.add(new THREE.Mesh(geometry, material));
+      void this.renderer.compileAsync(scene, this.orbit.camera).then(() => {
+        this.prepared.set(model, true);
+        if (!this.disposed) this.invalidate();
+      });
+    }
+    return done === true;
   }
 
   /** モデルはすぐに表示される。戻り値はテクスチャがすべて届いたときに解決する。 */
@@ -667,6 +688,8 @@ export class Viewport {
   private tick(time: number): void {
     this.request = 0;
     if (this.lost || this.disposed) return;
+    // モデルがないあいだは、案内が3Dビューをすべて覆っているので、描かない
+    if (!this.runtime || !this.prepare(this.shadingModel)) return;
     // 止まっていた後の最初のフレームでは時間を進めない
     const delta = this.lastFrame ? Math.min(0.1, Math.max(0, (time - this.lastFrame) / 1000)) : 0;
     this.lastFrame = time;

@@ -10,8 +10,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { app, shell } from "electron";
 import type { BrowserWindow } from "electron";
-import { autoUpdater } from "electron-updater";
-import type { UpdateInfo } from "electron-updater";
+import type { AppUpdater, UpdateInfo } from "electron-updater";
 import { appName, repository } from "@pmxforge/core";
 import type { UpdateState } from "../../app/src/server.ts";
 import { plainNotes } from "./notes.ts";
@@ -40,7 +39,7 @@ export function startUpdater(w: BrowserWindow, handle: (channel: string, run: ()
     manual = byUser;
     if (settled) return set(state);
     // 失敗は、下の error で受け取る
-    autoUpdater.checkForUpdates().then((r) => r?.downloadPromise).catch(() => {});
+    updater().then((u) => u.checkForUpdates()).then((r) => r?.downloadPromise).catch(() => {});
   };
   handle("updates-watch", () => set(state));
   handle("updates-check", () => check(true));
@@ -52,17 +51,23 @@ export function startUpdater(w: BrowserWindow, handle: (channel: string, run: ()
   });
   if (!active) return () => {};
 
-  autoUpdater.allowPrerelease = false;
-  autoUpdater.disableWebInstaller = true;
-  autoUpdater.autoDownload = autoUpdater.autoInstallOnAppQuit = !zip;
+  // 読み込みに時間がかかるので、起動を遅らせないよう、最初に確認するときに読む
+  let loading: Promise<AppUpdater> | null = null;
+  const updater = () => loading ??= import("electron-updater").then((m) => prepare(m.autoUpdater));
   const about = ({ version, releaseNotes }: UpdateInfo) => ({ version, notes: plainNotes(String(releaseNotes ?? "")) });
-  autoUpdater.on("checking-for-update", () => set({ kind: "checking" }));
-  autoUpdater.on("update-not-available", () => set({ kind: "latest" }));
-  autoUpdater.on("update-available", (info) => set(zip ? { ...rest, ...about(info) } : { kind: "downloading", percent: 0, ...about(info) }));
-  autoUpdater.on("download-progress", ({ percent }) => set({ ...state, percent: Math.round(percent) }));
-  autoUpdater.on("update-downloaded", (info) => set({ kind: "ready", ...about(info) }));
-  autoUpdater.on("error", (e) => set(manual ? { kind: "error", message: explain(e) } : rest));
-  app.on("will-quit", () => { if (restart) autoUpdater.quitAndInstall(true, true); });
+  const prepare = (autoUpdater: AppUpdater): AppUpdater => {
+    autoUpdater.allowPrerelease = false;
+    autoUpdater.disableWebInstaller = true;
+    autoUpdater.autoDownload = autoUpdater.autoInstallOnAppQuit = !zip;
+    autoUpdater.on("checking-for-update", () => set({ kind: "checking" }));
+    autoUpdater.on("update-not-available", () => set({ kind: "latest" }));
+    autoUpdater.on("update-available", (info) => set(zip ? { ...rest, ...about(info) } : { kind: "downloading", percent: 0, ...about(info) }));
+    autoUpdater.on("download-progress", ({ percent }) => set({ ...state, percent: Math.round(percent) }));
+    autoUpdater.on("update-downloaded", (info) => set({ kind: "ready", ...about(info) }));
+    autoUpdater.on("error", (e) => set(manual ? { kind: "error", message: explain(e) } : rest));
+    app.on("will-quit", () => { if (restart) autoUpdater.quitAndInstall(true, true); });
+    return autoUpdater;
+  };
   setTimeout(check, firstCheckMs, false);
   setInterval(check, checkEveryMs, false);
   return () => { restart = false; };
