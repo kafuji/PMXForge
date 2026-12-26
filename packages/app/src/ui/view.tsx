@@ -136,7 +136,7 @@ function AxisBalls() {
 function Welcome() {
   const loading = useEditor((s) => s.loading), recent = serverAvailable ? recentFiles().slice(0, 8) : [];
   return <div className="welcome">{loading ? <p>{loading} を読み込んでいます</p> : <div className="splash">
-    <h2>{appName}</h2><p>PMXファイルを選ぶか、モデルのフォルダーごとここへドロップしてください。</p>
+    <h2>{appName}</h2><p>PMX、VRM、XPSのファイルを選ぶか、モデルのフォルダーごとここへドロップしてください。</p>
     <button type="button" className="primary" onClick={() => runCommand(command("file.open"))}>ファイルを選ぶ</button>
     {recent.length > 0 && <><h3>最近使ったモデル</h3><ul>{recent.map((path) => <li key={path}><button type="button" title={path} onClick={() => attempt(() => openPath(path))}><Icon name="file" size={14} /><span className="name">{path.split(/[\\/]/).at(-1)}</span></button></li>)}</ul></>}
   </div>}</div>;

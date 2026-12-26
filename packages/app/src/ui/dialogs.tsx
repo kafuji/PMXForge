@@ -17,12 +17,13 @@ function FileDialogBody({ mode }: { mode: "open" | "saveAs" | "openMotion" | "op
   const box = useRef<HTMLDialogElement>(null);
   useFocusReturn(box);
   const source = getState().source;
+  const beside = source?.path ?? source?.converted?.from;
   const memory = `dir-${mode === "openMotion" ? "motion" : mode === "openReference" ? "reference" : "model"}`;
-  const [dir, setDir] = useState<string | null>(() => (mode === "saveAs" && source?.path ? folderOf(source.path) : stored<string | null>(memory, null) ?? (source?.path ? folderOf(source.path) : null)));
+  const [dir, setDir] = useState<string | null>(() => (mode === "saveAs" && beside ? folderOf(beside) : stored<string | null>(memory, null) ?? (source?.path ? folderOf(source.path) : null)));
   const [listing, setListing] = useState<Listing | null>(null);
   const [query, setQuery] = useState(""), [name, setName] = useState(source?.name ?? "model.pmx"), [address, setAddress] = useState("");
   const typed = useRef(false);
-  const pattern = mode === "openMotion" ? /\.vmd$/i : /\.pmx$/i;
+  const pattern = mode === "openMotion" ? /\.vmd$/i : mode === "open" ? /\.(pmx|vrm|xps|mesh|mesh\.ascii)$/i : /\.pmx$/i;
   useEffect(() => { box.current?.showModal(); }, []);
   useEffect(() => {
     let live = true;
@@ -66,11 +67,11 @@ function FileDialogBody({ mode }: { mode: "open" | "saveAs" | "openMotion" | "op
               <Icon name={e.kind === "dir" ? "folder" : "file"} size={15} /><span>{e.name}</span>{e.kind === "file" && <small>{(e.size / 1048576).toFixed(1)} MB</small>}
             </button></li>
           ))}
-          {listing && entries.length === 0 && <li className="note pad">{pattern.source.includes("vmd") ? "VMD" : "PMX"}ファイルはありません</li>}
+          {listing && entries.length === 0 && <li className="note pad">{mode === "openMotion" ? "VMD" : mode === "open" ? "モデルの" : "PMX"}ファイルはありません</li>}
         </ul>
       </div>
       {mode === "saveAs" && <footer>
-        <span className="note">別のフォルダーに保存すると、テクスチャもコピーするかを尋ねます。</span>
+        <span className="note">{source?.converted ? "テクスチャも、同じフォルダーに保存します。" : "別のフォルダーに保存すると、テクスチャもコピーするかを尋ねます。"}</span>
         <input aria-label="ファイル名" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
         <button type="button" className="primary" disabled={!listing?.dir || name.trim() === ""} onClick={() => attempt(async () => {
           const file = /\.pmx$/i.test(name) ? name : `${name}.pmx`;

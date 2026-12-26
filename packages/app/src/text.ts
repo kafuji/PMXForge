@@ -3,6 +3,9 @@
 export const fileName = (path: string): string => path.split(/[\\/]/).at(-1)!;
 export const folderOf = (path: string): string => path.replace(/[\\/][^\\/]*$/, "");
 
+/** 同じフォルダーの、別の名前のファイル */
+export const besideOf = (path: string, name: string): string => path.slice(0, -fileName(path).length) + name;
+
 /** folder の中にあるファイルの、folder からのパス。PMXの習慣に合わせて「\\」で区切る。中になければ null */
 export function relativeTo(folder: string, path: string): string | null {
   const plain = (p: string) => p.replaceAll("\\", "/").replace(/\/$/, ""), start = `${plain(folder)}/`, full = plain(path);

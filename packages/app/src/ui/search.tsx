@@ -7,7 +7,7 @@ import { Icon } from "./icons.tsx";
 
 /** 名前には出てこないが、探すときに打ちそうな言葉 */
 const otherWords: Readonly<Record<string, string>> = {
-  "file.open": "読み込み ロード インポート PMX", "file.save": "上書き セーブ", "file.saveAs": "別名 エクスポート 書き出し セーブ",
+  "file.open": "読み込み ロード インポート 変換 PMX VRM XPS", "file.save": "上書き セーブ", "file.saveAs": "別名 エクスポート 書き出し セーブ",
   "edit.undo": "取り消し アンドゥ", "edit.redo": "リドゥ", "edit.delete": "消す 除去", "edit.duplicate": "コピー", "edit.rename": "リネーム 名前変更",
   "edit.mirror": "ミラー コピー 左右 反転 対称", "edit.addPhysics": "物理 髪 スカート 自動", "edit.merge": "統合 マージ まとめる",
   "transform.translate": "動かす 位置", "transform.rotate": "回す 向き", "transform.scale": "大きさ スケール 拡縮 サイズ",

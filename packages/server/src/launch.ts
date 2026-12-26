@@ -139,7 +139,7 @@ export async function waitForEditor(session: Session, file: string | undefined, 
     const running = await findRunning();
     if (running?.status.editorConnected) {
       state = await callSession(session, "getState", {}).catch(() => null);
-      if (state && (!file || samePath(state.path, file))) return state;
+      if (state && (!file || samePath(state.path ?? state.convertedFrom, file))) return state;
     }
     await sleep(300);
   }

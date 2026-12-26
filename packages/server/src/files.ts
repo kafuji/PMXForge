@@ -1,7 +1,7 @@
 /** モデル・テクスチャ・モーションだけを扱うファイル操作。 */
 import { randomBytes } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
-import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -13,7 +13,7 @@ export const imageTypes: Readonly<Record<string, string>> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp", ".gif": "image/gif", ".webp": "image/webp",
   ".tga": "image/x-tga", ".dds": "image/vnd-ms.dds", ".sph": "image/bmp", ".spa": "image/bmp",
 };
-const readable = new Set([".pmx", ".pmd", ".vmd", ".vpd", ".csv", ".txt", ".json", ...Object.keys(imageTypes)]);
+const readable = new Set([".pmx", ".pmd", ".vrm", ".xps", ".mesh", ".ascii", ".vmd", ".vpd", ".csv", ".txt", ".json", ...Object.keys(imageTypes)]);
 
 const ext = (path: string) => extname(path).toLowerCase();
 const allowed = (path: string) => readable.has(ext(path));
@@ -192,6 +192,13 @@ export async function copyTextures(from: string | null, to: string | null, textu
     }
   }
   return result;
+}
+
+/** 変換で取り出した画像を、モデルに書かれた配置で書く。すでにあるファイルは書き換えない。 */
+export async function writeTexture(model: string | null, texture: string, body: Uint8Array): Promise<void> {
+  const folder = dirname(checkWritable(model));
+  if (!(ext(texture) in imageTypes)) throw new UserError(403, "extension", `画像ではありません: ${texture}`);
+  try { await writeFile(await placeFor(folder, texture), body, { flag: "wx" }); } catch (e) { throw toUserError(e, texture); }
 }
 
 /** 写す先。モデルに書かれた綴りのまま、途中のフォルダーを作る。モデルのフォルダーの外に出るものと、リンクを通るものは断る。 */

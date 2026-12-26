@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
-import { access, readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { constants, readFileSync } from "node:fs";
+import { access, copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, MetaError, applyCommands, builtinPlugin, cloneModel, collectionLabels, collections, cliName as name, countOf, describeSchema, diffModels, blankMeta, markMaterials, metaPath, pluginInfo, queryItems, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
+  CommandError, MetaError, applyCommands, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankMeta, markMaterials, metaPath, pluginInfo, queryItems, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
@@ -33,6 +33,8 @@ const help = `${name} - PMXモデルエディタ
   ${name} tools                                        標準の道具（準標準ボーンの追加など）と、設定の項目
   ${name} tool <道具> <file> [--match 正規表現 | --where JSON] [--params JSON] [--reference お手本.pmx] (-o <out> | --dry-run) [--force]
                                                    道具を使う。対象は --match か --where で選ぶ
+  ${name} convert <file.vrm|.xps|.mesh|.mesh.ascii> -o <out.pmx> [--force]
+                                                   VRMやXPSをPMXにする。テクスチャは出力先の隣に置く
   ${name} physics <file> [--seconds n] [--motion a.vmd] [--preset mmd|revivr]
                                                    物理の揺れを数値で確かめる。既定は MMD に近い動き
 
@@ -250,6 +252,24 @@ async function run(argv: string[]): Promise<number> {
         const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference), command = replaceWith(before, draft, materials);
         return { after: command ? applyCommands(before, [command]) : before, notes };
       });
+    }
+    case "convert": {
+      const [file] = need(1, "ファイル");
+      if (opt.out === undefined) return usage("-o で出力先を指定してください");
+      const source = resolve(file), out = resolve(opt.out), from = dirname(source), to = dirname(out), refuse = opt.force !== true;
+      const bytes = await readFile(source).catch((e) => { throw toUserError(e, source); });
+      const { model, files, notes } = await convertModel(basename(source), bytes, await readdir(from), basename(from)), made = new Set(files.map((f) => f.path));
+      const writes = files.map((f) => ({ path: join(to, ...f.path.split("\\")), write: (path: string, flag: string) => writeFile(path, f.bytes, { flag }) }));
+      // XPSの画像は、元のファイルの隣にあるものを写す
+      const near = from === to ? [] : model.textures.filter((t) => !made.has(t));
+      const there = new Set(await readdir(from));
+      for (const name of near) if (there.has(name)) writes.push({ path: join(to, name), write: (path, flag) => copyFile(join(from, name), path, flag === "wx" ? constants.COPYFILE_EXCL : 0) });
+      if (refuse) for (const { path } of [{ path: out }, ...writes]) if (await access(path).then(() => true, () => false)) exists(path)(new UserError(1, "conflict", ""));
+      await mkdir(to, { recursive: true });
+      const saved = await saveFile(out, writePmx(model), refuse ? { expectedMtime: 0 } : {}).catch(exists(out));
+      for (const { path, write } of writes) { await mkdir(dirname(path), { recursive: true }); await write(path, refuse ? "wx" : "w").catch((e) => { throw toUserError(e, path); }); }
+      show({ saved, textures: writes.map((w) => w.path), notes }, () => [...notes.map((n) => `${n.level === "warning" ? "注意: " : ""}${n.text}`), `保存しました: ${saved.path}（テクスチャ ${writes.length}個）`].join("\n"));
+      return 0;
     }
     case "physics": {
       const [file] = need(1, "ファイル");

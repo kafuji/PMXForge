@@ -64,7 +64,7 @@ export function App() {
       <LightSheetWindow />
       <About />
       <Toast />
-      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VMD、モデルのフォルダー、CSV、プラグイン、スキル</small></p></div>}
+      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VRM、XPS、VMD、モデルのフォルダー、CSV、プラグイン、スキル</small></p></div>}
     </div>
   );
 }

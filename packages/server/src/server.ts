@@ -11,7 +11,7 @@ import { cliName, version } from "@pmxforge/core";
 import { agentInfo, listAgents } from "./agents.ts";
 import { answerAssistant, closeAssistant, runAssistant } from "./assistant.ts";
 import { UserError, toUserError } from "./errors.ts";
-import { checkReadable, copyTextures, imageTypes, listDirectory, resolveTexture, saveFile } from "./files.ts";
+import { checkReadable, copyTextures, imageTypes, listDirectory, resolveTexture, saveFile, writeTexture } from "./files.ts";
 import { clearRecovery, readRecovery, recoveryFile, recoveryNoteFile, writeRecovery, writeRecoveryNote } from "./recovery.ts";
 import { createRelay } from "./relay.ts";
 import type { Relay } from "./relay.ts";
@@ -154,6 +154,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         const path = await resolveTexture(q.get("model"), q.get("path"));
         return sendFile(res, path, imageTypes[extname(path).toLowerCase()], "no-store");
       }
+      case "PUT /api/texture": await writeTexture(q.get("model"), q.get("path") ?? "", await readBody(req, 256 << 20)); return sendJson(res, 200, { ok: true });
       case "POST /api/watch": {
         const { model, textures } = await readJson(req, 4 << 20), abort = new AbortController();
         res.on("close", () => abort.abort());
