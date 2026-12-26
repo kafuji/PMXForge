@@ -23,7 +23,7 @@ import { besideOf, fileName, folderOf, relativeTo, requestToFix } from "./text.t
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
-import { openReference, referenceContext, remoteCompare, shootWithReference } from "./reference.ts";
+import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
 import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
@@ -324,7 +324,20 @@ export function startBeside(container: HTMLElement, { model, source }: Reference
   return () => { if (besideStage === beside) besideStage = null; beside.dispose(); };
 }
 /** 閉じるときは null */
-export function setReference(reference: Reference | null): void { set({ reference, dialog: null, ...(reference ? {} : { referenceOpen: false }) }); }
+export function setReference(reference: Reference | null): void {
+  set({ reference, dialog: null, ...(reference ? {} : { referenceOpen: false }) });
+  watchReference(reference);
+}
+/** 開いているお手本の、モデルだけを新しくする。視点は変えない */
+export async function updateReference(reference: Reference): Promise<void> {
+  const beside = besideStage;
+  set({ reference });
+  if (!beside) return;
+  const loading = beside.load(reference.model, reference.source);
+  stage.viewport.pairWith(beside.viewport);
+  await loading;
+}
+export const reloadReferenceTextures = async (paths: readonly string[]): Promise<void> => besideStage?.viewport.reloadTextures(paths);
 export const setReferenceOpen = (referenceOpen: boolean): void => set({ referenceOpen });
 
 export function startConnection(initial: string | null): void {
@@ -365,12 +378,24 @@ async function mayDiscard(): Promise<boolean> {
   return answer === 1 || (answer === 0 && !state.dirty);
 }
 
+/** 落とされたPMXの開き方を尋ねる。開いているモデルがなければ、尋ねない。null: やめる */
+async function askHowToOpen(name: string): Promise<"model" | "reference" | null> {
+  commitInput();
+  if (!state.model) return "model";
+  const opens = state.dirty ? ["保存して開く", "保存せずに開く"] : ["開く"], unsaved = state.dirty ? "\n今のモデルに、保存していない編集があります。" : "";
+  const answer = await choose(`「${name}」を開きます。${unsaved}`, [...opens, "お手本として開く", "キャンセル"]);
+  if (answer === opens.length) return "reference";
+  if (answer > opens.length) return null;
+  if (state.dirty && answer === 0) { await save(); if (state.dirty) return null; }
+  return "model";
+}
+
 export const recentFiles = () => stored<string[]>("recent", [], allText);
 const forget = (path: string) => store("recent", recentFiles().filter((p) => p !== path));
 const remember = (path: string) => store("recent", [path, ...recentFiles().filter((p) => p !== path)].slice(0, 12));
 
-/** ahead: 先に読み始めておいた中身 */
-export async function openPath(path: string, ahead?: ReturnType<typeof readFile>): Promise<void> {
+/** ahead: 先に読み始めておいた中身。agreed: 今のモデルを閉じてよいと、もう答えてもらった */
+export async function openPath(path: string, ahead?: ReturnType<typeof readFile>, agreed = false): Promise<void> {
   if (/\.pmd$/i.test(path)) throw new Error("PMDには対応していません。PMX Editor などでPMXに変換してください");
   if (/\.vmd$/i.test(path)) { loadMotion((await readFile(path)).bytes, fileName(path)); return; }
   const opened = await loadModel(fileName(path), async () => {
@@ -381,7 +406,7 @@ export async function openPath(path: string, ahead?: ReturnType<typeof readFile>
     });
     if (canConvert(path)) return convert(fileName(path), bytes, fileName(folderOf(path)), (await listDir(folderOf(path))).entries.map((e) => e.name), fileSource(path, mtime));
     return { bytes, source: fileSource(path, mtime) };
-  });
+  }, agreed);
   if (opened) remember(path);
 }
 
@@ -395,12 +420,17 @@ const convertible = (names: readonly string[]): string[] => { const all = names.
 
 /** デスクトップアプリに落とされたファイルかフォルダー。場所が分かるので、そのまま上書き保存できる。 */
 export async function openDroppedPath(path: string): Promise<void> {
-  if (/\.(pmx|pmd|vmd)$/i.test(path) || canConvert(path)) { await openPath(path); return; }
+  const open = async (file: string) => {
+    if (!/\.pmx$/i.test(file)) { await openPath(file); return; }
+    const how = await askHowToOpen(fileName(file));
+    if (how === "reference") await openReference(file); else if (how) await openPath(file, undefined, true);
+  };
+  if (/\.(pmx|pmd|vmd)$/i.test(path) || canConvert(path)) { await open(path); return; }
   const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMX、VRM、XPS、VMDのファイルか、モデルのフォルダーを落としてください") : e; });
   const files = inside.entries.filter((e) => e.kind === "file").map((e) => e.path), pmx = files.filter((p) => /\.pmx$/i.test(p)), models = pmx.length > 0 ? pmx : convertible(files);
-  if (models.length === 1) { await openPath(models[0]); return; }
+  if (models.length === 1) { await open(models[0]); return; }
   const chosen = await desktop!.chooseFile("model", path);
-  if (chosen) await openPath(chosen);
+  if (chosen) await open(chosen);
 }
 
 export async function openDropped(files: ReadonlyMap<string, File>): Promise<void> {
@@ -418,9 +448,12 @@ export async function openDropped(files: ReadonlyMap<string, File>): Promise<voi
     throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMX、VRM、XPS、VMDのファイルが見つかりません");
   }
   if (pmx.length > 1) toast(`PMXが${pmx.length}個ありました。「${pmx[0]}」を開きます`);
+  const how = await askHowToOpen(fileName(pmx[0]));
+  if (how === "reference") await openDroppedReference(files);
+  if (how !== "model") return;
   await loadModel(pmx[0], async () => ({
     bytes: new Uint8Array(await files.get(pmx[0])!.arrayBuffer()), source: droppedSource(pmx[0], files),
-  }));
+  }), true);
 }
 
 /** 最後に頼まれた読み込みの番号。読んでいる間に別のモデルを頼まれたら、前のものは捨てる */
@@ -434,8 +467,8 @@ interface Opened {
   readonly restored?: { readonly note: string | null; readonly saved: Uint8Array | null };
 }
 /** 開いたら true */
-async function loadModel(name: string, read: () => Promise<Opened>): Promise<boolean> {
-  if (!await mayDiscard()) return false;
+async function loadModel(name: string, read: () => Promise<Opened>, agreed = false): Promise<boolean> {
+  if (!agreed && !await mayDiscard()) return false;
   const id = ++opening, before = doc?.model;
   set({ loading: name });
   try {
