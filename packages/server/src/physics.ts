@@ -7,8 +7,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { severityLabels } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
-import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
+import type { PhysicsReport, PhysicsSettings, ShakeKind } from "@pmxforge/runtime";
 import { UserError, toUserError } from "./errors.ts";
+
+/** runtime を読み込まずに使えるよう、名前だけをここにも置く */
+export const shakeHelp: Readonly<Record<ShakeKind, string>> = {
+  body: "全身を左右と上下に", "long-hair": "長い髪向け。頭を大きくゆっくり振る", "short-hair": "短い髪向け。頭を小さく小刻みに振る",
+  bust: "胸向け。ジャンプと、胸のひねり・横振り", skirt: "スカート向け。腰振り、もも上げ、足踏み", twirl: "マント、しっぽ、広がるスカート向け。1回転して止まり、おじぎ",
+};
+export const shakeNames = Object.keys(shakeHelp) as [ShakeKind, ...ShakeKind[]];
 
 const wasmName = "ammo.wasm.wasm";
 
@@ -24,7 +31,7 @@ async function readWasm(): Promise<ArrayBuffer> {
   return new Uint8Array(await readFile(path)).buffer;
 }
 
-export async function testPhysics(model: PmxModel, options: { seconds?: number; motion?: string; preset?: PhysicsSettings["style"] }): Promise<PhysicsReport> {
+export async function testPhysics(model: PmxModel, options: { seconds?: number; motion?: string; shake?: ShakeKind; preset?: PhysicsSettings["style"] }): Promise<PhysicsReport> {
   const { motion: motionPath, preset = "mmd", ...rest } = options;
   const wasmBinary = await readWasm();
   const runtime = await import("@pmxforge/runtime");
@@ -61,7 +68,7 @@ export function formatReport(report: PhysicsReport): string {
     ...(r.joints.length > 0 ? ["", "可動範囲を外れた・端に当たり続けたジョイント"] : []),
     ...r.joints.map((j) => `  ${j.index} ${j.name}: 移動 +${j.maxLinearExcess}、回転 +${degrees(j.maxAngularExcess)}、端にいた割合 ${Math.round(j.limitRatio * 100)}%`),
     ...(r.contacts.length > 0 ? ["", "めり込み"] : []),
-    ...r.contacts.map((c) => `  ${c.nameA} と ${c.nameB}: 深さ ${c.maxDepth}、${Math.round(c.ratio * 100)}%`),
+    ...r.contacts.map((c) => `  ${c.nameA} と ${c.nameB}: 深さ ${c.maxDepth}（${c.time}秒）、${Math.round(c.ratio * 100)}%`),
     ...(r.problems.length > 0 ? ["", `問題（${r.problemCount}件）`] : []),
     ...r.problems.map((p) => `  ${severityLabels[p.severity]} ${p.target} ${p.index} ${p.name}: ${p.message}`),
   ].join("\n");

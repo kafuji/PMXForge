@@ -1,6 +1,7 @@
 import { appName } from "@pmxforge/core";
 import { isLight, rgb } from "@pmxforge/render";
 import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
+import { shakeKinds, shakes } from "@pmxforge/runtime";
 import { useEffect, useRef, useState } from "react";
 import { command, keysOf, runCommand, shadingNow, withKey } from "../commands.ts";
 import {
@@ -17,11 +18,12 @@ import { ReferenceView } from "./reference.tsx";
 import type { MenuItem } from "./menus.tsx";
 
 const shadings = (["mmd", "revivr", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
+const shakeItems = shakeKinds.map((kind) => `shake.${kind}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.shadows", "light.open", "light.spin", "light.compare", "light.reset", null, "reference.open", "reference.compare", "reference.close", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
-  ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
+  ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, ...shakeItems, null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
 ];
 
 const overlays: [Overlay, string, IconName][] = [
@@ -142,6 +144,17 @@ function Welcome() {
   </div>}</div>;
 }
 
+/** 揺らすボタンと、動きを選ぶボタン。選ぶとすぐに揺らし、次からもその動きを使う */
+function ShakeButton() {
+  const kind = useEditor((s) => s.shakeKind), [anchor, setAnchor] = useState<HTMLElement | null>(null), close = () => setAnchor(null);
+  const { label, help } = shakes[kind];
+  return <span className="joined">
+    <IconButton icon="shake" className="brief" label={withKey("physics.shake", `揺らす: ${help}`)} text="揺らす" onClick={shake} />
+    <button type="button" className="icon-button" title="揺らし方を選ぶ" aria-haspopup="menu" aria-expanded={anchor !== null} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}><span>{label}</span><Icon name="down" size={12} /></button>
+    {anchor && <Popover anchor={anchor} inside={anchor} onClose={close}><MenuList items={shakeItems} onDone={close} /></Popover>}
+  </span>;
+}
+
 const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 function Transport() {
   const physics = useEditor((s) => s.physics), playing = useEditor((s) => s.playing), motion = useEditor((s) => s.motion), motionOn = useEditor((s) => s.motionOn);
@@ -156,7 +169,7 @@ function Transport() {
   return (
     <div className="transport">
       <IconButton icon={physics ? "stop" : "play"} label={withKey(motion ? "physics.toggle" : "physics.play", physics ? "物理を止める" : "物理を動かす")} text="物理" active={physics} onClick={() => setPhysics(!physics)} />
-      <IconButton icon="shake" className="brief" label={withKey("physics.shake")} text="揺らす" onClick={shake} />
+      <ShakeButton />
       <IconButton icon="reset" label="物理を初期位置に戻す" disabled={!physics} onClick={resetPhysics} />
       <span className="divider" />
       {motion ? <IconButton icon="music" label={withKey("motion.toggle", motionOn ? "モーションを外してレストポーズに戻す" : "モーションを当てる")} text="モーション" active={motionOn} onClick={() => setMotionOn(!motionOn)} />

@@ -8,5 +8,7 @@ export type { PhysicsSettings } from "./physics-settings.ts";
 export { readVmd, truncateName } from "./vmd.ts";
 export type { VmdBoneTrack, VmdIkKey, VmdMorphTrack, VmdMotion } from "./vmd.ts";
 export { MotionPlayer } from "./player.ts";
+export { canShake, Shaker, shakeKinds, shakes } from "./shake.ts";
+export type { ShakeKind } from "./shake.ts";
 export { runPhysicsTest } from "./physics-test.ts";
 export type { PhysicsProblem, PhysicsReport, PhysicsShake, PhysicsTestOptions } from "./physics-test.ts";

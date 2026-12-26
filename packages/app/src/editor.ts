@@ -7,8 +7,8 @@ import type { Author, Collection, Command, DiffEntry, HistoryEntry, Issue, Plugi
 import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
 import type { ClipRange, GizmoChange, Light, LightChange, LightPreset, Lighting, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
-import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
-import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
+import { canShake, physicsPresets, physicsSettings, shakeKinds, shakes } from "@pmxforge/runtime";
+import type { PhysicsReport, PhysicsSettings, ShakeKind } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
   ApiError, answerAssistant, api, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
@@ -145,6 +145,8 @@ export interface EditorState {
   readonly closedPanels: readonly string[];
   readonly physics: boolean;
   readonly physicsSettings: PhysicsSettings;
+  /** 「揺らす」と物理テストで使う動き */
+  readonly shakeKind: ShakeKind;
   readonly preferences: PreferencesTab | null;
   /** 利用者が変えたキー割り当て */
   readonly keymap: Keymap;
@@ -236,7 +238,7 @@ let state: EditorState = {
   shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
-  pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
+  pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
@@ -1284,10 +1286,16 @@ export function setPhysics(physics: boolean): void {
   attempt(() => stage.setPhysics(physics));
   attempt(() => besideStage?.setPhysics(physics));
 }
+export function setShakeKind(shakeKind: ShakeKind): void {
+  store("shake-kind", shakeKind);
+  set({ shakeKind });
+}
 export function shake(): void {
+  if (!state.model) return;
   if (!state.physics) setPhysics(true);
-  stage.shake();
-  besideStage?.shake();
+  const { shakeKind } = state, able = canShake(state.model, shakeKind);
+  if (!able) toast(`「${shakes[shakeKind].label}」の動きに使うボーンがないため、全身を揺らします`);
+  for (const s of [stage, besideStage]) s?.shake(s.model && able && canShake(s.model, shakeKind) ? shakeKind : "body");
 }
 export function resetPhysics(): void {
   stage.resetPhysics();
@@ -1385,7 +1393,7 @@ export function setPhysicsSettings(changes: Partial<PhysicsSettings>): void {
 }
 export async function testPhysics(): Promise<void> {
   if (!state.model) return;
-  set({ report: await stage.test(state.model, {}) });
+  set({ report: await stage.test(state.model, { shake: state.shakeKind }) });
 }
 export function setCheckLevel(checkLevel: Severity): void {
   store("check-level", checkLevel);
