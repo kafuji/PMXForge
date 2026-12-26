@@ -49,6 +49,8 @@ function FileDialogBody({ mode }: { mode: "open" | "saveAs" | "openMotion" | "op
         <IconButton icon="up" label="上のフォルダーへ" disabled={!listing || listing.dir === ""} onClick={() => setDir(listing!.parent)} />
         <input aria-label="フォルダー" placeholder="フォルダーかファイルのパス" value={address} onChange={(e) => { typed.current = true; setAddress(e.target.value); }} onKeyDown={(e) => {
           if (e.key !== "Enter") return;
+          // 閉じてフォーカスが戻った先のボタンまで、同じ Enter で押さない
+          e.preventDefault();
           typed.current = false;
           const path = address.trim().replace(/^"|"$/g, "");
           if (pattern.test(path) && mode !== "saveAs") choose(path); else setDir(path || null);
