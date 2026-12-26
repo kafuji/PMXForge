@@ -1,6 +1,6 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
-  MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
+  MetaError, PmxFormatError, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
   bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
@@ -11,18 +11,19 @@ import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, answerAssistant, api, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile,
+  ApiError, answerAssistant, api, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
 } from "./server.ts";
 import { BridgeReceiver } from "./bridge.ts";
 import type { BridgeStatus } from "./bridge.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
-import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
+import type { AgentInfo, Converted, ModelSource, ServerInfo, Skill, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
-import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { besideOf, fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
+import { openReference, referenceContext, remoteCompare, shootWithReference } from "./reference.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
 import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
@@ -75,10 +76,15 @@ export interface PluginEntry {
   readonly error: string | null;
   readonly on: boolean;
 }
+/** AIへの手順書。標準のものは、いつもオン */
+export interface SkillEntry extends Skill { readonly on: boolean }
 /** 開いている道具。どちらも id */
 export interface OpenTool { readonly plugin: string; readonly tool: string }
 /** 道具の結果の試し。適用するまでは、3Dビューに見せるだけ */
 export interface Trial { readonly model: PmxModel; readonly select: ToolSelection | null }
+
+/** お手本モデル。見るのと、値を写すもとにするだけで、変えない */
+export interface Reference { readonly model: PmxModel; readonly source: ModelSource }
 
 export interface EditorState {
   readonly model: PmxModel | null;
@@ -144,6 +150,9 @@ export interface EditorState {
   readonly motion: { readonly name: string; readonly duration: number } | null;
   readonly morphWeights: Readonly<Record<string, number>>;
   readonly plugins: readonly PluginEntry[];
+  readonly skills: readonly SkillEntry[];
+  /** 中身を見せているスキルの名前 */
+  readonly shownSkill: string | null;
   readonly tool: OpenTool | null;
   readonly trial: Trial | null;
   readonly proposal: Proposal | null;
@@ -173,7 +182,10 @@ export interface EditorState {
   readonly permission: { readonly id: string; readonly title: string; readonly detail: string } | null;
   readonly report: PhysicsReport | null;
   readonly missing: readonly string[];
-  readonly dialog: "open" | "saveAs" | "openMotion" | null;
+  readonly dialog: "open" | "saveAs" | "openMotion" | "openReference" | null;
+  readonly reference: Reference | null;
+  /** お手本との差の窓を開いているか */
+  readonly referenceOpen: boolean;
   readonly loading: string | null;
   readonly toast: { readonly id: number; readonly text: string; readonly kind: "info" | "error"; readonly action?: ToastAction } | null;
   /** 自動更新の今の状態。デスクトップアプリだけ */
@@ -196,7 +208,7 @@ export interface EditorState {
 export interface LightSheet { readonly shots: readonly (LightPreset & { readonly url: string })[]; readonly image: Blob; readonly shadingModel: ShadingModel }
 /** 知らせに付けるボタン */
 export interface ToastAction { readonly label: string; readonly run: () => void }
-export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins";
+export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins" | "skills";
 export const uiScales: readonly number[] = [70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200];
 export const textSizes: readonly number[] = [10, 11, 12, 13, 14, 15, 16];
 export const rowHeightFor = (textSize: number) => Math.round(20 * textSize / 12);
@@ -217,9 +229,9 @@ let state: EditorState = {
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
-  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], tool: null, trial: null,
+  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
-  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
+  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
   clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
 const listeners = new Set<() => void>();
@@ -236,6 +248,19 @@ export function useEditor<T>(selector: (s: EditorState) => T): T {
 let doc: PmxDocument | null = null;
 export const getHistory = () => ({ past: doc?.history ?? [], future: doc?.future ?? [] });
 export let stage: Stage;
+/** お手本モデルを見せる、もう1つの画面 */
+let besideStage: Stage | null = null;
+/** 見え方の設定をそろえる画面 */
+const viewports = () => (besideStage ? [stage.viewport, besideStage.viewport] : [stage.viewport]);
+function dress(v: Stage["viewport"]): void {
+  v.setTheme(state.theme, backgroundRgb());
+  v.setShading(state.shading);
+  v.setShadingModel(state.shadingModel);
+  v.setLighting(state.lighting);
+  v.setLightSpin(state.lightSpin);
+  v.setShadows(state.shadows);
+  for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
+}
 
 let serial = 0;
 export function toast(text: string, kind: "info" | "error" = "info", action?: ToastAction): void {
@@ -255,11 +280,14 @@ export function attempt(run: () => void | Promise<void>): void {
 
 // ---- 起動 ----
 
+let stageStarted: () => void;
+/** 3Dビューができると解決する */
+const stageReady = new Promise<void>((done) => { stageStarted = done; });
 export function startStage(container: HTMLElement): () => void {
   stage = new Stage(container);
   stage.setPhysicsSettings(state.physicsSettings);
   const v = stage.viewport;
-  v.setTheme(state.theme, backgroundRgb());
+  dress(v);
   v.onPick = onPick;
   v.onGizmo = onGizmo;
   v.onBox = onBox;
@@ -276,22 +304,39 @@ export function startStage(container: HTMLElement): () => void {
   v.onViewState = (view) => set({ view });
   v.onLook = (look) => { const looking = lookWords(look); if (looking !== state.looking) set({ looking }); };
   v.setGizmo(state.gizmo, state.gizmoSpace);
-  v.setShading(state.shading);
-  v.setShadingModel(state.shadingModel);
-  v.setLighting(state.lighting);
-  v.setShadows(state.shadows);
   v.onLight = onLight;
-  for (const [name, on] of Object.entries(state.overlays)) v.setOverlay(name as Overlay, on);
+  stageStarted();
   return () => v.dispose();
 }
+/** お手本モデルの画面を始める。つかむことも選ぶこともできず、視点だけが動く */
+export function startBeside(container: HTMLElement, { model, source }: Reference): () => void {
+  const beside = besideStage = new Stage(container);
+  dress(beside.viewport);
+  beside.setPhysicsSettings(state.physicsSettings);
+  attempt(async () => {
+    const loading = beside.load(model, source);
+    stage.viewport.pairWith(beside.viewport);
+    stage.viewport.frameAll();
+    if (state.physics) await beside.setPhysics(true);
+    await loading;
+    if (besideStage === beside && source.missing.size > 0) toast(`お手本モデルのテクスチャ${source.missing.size}個が見つからないか、読めません`, "error");
+  });
+  return () => { if (besideStage === beside) besideStage = null; beside.dispose(); };
+}
+/** 閉じるときは null */
+export function setReference(reference: Reference | null): void { set({ reference, dialog: null, ...(reference ? {} : { referenceOpen: false }) }); }
+export const setReferenceOpen = (referenceOpen: boolean): void => set({ referenceOpen });
 
 export function startConnection(initial: string | null): void {
   if (!serverAvailable) return;
-  connect(handleRemote, (connection) => set({ connection }));
-  attempt(findAi);
+  // AIからの依頼は、3Dビューができてから受ける
+  void stageReady.then(() => connect(handleRemote, (connection) => set({ connection })));
+  const ahead = initial && /\.pmx$/i.test(initial) ? readFile(initial) : undefined;
+  // 失敗は、openPath が受け取って知らせる
+  ahead?.catch(() => {});
   attempt(async () => {
     const restored = await offerRecovery().catch((e) => { report(e); return null; });
-    if (initial && initial !== restored) await openPath(initial);
+    if (initial && initial !== restored) await openPath(initial, ahead);
     desktop?.onOpen((path) => attempt(() => openPath(path)));
   });
   if (!desktop) return;
@@ -324,26 +369,36 @@ export const recentFiles = () => stored<string[]>("recent", [], allText);
 const forget = (path: string) => store("recent", recentFiles().filter((p) => p !== path));
 const remember = (path: string) => store("recent", [path, ...recentFiles().filter((p) => p !== path)].slice(0, 12));
 
-export async function openPath(path: string): Promise<void> {
+/** ahead: 先に読み始めておいた中身 */
+export async function openPath(path: string, ahead?: ReturnType<typeof readFile>): Promise<void> {
   if (/\.pmd$/i.test(path)) throw new Error("PMDには対応していません。PMX Editor などでPMXに変換してください");
   if (/\.vmd$/i.test(path)) { loadMotion((await readFile(path)).bytes, fileName(path)); return; }
   const opened = await loadModel(fileName(path), async () => {
-    const { bytes, mtime } = await readFile(path).catch((e) => {
+    const { bytes, mtime } = await (ahead ?? readFile(path)).catch((e) => {
       if (!(e instanceof ApiError) || e.code !== "not-found" || !recentFiles().includes(path)) throw e;
       forget(path);
       throw new Error(`${e.message}\n「最近使ったモデル」から外しました`);
     });
+    if (canConvert(path)) return convert(fileName(path), bytes, fileName(folderOf(path)), (await listDir(folderOf(path))).entries.map((e) => e.name), fileSource(path, mtime));
     return { bytes, source: fileSource(path, mtime) };
   });
   if (opened) remember(path);
 }
 
+/** ほかの形式を、まだ保存していないPMXにする。 */
+async function convert(name: string, bytes: Uint8Array, folder: string, siblings: readonly string[], original: ModelSource): Promise<Opened> {
+  const { model, files, notes } = await convertModel(name, bytes, siblings, folder).catch((e) => { throw notOpened(name, e); });
+  return { bytes: writePmx(model), source: convertedSource(`${convertedName(name, folder)}.pmx`, original, files), notes: notes.map((n) => `${n.level === "warning" ? "注意: " : ""}${n.text}`) };
+}
+/** 変換できるファイルのうち、開くもの。同じモデルの文字版（.mesh.ascii）は、ほかになければ使う */
+const convertible = (names: readonly string[]): string[] => { const all = names.filter(canConvert), main = all.filter((n) => !/\.ascii$/i.test(n)); return main.length > 0 ? main : all; };
+
 /** デスクトップアプリに落とされたファイルかフォルダー。場所が分かるので、そのまま上書き保存できる。 */
 export async function openDroppedPath(path: string): Promise<void> {
-  if (/\.(pmx|pmd|vmd)$/i.test(path)) { await openPath(path); return; }
-  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMXかVMDのファイルか、モデルのフォルダーを落としてください") : e; });
-  const models = inside.entries.filter((e) => e.kind === "file" && /\.pmx$/i.test(e.name));
-  if (models.length === 1) { await openPath(models[0].path); return; }
+  if (/\.(pmx|pmd|vmd)$/i.test(path) || canConvert(path)) { await openPath(path); return; }
+  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMX、VRM、XPS、VMDのファイルか、モデルのフォルダーを落としてください") : e; });
+  const files = inside.entries.filter((e) => e.kind === "file").map((e) => e.path), pmx = files.filter((p) => /\.pmx$/i.test(p)), models = pmx.length > 0 ? pmx : convertible(files);
+  if (models.length === 1) { await openPath(models[0]); return; }
   const chosen = await desktop!.chooseFile("model", path);
   if (chosen) await openPath(chosen);
 }
@@ -351,9 +406,16 @@ export async function openDroppedPath(path: string): Promise<void> {
 export async function openDropped(files: ReadonlyMap<string, File>): Promise<void> {
   const names = [...files.keys()];
   const vmd = names.find((n) => /\.vmd$/i.test(n)), pmx = names.filter((n) => /\.pmx$/i.test(n)).sort((a, b) => a.length - b.length);
+  const [other] = convertible(names);
+  if (pmx.length === 0 && other !== undefined) {
+    const folder = other.slice(0, other.lastIndexOf("/") + 1);
+    await loadModel(fileName(other), async () => convert(fileName(other), new Uint8Array(await files.get(other)!.arrayBuffer()), fileName(folder.slice(0, -1)),
+      names.filter((n) => n.startsWith(folder) && !n.slice(folder.length).includes("/")).map(fileName), droppedSource(other, files)));
+    return;
+  }
   if (pmx.length === 0) {
     if (vmd) { loadMotion(new Uint8Array(await files.get(vmd)!.arrayBuffer()), fileName(vmd)); return; }
-    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMXかVMDのファイルが見つかりません");
+    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMX、VRM、XPS、VMDのファイルが見つかりません");
   }
   if (pmx.length > 1) toast(`PMXが${pmx.length}個ありました。「${pmx[0]}」を開きます`);
   await loadModel(pmx[0], async () => ({
@@ -366,6 +428,8 @@ let opening = 0;
 interface Opened {
   readonly bytes: Uint8Array;
   readonly source: ModelSource;
+  /** ほかの形式から変換したとき。何をしたか。まだ保存していない扱いにする */
+  readonly notes?: readonly string[];
   /** 控えから復元したとき。まだ保存していない扱いにする。note: PMXに入らない編集の控え、saved: 元のファイルの中身（どちらも、なければ null） */
   readonly restored?: { readonly note: string | null; readonly saved: Uint8Array | null };
 }
@@ -375,7 +439,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
   const id = ++opening, before = doc?.model;
   set({ loading: name });
   try {
-    const { bytes, source, restored } = await read(), opened = parse(name, bytes);
+    const { bytes, source, restored, notes } = await read(), opened = parse(name, bytes);
     let metaProblem: string | null = null;
     const { text } = await source.meta().catch((e: Error) => { metaProblem = e.message; return { text: null }; });
     const withMeta = (model: PmxModel): PmxModel => {
@@ -384,6 +448,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     const plain = restored?.saved ? parse(name, restored.saved) : restored ? { ...opened, materials: [] } : opened, onDisk = withMeta(markMaterials(plain));
     const model = restored ? recallMaterials(onDisk, opened, restored.note) : onDisk, saved = restored && !restored.saved ? model : onDisk;
     await saving;
+    await stageReady;
     // 読んでいる間に編集されていたら、もう一度尋ねる
     if (doc?.model !== before && !await mayDiscard()) return false;
     if (id !== opening) return false;
@@ -391,7 +456,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     set({ trial: null });
     dropAttachments();
     current = null;
-    doc = new PmxDocument(model, restored ? null : model);
+    doc = new PmxDocument(model, restored || notes ? null : model);
     meta = { base: saved, text, file: text, saved };
     doc.subscribe(onDocumentChange);
     receiver.reset();
@@ -407,16 +472,19 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     syncWatch();
     if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
     await loading;
-    if (state.source === source) noteMissing(source);
+    if (state.source === source) {
+      if (notes) { syncMissing(source); toast(["PMXに変換して開きました。まだ保存していません", ...notes].join("\n")); } else noteMissing(source);
+    }
     if (metaProblem !== null) toast(`メタ情報ファイル（${metaPath(source.name)}）を読めないため、材質タイプと発光などは出ません。${metaProblem}`, "error");
     return true;
   } finally {
     if (id === opening) set({ loading: null });
   }
 }
-function parse(name: string, bytes: Uint8Array): PmxModel {
-  try { return readPmx(bytes); } catch (e) { throw e instanceof PmxFormatError ? new Error(`「${name}」を開けません。${e.message}`) : e; }
+export function parse(name: string, bytes: Uint8Array): PmxModel {
+  try { return readPmx(bytes); } catch (e) { throw notOpened(name, e); }
 }
+const notOpened = (name: string, e: unknown) => (e instanceof PmxFormatError ? new Error(`「${name}」を開けません。${e.message}`) : e);
 /** 読めなかったテクスチャを、今のモデルが使うものに限って状態に移す。 */
 function syncMissing(source: ModelSource): void {
   if (state.source === source) set({ missing: state.model!.textures.filter((path) => source.missing.has(path)) });
@@ -498,7 +566,13 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
     if (next !== null) download(metaPath(source.name), next);
     meta = { ...meta, saved: model };
     now.markSaved(model);
+    if (source.converted?.images.size) toast("PMXだけを保存しました。画像も保存するには、アプリで開いてください", "error");
     return source.name;
+  }
+  const { converted } = source;
+  if (converted) {
+    const clashes = await clashingImages(target, converted.images);
+    if (clashes.length > 0) throw new Error(`同じ名前の別の画像（${clashes[0]}${clashes.length > 1 ? ` など${clashes.length}個` : ""}）がすでにあるため、保存しませんでした。別のフォルダーに保存してください`);
   }
   const plan = await planMeta(source, target, model, existing === "refuse"), bytes = writePmx(model);
   let mtime: string;
@@ -525,7 +599,9 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
   if (!same) {
     // 写さなければ、テクスチャは開いたときの場所から読み続けるので、今の表示は変わらない
     if (source.base && existing !== "refuse") copied = await offerTextures(source.base, target, model.textures);
-    const next: ModelSource = { ...source, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), metaBackedUp: plan.write };
+    const files = converted ? fileSource(target, mtime) : source;
+    if (converted) { copied = await placeImages(converted, target, model.textures); converted.settle(files); }
+    const next: ModelSource = { ...source, base: files.base, watch: files.watch, converted: undefined, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), metaBackedUp: plan.write };
     set({ source: next, dialog: null });
     syncWatch();
     if (state.clip) setClip(state.clip);
@@ -535,6 +611,16 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
   now.markSaved(model);
   toast(`保存しました${plan.write ? `。メタ情報は ${fileName(metaPath(target))} に書きました` : ""}${copied}`);
   return target;
+}
+/** 変換したモデルの画像を、保存先に置く。なければ絵が出ないので、尋ねずに置く。結果を文にして返す。 */
+async function placeImages({ from, images }: Converted, target: string, textures: readonly string[]): Promise<string> {
+  try {
+    const written = await writeImages(target, images), near = textures.filter((t) => !images.has(t));
+    if (from === null) return `。テクスチャ${written}個を書きました${near.length > 0 ? `。${near.length}個は、元のフォルダーからコピーしてください` : ""}`;
+    if (near.length === 0 || folderOf(from) === folderOf(target)) return written > 0 ? `。テクスチャ${written}個を書きました` : "";
+    const { copied, missing, failed } = await copyTextures(from, target, near), lost = missing.length + failed.length;
+    return `。テクスチャ${written + copied}個を書きました${lost > 0 ? `。${lost}個はコピーできませんでした` : ""}`;
+  } catch (e) { return `。テクスチャを書けませんでした。${(e as Error).message}`; }
 }
 /** 別のフォルダーに保存したとき、テクスチャも写すかを尋ねる。写したら、そこから読むようにする。結果を文にして返す。 */
 async function offerTextures(base: { path: string }, target: string, textures: readonly string[]): Promise<string> {
@@ -668,6 +754,8 @@ function showSelection(): void {
   stage.viewport.setSelection(chosen);
 }
 export const setPlugins = (plugins: readonly PluginEntry[]) => set({ plugins });
+export const setSkills = (skills: readonly SkillEntry[]) => set({ skills });
+export const showSkill = (shownSkill: string | null) => set({ shownSkill });
 export function openTool(tool: OpenTool | null): void { commitInput(); set({ tool }); if (!tool) setTrial(null); }
 export function setTrial(trial: Trial | null): void {
   if (trial === state.trial) return;
@@ -793,7 +881,7 @@ export function togglePanelBody(name: string, only: readonly string[] | null = n
 let autoOverlay: Overlay | null = null;
 function overlaysFor(target: EditTarget): EditorState["overlays"] {
   const overlays = { ...state.overlays };
-  const show = (name: Overlay, on: boolean) => { overlays[name] = on; stage.viewport.setOverlay(name, on); };
+  const show = (name: Overlay, on: boolean) => { overlays[name] = on; for (const v of viewports()) v.setOverlay(name, on); };
   if (autoOverlay && autoOverlay !== target) { show(autoOverlay, false); autoOverlay = null; }
   if ((target === "bones" || target === "rigidBodies" || target === "joints") && !overlays[target]) {
     show(target, true);
@@ -877,20 +965,20 @@ export function toggleOverlay(name: Overlay): void {
   const on = !state.overlays[name];
   if (autoOverlay === name) autoOverlay = null;
   set({ overlays: { ...state.overlays, [name]: on } });
-  stage.viewport.setOverlay(name, on);
+  for (const v of viewports()) v.setOverlay(name, on);
 }
 /** 材質のほかに、最後に使った見え方 */
 let lastShading: Shading = "solid";
 export function setShading(shading: Shading): void {
   if (shading !== "material") lastShading = shading;
   set({ shading });
-  stage.viewport.setShading(shading);
+  for (const v of viewports()) v.setShading(shading);
 }
 /** 材質の表示にして、使う式を選ぶ */
 export function setShadingModel(shadingModel: ShadingModel): void {
   store("shading-model", shadingModel);
   set({ shadingModel });
-  stage.viewport.setShadingModel(shadingModel);
+  for (const v of viewports()) v.setShadingModel(shadingModel);
   setShading("material");
 }
 // ---- 光 ----
@@ -906,12 +994,12 @@ export const lightLabel = (s: Pick<EditorState, "lightName" | "lightSpin">) => `
 export function setShadows(shadows: boolean): void {
   store("shadows", shadows);
   set({ shadows });
-  stage.viewport.setShadows(shadows);
+  for (const v of viewports()) v.setShadows(shadows);
 }
 
 export function setLighting(lighting: Lighting, lightName: string | null = null): void {
   set({ lighting, lightName, lightIndex: Math.min(state.lightIndex, lighting.lights.length - 1) });
-  stage.viewport.setLighting(lighting);
+  for (const v of viewports()) v.setLighting(lighting);
 }
 export const setLightOpen = (lightOpen: boolean): void => set({ lightOpen });
 export const setLightIndex = (lightIndex: number): void => set({ lightIndex });
@@ -933,8 +1021,8 @@ export function removeLight(): void {
 /** 光を回す。止めると、止めた所の向きが残る */
 export function setLightSpin(lightSpin: boolean): void {
   if (lightSpin === state.lightSpin) return;
-  const v = stage.viewport, now = v.lightingNow;
-  v.setLightSpin(lightSpin);
+  const now = stage.viewport.lightingNow;
+  for (const v of viewports()) v.setLightSpin(lightSpin);
   set({ lightSpin });
   if (!lightSpin) setLighting(now);
 }
@@ -1046,7 +1134,7 @@ export function stepScale(step: 1 | -1): void {
 export function setTheme(theme: "dark" | "light"): void {
   store("theme", theme);
   set({ theme });
-  stage.viewport.setTheme(theme, backgroundRgb());
+  for (const v of viewports()) v.setTheme(theme, backgroundRgb());
   desktop?.setTheme(theme);
 }
 const backgroundRgb = () => (state.background ? rgb(parseInt(state.background.slice(1), 16)) : null);
@@ -1054,7 +1142,7 @@ const backgroundRgb = () => (state.background ? rgb(parseInt(state.background.sl
 export function setBackground(background: string): void {
   store("view-background", background);
   set({ background });
-  stage.viewport.setTheme(state.theme, backgroundRgb());
+  for (const v of viewports()) v.setTheme(state.theme, backgroundRgb());
 }
 /** 描く奥行きの範囲。ちょうどよい値はモデルの大きさで変わるので、ファイルごとに覚える */
 const clips = (): [path: string, range: ClipRange][] => stored<[string, ClipRange][]>("clip-ranges", [], (all) => all.every((c) => Array.isArray(c) && typeof c[0] === "string" && typeof c[1]?.near === "number"));
@@ -1071,10 +1159,16 @@ export function setClip(clip: ClipRange | null): void {
 export function setPhysics(physics: boolean): void {
   set({ physics });
   attempt(() => stage.setPhysics(physics));
+  attempt(() => besideStage?.setPhysics(physics));
 }
 export function shake(): void {
   if (!state.physics) setPhysics(true);
   stage.shake();
+  besideStage?.shake();
+}
+export function resetPhysics(): void {
+  stage.resetPhysics();
+  besideStage?.resetPhysics();
 }
 export function setPlaying(playing: boolean): void {
   stage.play(playing);
@@ -1098,18 +1192,19 @@ export function resetMorphs(): void {
 }
 export function setDialog(dialog: EditorState["dialog"]): void {
   if (!dialog || !desktop) { set({ dialog }); return; }
-  const near = state.source?.path ?? recentFiles()[0] ?? null;
+  const near = (dialog === "openReference" ? stored<string | null>("reference-path", null) : null) ?? state.source?.path ?? recentFiles()[0] ?? null;
   attempt(async () => {
     if (dialog === "saveAs") {
       // 上書きの確認は、Windowsの保存画面が済ませている
-      const path = await desktop!.chooseSavePath("model", near ?? state.source!.name);
+      const { name, converted } = state.source!, from = converted?.from;
+      const path = await desktop!.chooseSavePath("model", from ? besideOf(from, name) : near ?? name);
       if (path) await save(path, "overwrite");
       return;
     }
     const path = await desktop!.chooseFile(dialog === "openMotion" ? "motion" : "model", dialog === "openMotion" ? stored<string | null>("motion-path", near) : near);
     if (!path) return;
     if (dialog === "openMotion") store("motion-path", path);
-    await openPath(path);
+    await (dialog === "openReference" ? openReference(path) : openPath(path));
   });
 }
 export const setBlenderOpen = (blenderOpen: boolean) => set({ blenderOpen });
@@ -1163,6 +1258,7 @@ export function setPhysicsSettings(changes: Partial<PhysicsSettings>): void {
   store("physics-settings", next);
   set({ physicsSettings: next });
   stage.setPhysicsSettings(next);
+  besideStage?.setPhysicsSettings(next);
 }
 export async function testPhysics(): Promise<void> {
   if (!state.model) return;
@@ -1389,13 +1485,14 @@ export function answerPermission(allow: boolean): void {
 }
 
 /** 外部のAIが待ち受けていれば渡し、いなければ選んだエージェントを動かす。 */
-export async function askAi(text: string): Promise<void> {
+/** shown は、会話の欄に出す文。スキルの本文のように長いものを、出さずに送るときに使う */
+export async function askAi(text: string, shown = text): Promise<void> {
   const { summary, selection } = selectionContext(), { without, marks, shots, looking, model } = state;
   const request: Request = {
     id: String(++serial), text, selection: without.selection ? undefined : selection, view: without.view ? undefined : viewContext(), marks, shots: shots.map((s) => s.blob),
   };
   addChat({
-    from: "user", text, images: shots.map((s) => s.url),
+    from: "user", text: shown, images: shots.map((s) => s.url),
     context: [without.selection ? "" : summary, without.view ? "" : looking, ...marks.map((m) => `${markSign(m.number)} ${describeMark(model!, m.mark).label}`)].filter(Boolean).join("、"),
   });
   // 画像のURLは、会話の欄で使い続ける
@@ -1439,8 +1536,8 @@ export function stopAi(): void {
   set({ aiBusy: null, permission: null });
 }
 const toolLabels: Record<string, string> = {
-  get_state: "モデルを確認しています", query_items: "値を調べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています",
+  get_state: "モデルを確認しています", query_items: "値を調べています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1460,7 +1557,10 @@ const receiver = new BridgeReceiver();
 const blenderSilentMs = 10_000;
 let blenderTimer: ReturnType<typeof setTimeout> | undefined;
 
+export const needReference = () => state.reference ?? (() => { throw new Error("お手本モデルが開かれていません。人間に、「ビュー」→「お手本モデルを開く…」で開いてもらってください"); })();
 export const needModel = () => state.model ?? (() => { throw new Error("モデルが開かれていません"); })();
+
+const needBeside = () => besideStage?.viewport ?? (() => { throw new Error("お手本モデルが画面に出ていません"); })();
 
 async function handleRemote(method: string, p: any, signal: AbortSignal): Promise<unknown> {
   switch (method) {
@@ -1484,7 +1584,8 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       if (status) blenderTimer = setTimeout(() => set({ blender: null }), blenderSilentMs);
       return state.transform ? { ...reply, state: "wait", message: "PMX Forge で変形しています。終わると反映します" } : reply;
     }
-    case "query": return queryItems(needModel(), p as QueryOptions);
+    case "query": return queryItems(p.of === "reference" ? needReference().model : needModel(), p as QueryOptions);
+    case "compare": return remoteCompare();
     case "validate": return validateModel(needModel());
     case "select": {
       const indices = select(needModel(), p.target, { indices: p.indices });
@@ -1511,10 +1612,14 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     }
     case "screenshot": {
       needModel();
+      if (p.lighting === "all" && p.of !== undefined && p.of !== "model") throw new Error("すべての光を並べられるのは、of が model のときだけです");
       if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows })).image);
       const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
       if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
-      return toBase64(await stage.viewport.screenshot({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting }));
+      const options = { width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting };
+      if (p.of === undefined || p.of === "model") return toBase64(await stage.viewport.screenshot(options));
+      needReference();
+      return toBase64(p.of === "reference" ? await needBeside().screenshot(options) : await shootWithReference(stage.viewport, needBeside(), options));
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "runScript": return remoteScript(p, signal);
@@ -1551,7 +1656,7 @@ async function toBase64(blob: Blob): Promise<{ mimeType: string; base64: string 
 async function remoteScript(p: { code: string; label?: string; reason?: string; dryRun?: boolean; timeoutMs?: number }, signal: AbortSignal): Promise<unknown> {
   const model = needModel(), { source } = state;
   const marks = Object.fromEntries(attached().marks.map(({ number, mark }) => [number, { ...describeMark(model, mark).detail, vertices: mark.kind === "item" ? [] : [...mark.vertices] }]));
-  const { draft, materials, result, logs } = await runScript({ code: String(p.code), model, selection: remoteSelection(), marks }, (path) => source!.load(path), Math.min(p.timeoutMs ?? 60_000, 110_000), signal);
+  const { draft, materials, result, logs } = await runScript({ code: String(p.code), model, reference: state.reference?.model ?? null, selection: remoteSelection(), marks }, (path) => source!.load(path), Math.min(p.timeoutMs ?? 60_000, 110_000), signal);
   const output = { result, ...(logs ? { logs } : {}) }, command = replaceWith(model, draft, materials);
   if (!command) return { ...output, status: "unchanged" };
   const problems = newProblems(model, command.to).filter((x) => x.severity !== "info").slice(0, 20).map((x) => `${x.target} ${x.index}: ${x.message}`);
@@ -1581,12 +1686,13 @@ const remoteSelection = () => (hidesSelection() ? null : selectionContext().sele
 function remoteState(): unknown {
   const { model, source, dirty, revision, proposal } = state, selection = hidesSelection() ? null : state.selection, { marks, shots } = attached(), now = working();
   return {
-    path: source?.path ?? null, name: model?.info.name ?? null, dirty, revision,
+    path: source?.path ?? null, ...(source?.converted?.from ? { convertedFrom: source.converted.from } : {}), name: model?.info.name ?? null, dirty, revision,
     counts: model && { vertices: model.vertices.count, faces: model.indices.length / 3, ...Object.fromEntries(collections.map((c) => [c, getCollection(model, c).length])) },
     selection: selection && model && {
       ...selection, names: selection.indices.slice(0, 50).map((i) => itemName(selection.target, getCollection(model, selection.target)[i])),
     },
     ...(model ? { view: now ? now.view : viewContext(), marks: describeMarks(marks), attachedImages: shots.length } : {}),
+    reference: referenceContext(),
     mirrorEditing: state.mirror,
     pendingProposal: proposal && { id: proposal.id, label: proposal.label },
     history: doc?.history.slice(-10).map((h) => ({ label: h.label, author: h.author })) ?? [],

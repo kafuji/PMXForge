@@ -7,7 +7,7 @@ import { Icon } from "./icons.tsx";
 
 /** 名前には出てこないが、探すときに打ちそうな言葉 */
 const otherWords: Readonly<Record<string, string>> = {
-  "file.open": "読み込み ロード インポート PMX", "file.save": "上書き セーブ", "file.saveAs": "別名 エクスポート 書き出し セーブ",
+  "file.open": "読み込み ロード インポート 変換 PMX VRM XPS", "file.save": "上書き セーブ", "file.saveAs": "別名 エクスポート 書き出し セーブ",
   "edit.undo": "取り消し アンドゥ", "edit.redo": "リドゥ", "edit.delete": "消す 除去", "edit.duplicate": "コピー", "edit.rename": "リネーム 名前変更",
   "edit.mirror": "ミラー コピー 左右 反転 対称", "edit.addPhysics": "物理 髪 スカート 自動", "edit.merge": "統合 マージ まとめる",
   "transform.translate": "動かす 位置", "transform.rotate": "回す 向き", "transform.scale": "大きさ スケール 拡縮 サイズ",
@@ -22,7 +22,7 @@ const otherWords: Readonly<Record<string, string>> = {
   "tab.textures": "画像", "tab.check": "エラー 警告 チェック 点検", "tab.history": "ヒストリー", "texture.reload": "画像 更新 リロード", "texture.watch": "画像 自動 リロード",
   "edit.copy": "PMX Editor CSV クリップボード", "edit.copyFields": "PMX Editor CSV 一部", "edit.paste": "ペースト PMX Editor CSV", "edit.pasteNew": "ペースト PMX Editor CSV 複製", "file.importCsv": "インポート PMX Editor", "file.exportCsv": "エクスポート PMX Editor",
   "run.standard/check-bones": "プラグイン チェッカー 修復 名前 親 検査", "run.standard/add-bones": "プラグイン 上半身2 腕捩 手捩 グルーブ 腰 足D 足先EX 肩P 調整用",
-  "run.standard/split-morphs": "プラグイン まばたき ウィンク 分割 表情", "run.standard/tidy-frames": "プラグイン 登録 整理 並べ替え", "app.plugins": "追加 アドオン 拡張",
+  "run.standard/split-morphs": "プラグイン まばたき ウィンク 分割 表情", "run.standard/tidy-frames": "プラグイン 登録 整理 並べ替え", "app.plugins": "追加 アドオン 拡張", "app.skills": "手順書 SKILL.md 追加 変換後の後始末 揺れの診断と修正 配布前の点検",
   "app.blender": "ブリッジ アドオン メッシュ 連携 接続 blender",
   "app.about": "バージョン ライセンス 情報", "app.update": "アップデート 新しい版", "app.report": "バグ 不具合 要望", "app.readme": "ヘルプ マニュアル 説明",
   "app.preferences": "設定 オプション", "app.keymap": "ショートカット キーボード", "app.theme": "ダーク ライト テーマ 配色", "app.scaleUp": "文字 拡大", "app.scaleDown": "文字 縮小", "panel.reset": "ウィンドウ 配置 元に戻す",

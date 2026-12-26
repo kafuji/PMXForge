@@ -1,5 +1,5 @@
 /** プラグインの読み込みと、道具の実行。標準の道具は画面の中で、利用者が加えたものは囲い（sandbox.ts）の中で動かす。 */
-import { applyCommands, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, newProblems, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
+import { applyCommands, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, needsReference, newProblems, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
 import type { Command, ParamValues, PmxModel, Selector, ToolInfo, ToolNote, ToolSelection } from "@pmxforge/core";
 import { getState, needModel, openTool, propose, setPlugins, toast, toolSelection } from "./editor.ts";
 import type { OpenTool, PluginEntry } from "./editor.ts";
@@ -83,15 +83,18 @@ export interface ToolResult {
   /** 使ったことで増える問題 */
   readonly problems: readonly string[];
 }
+/** 道具を使うのに足りないもの。使えるなら null */
+export const missingFor = (info: ToolInfo, selection: ToolSelection | null): string | null => (info.reference && !getState().reference ? needsReference : missingSelection(info, selection));
 /** 道具をモデルの写しに使い、結果を確かめる。モデルは変えない。 */
 export async function tryTool(t: Usable, model: PmxModel, selection: ToolSelection | null, given: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<ToolResult> {
-  const missing = missingSelection(t.info, selection), params = fillParams(t.info, given);
+  const reference = t.info.reference ? getState().reference?.model ?? null : null;
+  const missing = missingFor(t.info, selection), params = fillParams(t.info, given);
   if (missing) throw new Error(missing);
   const indices = t.info.target && selection?.target === t.info.target ? selection.indices : [];
   let run: { draft: unknown; materials: Parameters<typeof replaceWith>[2]; notes: readonly ToolNote[]; select: unknown };
-  if (t.entry.file === null) run = await runTool(builtinPlugin.tools.find((x) => x.id === t.tool)!, cloneModel(model), indices, params);
+  if (t.entry.file === null) run = await runTool(builtinPlugin.tools.find((x) => x.id === t.tool)!, cloneModel(model), indices, params, reference);
   else {
-    const done = await runPluginTool(t.entry.code, { tool: t.tool, model, selection: indices, params }, 60_000, signal);
+    const done = await runPluginTool(t.entry.code, { tool: t.tool, model, reference, selection: indices, params }, 60_000, signal);
     const notes = Array.isArray(done.notes) ? done.notes.map((n): ToolNote => ({ text: String(n?.text), level: n?.level === "warning" ? "warning" : "info" })) : [];
     run = { draft: done.model, materials: done.materials, notes: done.logs ? [...notes, { text: done.logs.trimEnd(), level: "info" }] : notes, select: done.select };
   }

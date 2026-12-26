@@ -107,6 +107,8 @@ export interface ScreenshotOptions {
   height?: number;
   /** ViewName のどれか。省略時は今のカメラ */
   view?: string;
+  /** view を決めたとき、隣のモデルと同じ範囲を収め、大きさをそろえて撮る */
+  paired?: boolean;
   /** 補助表示と確認用の見え方を、画面のとおりに入れる。省略時は本来の材質だけ */
   overlays?: boolean;
   /** 省略時は画面と同じ式 */

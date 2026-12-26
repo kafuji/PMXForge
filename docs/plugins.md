@@ -45,8 +45,9 @@ definePlugin({
 1. `id`、`label`、`help`: 番号と、画面に出る名前と説明。`help` は AI も読みます。省けます。
 2. `target`: 何を選んで使うか。`materials` `bones` `morphs` `displayFrames` `rigidBodies` `joints` のどれか。省くと、選択に関係なく使えます。
 3. `min`: 選ぶ数の下限。初めは1です。0にすると、選ばなくても使えます。
-4. `params`: 設定の項目。画面の欄はここから作られます。
-5. `run(context)`: 処理。`async` でもかまいません。設定を変えるたびに、元のモデルの写しに対して呼ばれます。
+4. `reference`: `true` にすると、お手本モデルを使う道具になります。お手本が開かれていなければ、開くように案内が出ます。
+5. `params`: 設定の項目。画面の欄はここから作られます。
+6. `run(context)`: 処理。`async` でもかまいません。設定を変えるたびに、元のモデルの写しに対して呼ばれます。
 
 ## 設定の項目
 
@@ -59,7 +60,7 @@ definePlugin({
 | `text` | 文字 | `default`（空でもよい） |
 | `choice` | 選んだ `value` | `default`、`options: [{ value, label }]` |
 | `choices` | 選んだ `value` の配列 | `default`、`options` |
-| `item` | 要素の番号。選ばなければ `-1` | `target`（`bones` など） |
+| `item` | 要素の番号。選ばなければ `-1` | `target`（`bones` など）。`from: "reference"` で、お手本モデルから選ぶ |
 
 ## `run` に渡されるもの
 
@@ -70,6 +71,7 @@ definePlugin({
 5. `query(options)`、`validate()`: 要素を探す、問題点を調べる。
 6. `note(text, level)`: したことと、しなかったことを画面に出します。`level` を `"warning"` にすると目立ちます。
 7. `select(target, indices)`: 適用した後に選んでおくもの。
+8. `reference`: お手本モデル。形は `model` と同じで、書き換えても反映されません。道具の `reference` を `true` にしたときだけ入り、ほかでは `null` です。
 
 ほかに、計算を助ける `pmx`（AI のスクリプトと同じもの）と、`console` が使えます。
 

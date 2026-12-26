@@ -4,8 +4,9 @@ import { command, runCommand, withKey } from "../commands.ts";
 import { agentOf, answerPermission, askAi, attempt, describeSelection, findAi, leaveOut, removeMark, removeShot, setAgent, setAutoApply, setDraft, setPreviewing, settleProposal, stopAi, toast, useEditor } from "../editor.ts";
 import { describeMark, markSign } from "../focus.ts";
 import type { AgentInfo } from "../server.ts";
+import { sendSkill } from "../skills.ts";
 import { AreaHeader } from "./areas.tsx";
-import { IconButton } from "./controls.tsx";
+import { IconButton, Popover } from "./controls.tsx";
 
 const examples = ["選んだ剛体の揺れを、もう少し柔らかくして", "髪の材質だけ輪郭を細くして、色を髪色に寄せて", "物理テストをして、暴れるところを直して"];
 
@@ -14,7 +15,7 @@ export function AiPanel() {
   const auto = useEditor((s) => s.autoApply), info = useEditor((s) => s.serverInfo), connection = useEditor((s) => s.connection);
   const model = useEditor((s) => s.model), pointing = useEditor((s) => s.pointing);
   const text = useEditor((s) => s.draft), outside = useEditor((s) => s.outsideAi);
-  const agent = useEditor(agentOf), permission = useEditor((s) => s.permission);
+  const skills = useSkills(), agent = useEditor(agentOf), permission = useEditor((s) => s.permission);
   const missing = connection !== "none" && agent && !agent.found && !outside;
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [chat, proposal, busy, permission]);
@@ -35,6 +36,7 @@ export function AiPanel() {
         {missing && <Connect agent={agent} command={info!.mcpCommand} />}
         {chat.length === 0 && !missing && <div className="intro">
           <p>やってほしいことを書くと、AIが変更案を作ります。画面で確かめてから承認できます。</p>
+          {skills.length > 0 && <><h3>よくある仕事<small>押すと、手順書（スキル）を付けてすぐに頼みます</small></h3><SkillButtons brief /><h3>書き方の例</h3></>}
           {examples.map((e) => <button key={e} type="button" onClick={() => setDraft(e)}>{e}</button>)}
           {connection === "none" && <p className="note">AIを使うには、アプリか <code>{cliName} open</code> から開いてください。</p>}
         </div>}
@@ -55,10 +57,35 @@ export function AiPanel() {
         <span className="tools">
           <IconButton icon="pin" label={withKey("ai.point", "3Dビューで、AIに伝える所を円形ブラシで塗って指す")} text="指す" active={pointing} disabled={!model} onClick={() => runCommand(command("ai.point"))} />
           <IconButton icon="camera" label="今の画面を、指した所の番号ごと画像にして添える" text="画像" disabled={!model} onClick={() => runCommand(command("ai.shot"))} />
+          {connection !== "none" && <SkillMenu />}
         </span>
         <IconButton icon="send" label="送る（Enter）" className="send" disabled={text.trim() === "" || busy !== null || !model} onClick={send} />
       </div>
       {agent?.found && <p className="note sent-to">送った文と、AIが調べたモデルの内容や画面の画像は、{agent.sendsTo} に送られます。</p>}
+    </>
+  );
+}
+
+const useSkills = () => { const all = useEditor((s) => s.skills); return useMemo(() => all.filter((x) => x.on && !x.error), [all]); };
+/** 押すとすぐ頼む。入力欄に書きかけの文は、補足として一緒に送る */
+function SkillButtons({ brief = false, onDone }: { brief?: boolean; onDone?: () => void }) {
+  const skills = useSkills(), ready = useEditor((s) => s.model !== null && s.aiBusy === null), noted = useEditor((s) => s.draft.trim() !== "");
+  return (
+    <div className="skill-buttons">{skills.map((x) => (
+      <button key={x.name} type="button" disabled={!ready} title={`${x.description}${noted ? "\n入力欄に書いた文も、一緒に送ります" : ""}`} onClick={() => { onDone?.(); attempt(() => sendSkill(x)); }}><strong>{x.title}</strong>{!brief && <small>{x.description}</small>}</button>
+    ))}</div>
+  );
+}
+function SkillMenu() {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null), close = () => setAnchor(null), noted = useEditor((s) => s.draft.trim() !== "");
+  return (
+    <>
+      <IconButton icon="spark" label="よくある仕事を、手順書（スキル）を付けて頼む" text="スキル" active={anchor !== null} onClick={(e) => setAnchor(anchor ? null : e.currentTarget as HTMLElement)} />
+      {anchor && <Popover anchor={anchor} onClose={close} width={320}><div className="skill-menu">
+        <p className="note">押すと、すぐに頼みます。{noted ? "入力欄に書いた文も、補足として送ります。" : "先に入力欄に書いておくと、補足として一緒に送ります。"}</p>
+        <SkillButtons onDone={close} />
+        <button type="button" className="link" onClick={() => { close(); runCommand(command("app.skills")); }}>スキルを見る・加える…</button>
+      </div></Popover>}
     </>
   );
 }

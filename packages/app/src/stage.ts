@@ -53,6 +53,12 @@ export class Stage {
     await loading;
   }
 
+  dispose(): void {
+    this.wanted = false;
+    this.disposeWorld();
+    this.viewport.dispose();
+  }
+
   show(model: PmxModel): void {
     const before = this.runtime?.model;
     if (!this.runtime || !before || before === model) return;

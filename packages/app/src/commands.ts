@@ -5,7 +5,7 @@ import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKi
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setBlenderOpen, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
-  compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows,
+  compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
@@ -16,6 +16,7 @@ import type { Editor } from "./layout.ts";
 import { assignments } from "./keymap.ts";
 import { showKey } from "./keys.ts";
 import { usableTools } from "./plugins.ts";
+import { openDroppedReference } from "./reference.ts";
 import { chooseFolder, desktop, serverAvailable } from "./server.ts";
 import { bodiesOfJoints, connectedBodies, jointsOfBodies } from "./tools.ts";
 import type { IconName } from "./ui/icons.tsx";
@@ -216,6 +217,9 @@ export const commands: readonly Command[] = [
   { id: "light.spin", label: "光を回す・止める", icon: "rotate", enabled: has, checked: () => getState().lightSpin, run: () => setLightSpin(!getState().lightSpin) },
   { id: "light.compare", label: "すべての光を並べて比べる…", icon: "camera", enabled: has, run: () => attempt(compareLights) },
   { id: "light.reset", label: "光を標準に戻す", icon: "reset", enabled: () => !isStandardLight(getState()), run: resetLight },
+  { id: "reference.open", label: "お手本モデルを開く…", icon: "open", enabled: has, run: chooseReference },
+  { id: "reference.compare", label: "お手本モデルと比べる…", icon: "properties", enabled: () => has() && getState().reference !== null, checked: () => getState().referenceOpen, run: () => setReferenceOpen(!getState().referenceOpen) },
+  { id: "reference.close", label: "お手本モデルを閉じる", icon: "close", enabled: () => getState().reference !== null, run: () => setReference(null) },
   tool("none", "選択だけ", "cursor"), tool("translate", "移動", "move"), tool("rotate", "回転", "rotate"), tool("scale", "拡大縮小", "scale"), tool("all", "移動・回転・拡大縮小", "transform"),
   { id: "tool.space", label: "ギズモの向き: グローバルとローカルを切り替え", icon: "axes", keys: [","], enabled: has, checked: () => getState().gizmoSpace === "local",
     run: () => setGizmo(getState().gizmo, getState().gizmoSpace === "local" ? "world" : "local") },
@@ -227,7 +231,7 @@ export const commands: readonly Command[] = [
     if (motion) setPlaying(!playing); else setPhysics(!physics);
   } },
   { id: "physics.shake", label: "体を揺らして確かめる", icon: "shake", keys: ["shift+ "], enabled: has, run: shake },
-  { id: "physics.reset", label: "物理を初期位置に戻す", icon: "reset", enabled: () => getState().physics, run: () => stage.resetPhysics() },
+  { id: "physics.reset", label: "物理を初期位置に戻す", icon: "reset", enabled: () => getState().physics, run: resetPhysics },
   { id: "physics.test", label: "物理テストをする", icon: "check", enabled: has, run: () => { showPage("check"); setTimeout(() => attempt(testPhysics), 30); } },
   { id: "physics.settings", label: "物理の計算のしかた", icon: "properties", run: () => setPreferences("physics") },
   { id: "motion.toggle", label: "モーションを当てる・外してレストポーズに戻す", icon: "music", keys: ["m"], enabled: () => getState().motion !== null, checked: () => getState().motion !== null && getState().motionOn, run: () => setMotionOn(!getState().motionOn) },
@@ -252,6 +256,7 @@ export const commands: readonly Command[] = [
   { id: "view.background", label: "背景の色…", icon: "view", run: () => setPreferences("view") },
   { id: "app.blender", label: "Blenderとつなぐ…", icon: "properties", run: () => setBlenderOpen(true) },
   { id: "app.preferences", label: "環境設定", icon: "properties", keys: ["ctrl+,"], checked: () => getState().preferences !== null, run: () => setPreferences(getState().preferences ? null : "last") },
+  { id: "app.skills", label: "AIのスキルを管理…", icon: "spark", run: () => setPreferences("skills") },
   { id: "app.plugins", label: "プラグインを管理…", icon: "properties", run: () => setPreferences("plugins") },
   { id: "app.keymap", label: "キー割り当て", icon: "keyboard", run: () => setPreferences("keys") },
   { id: "app.scaleUp", label: "UIを大きくする", icon: "plus", enabled: canScale, run: () => stepScale(1) },
@@ -273,6 +278,11 @@ export const commands: readonly Command[] = [
 function openModel(): void {
   if (serverAvailable) setDialog("open");
   else attempt(async () => openDropped(await chooseFolder()));
+}
+
+function chooseReference(): void {
+  if (serverAvailable) setDialog("openReference");
+  else attempt(async () => openDroppedReference(await chooseFolder()));
 }
 
 /** 道具を開く操作の id。前からある操作は、その id のまま使う */
