@@ -94,7 +94,7 @@ const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
 
 function TopBar() {
   const source = useEditor((s) => s.source), dirty = useEditor((s) => s.dirty), update = useEditor((s) => s.update);
-  useEditor((s) => s.revision);
+  useEditor((s) => s.steps);
   const { past, future } = getHistory();
   return (
     <header className="topbar">

@@ -1,9 +1,9 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
-  MetaError, PmxFormatError, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
+  MetaError, PmxFormatError, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isEdit, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
   bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
-import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
+import type { Author, Collection, Command, DiffEntry, HistoryEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
 import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
 import type { ClipRange, GizmoChange, Light, LightChange, LightPreset, Lighting, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
@@ -42,6 +42,11 @@ export type Hidden = Readonly<Record<PickTarget, ReadonlySet<number>>>;
 const mapHidden = (each: (target: PickTarget) => ReadonlySet<number>): Hidden =>
   ({ materials: each("materials"), bones: each("bones"), rigidBodies: each("rigidBodies"), joints: each("joints") });
 const nothingHidden = mapHidden(() => new Set());
+
+/** 「元に戻す」が効く範囲。edits: モデルの編集だけ、hide: 隠す・表示も、select: 選択も */
+export type UndoScope = "edits" | "hide" | "select";
+/** 履歴に入れる画面の状態。変わったものだけを持つ */
+interface Seen { readonly hidden?: Hidden; readonly selection?: Selection | null }
 
 export type PieName = "view" | "target" | "display" | "action" | "tool" | "physics" | "shading";
 /** key は開いたキー。押したまま方向を選んで離すと、その項目を実行する */
@@ -91,6 +96,9 @@ export interface EditorState {
   readonly source: ModelSource | null;
   readonly dirty: boolean;
   readonly revision: number;
+  /** 履歴が動くたびに増える。モデルを変えない操作でも増える */
+  readonly steps: number;
+  readonly undoScope: UndoScope;
   /** 編集する対象 */
   readonly tab: EditTarget;
   readonly selection: Selection | null;
@@ -208,7 +216,7 @@ export interface EditorState {
 export interface LightSheet { readonly shots: readonly (LightPreset & { readonly url: string })[]; readonly image: Blob; readonly shadingModel: ShadingModel }
 /** 知らせに付けるボタン */
 export interface ToastAction { readonly label: string; readonly run: () => void }
-export type PreferencesTab = "display" | "view" | "physics" | "keys" | "plugins" | "skills";
+export type PreferencesTab = "display" | "view" | "edit" | "physics" | "keys" | "plugins" | "skills";
 export const uiScales: readonly number[] = [70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200];
 export const textSizes: readonly number[] = [10, 11, 12, 13, 14, 15, 16];
 export const rowHeightFor = (textSize: number) => Math.round(20 * textSize / 12);
@@ -223,7 +231,7 @@ function listedIn(layout: Part): EditTarget[] {
 
 let state: EditorState = {
   layout, maximized: null, closedPanels: stored<string[]>("closed-panels", [], allText),
-  model: null, source: null, dirty: false, revision: 0, tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
+  model: null, source: null, dirty: false, revision: 0, steps: 0, undoScope: stored<UndoScope>("undo-scope", "edits", oneOf<UndoScope>("edits", "hide", "select")), tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
   shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
@@ -245,7 +253,7 @@ export function useEditor<T>(selector: (s: EditorState) => T): T {
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => selector(state));
 }
 
-let doc: PmxDocument | null = null;
+let doc: PmxDocument<Seen> | null = null;
 export const getHistory = () => ({ past: doc?.history ?? [], future: doc?.future ?? [] });
 export let stage: Stage;
 /** お手本モデルを見せる、もう1つの画面 */
@@ -288,6 +296,7 @@ export function startStage(container: HTMLElement): () => void {
   stage.setPhysicsSettings(state.physicsSettings);
   const v = stage.viewport;
   dress(v);
+  watchGestures();
   v.onPick = onPick;
   v.onGizmo = onGizmo;
   v.onBox = onBox;
@@ -635,12 +644,17 @@ const askToCopy = async () => await choose("モデルを保存しました。テ
 // ---- 編集の控え ----
 
 let slotTimer: ReturnType<typeof setTimeout> | undefined, waitingSince = 0, kept = false;
+/** 控えを取った（か、これから取る）編集 */
+let slotFor: { readonly model: PmxModel; readonly saved: PmxModel } | null = null;
 /** 書くのと消すのが入れ替わらないように、順に行う。控えを取れなくても、編集は続けられる */
 let slotWork: Promise<unknown> = Promise.resolve();
 const queueSlot = (run: () => Promise<unknown>) => { slotWork = slotWork.then(run).catch(() => {}); };
 /** 保存していない編集があれば、手が止まったときに控えを取る。手が止まらなくても、1分に1度は取る。なくなれば、控えを消す。 */
 function syncRecovery(): void {
+  // 隠す・選ぶだけなら、控えの中身は変わらない
+  if (doc!.dirty && slotFor?.model === doc!.model && slotFor.saved === meta.saved) return;
   clearTimeout(slotTimer);
+  slotFor = null;
   if (!doc!.dirty) {
     waitingSince = 0;
     if (kept) queueSlot(recovery.clear);
@@ -649,6 +663,7 @@ function syncRecovery(): void {
   }
   const path = state.source?.path;
   if (!serverAvailable || !path) return;
+  slotFor = { model: doc!.model, saved: meta.saved };
   waitingSince ||= Date.now();
   slotTimer = setTimeout(() => {
     waitingSince = 0;
@@ -690,9 +705,9 @@ function onDocumentChange(): void {
   if (!doc) return;
   const before = state.model!, model = doc.model;
   syncRecovery();
-  if (before === model) { set({ dirty: doc.dirty }); return; }
+  if (before === model) { set({ dirty: doc.dirty, steps: state.steps + 1 }); return; }
   set({
-    model, dirty: doc.dirty, revision: state.revision + 1, report: null, trial: null, toast: state.toast?.action ? null : state.toast,
+    steps: state.steps + 1, model, dirty: doc.dirty, revision: state.revision + 1, report: null, trial: null, toast: state.toast?.action ? null : state.toast,
     selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden),
   });
   if (state.marks.length > 0) set({ marks: followMarks(before, model, state.marks) });
@@ -782,7 +797,12 @@ export function edit(commands: readonly Command[], label: string, mergeKey?: str
 }
 function apply(commands: readonly Command[], label: string, mergeKey?: string, author: Author = "user"): void {
   if (!doc) throw new Error("モデルを開いてください");
+  const before = state;
   doc.apply(commands, { label, mergeKey, author, ...together });
+  if (state.undoScope === "edits") return;
+  doc.note(doc.history.at(-1)!.label, { before: { hidden: before.hidden, selection: before.selection }, after: { hidden: state.hidden, selection: state.selection } }, true);
+  justEdited = true;
+  queueMicrotask(() => { justEdited = false; });
 }
 let together: { label: string; mergeKey: string } | null = null;
 /** run の中で行う選択中の要素への編集を、1つの履歴にまとめる。 */
@@ -791,8 +811,59 @@ export function editTogether(label: string, mergeKey: string, run: () => void): 
   try { run(); } finally { together = null; }
 }
 export const endEdit = () => doc?.endMerge();
-export function undo(): void { const e = doc?.undo(); if (e) toast(`元に戻しました: ${e.label}`); }
-export function redo(): void { const e = doc?.redo(); if (e) toast(`やり直しました: ${e.label}`); }
+export function undo(): void { const e = step("before"); if (e) toast(`元に戻しました: ${e.label}`); }
+export function redo(): void { const e = step("after"); if (e) toast(`やり直しました: ${e.label}`); }
+function step(side: "before" | "after"): HistoryEntry<Seen> | null {
+  const { selection } = state, entry = (side === "before" ? doc?.undo() : doc?.redo()) ?? null, view = entry?.view;
+  notedIn = null;
+  if (!view) return entry;
+  const to = view[side], from = view[side === "before" ? "after" : "before"];
+  if (to.hidden) { set({ hidden: to.hidden }); showHidden(hideTargets); }
+  // 選択を履歴に入れない設定では、その後に選び直していれば、今の選択を残す
+  if (to.selection !== undefined && (state.undoScope === "select" || sameSelection(selection, from.selection ?? null))) showChosen(to.selection);
+  return entry;
+}
+
+// ---- モデルを変えない操作の履歴 ----
+
+/** 利用者が押すたびに増える。1回の操作で続けて変わったもの（一覧をなぞって選ぶ、隠して選択を外す）は、1つの履歴にまとめる */
+let gesture = 0;
+/** 最後に画面だけの履歴を作った操作 */
+let notedIn: number | null = null;
+/** 編集した直後の、同じ処理の中か。そこで変わる選択（加えたものを選ぶなど）は、編集と一緒に戻す */
+let justEdited = false;
+let gesturesWatched = false;
+function watchGestures(): void {
+  if (gesturesWatched) return;
+  gesturesWatched = true;
+  addEventListener("pointerdown", () => { gesture++; }, true);
+  addEventListener("keydown", (e) => { if (!e.repeat) gesture++; }, true);
+}
+const sameItems = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a === b || (a.size === b.size && [...a].every((i) => b.has(i)));
+const sameSelection = (a: Selection | null, b: Selection | null) =>
+  (!a?.indices.length && !b?.indices.length) || (a?.target === b?.target && sameItems(new Set(a?.indices), new Set(b?.indices)));
+
+/** 隠す・選ぶの変化を、設定に応じて履歴に入れる。before は変える前の画面 */
+function noteView(label: () => string, before: EditorState): void {
+  const { undoScope, hidden, selection } = state;
+  if (!doc || undoScope === "edits") return;
+  const hid = hideTargets.some((t) => !sameItems(before.hidden[t], hidden[t])), chose = !sameSelection(before.selection, selection), join = justEdited || notedIn === gesture;
+  if (!hid && !(chose && (undoScope === "select" || join))) return;
+  const seen = (s: EditorState): Seen => ({ ...(hid ? { hidden: s.hidden } : {}), ...(chose ? { selection: s.selection } : {}) });
+  // 知らせの「元に戻す」は直前の編集のもの。履歴が進んだら、別のものを戻さないように消す
+  if (!join && state.toast?.action) closeToast();
+  // まとめるときの名前は、編集か、隠す・表示のほうを残す。選んだだけなら、最後の選択にする
+  const last = join ? doc.history.at(-1) : undefined;
+  doc.note(last && (isEdit(last) || last.view?.after.hidden) ? last.label : label(), { before: seen(before), after: seen(state) }, join);
+  if (!justEdited) notedIn = gesture;
+}
+export function setUndoScope(undoScope: UndoScope): void {
+  if (undoScope === state.undoScope) return;
+  store("undo-scope", undoScope);
+  set({ undoScope });
+  notedIn = null;
+  doc?.forgetViews();
+}
 
 /** 選択中の要素をまとめて変更する。 */
 export function editSelection(changes: Extract<Command, { op: "update" }>["changes"], label: string, mergeKey?: string): void {
@@ -892,9 +963,21 @@ function overlaysFor(target: EditTarget): EditorState["overlays"] {
 
 const inOrder = (indices: Iterable<number>) => [...new Set(indices)].sort((a, b) => a - b);
 export function setSelection(target: EditTarget, indices: Iterable<number>): void {
-  commitInput();
-  const selection = { target, indices: inOrder(indices) };
+  commitBefore();
+  const selection = { target, indices: inOrder(indices) }, before = state;
   set({ selection, ...onTab(target), overlays: overlaysFor(target), without: { ...state.without, selection: false } });
+  showSelection();
+  noteView(() => selection.indices.length > 0 ? `${describeSelection(selection)}を選択` : "選択を外す", before);
+}
+/** 書きかけの欄を確かめてから選ぶ。そこで入った編集は、これからの選択とは別の履歴にする */
+function commitBefore(): void {
+  const last = doc?.history.at(-1);
+  commitInput();
+  if (doc?.history.at(-1) !== last) justEdited = false;
+}
+/** 履歴の選択に戻す。何も選んでいなかったときは、一覧はそのままにする */
+function showChosen(selection: Selection | null): void {
+  set(selection?.indices.length ? { selection, ...onTab(selection.target), overlays: overlaysFor(selection.target), without: { ...state.without, selection: false } } : { selection: null });
   showSelection();
 }
 export function selectTextures(indices: Iterable<number>): void {
@@ -910,10 +993,12 @@ export function showTextures(indices: Iterable<number>): void {
 export const reveal = (target: Collection, indices: Iterable<number>) => (target === "textures" ? showTextures(indices) : setSelection(target, indices));
 /** 編集する対象を変える。list を渡すと、その一覧に出す。 */
 export function setTab(tab: EditTarget, list: string | null = null): void {
-  commitInput();
+  commitBefore();
   if (state.selection?.target !== tab) {
+    const before = state;
     set({ ...onTab(tab, list), selection: null, overlays: overlaysFor(tab) });
     showSelection();
+    noteView(() => "選択を外す", before);
   } else set(onTab(tab, list));
 }
 /** 対象を変え、どれかの一覧に出す */
@@ -958,8 +1043,13 @@ export const visibleOf = (target: EditTarget, indices: Iterable<number>): number
 };
 export function setHidden(target: PickTarget, indices: Iterable<number>): void {
   if (!state.model) return;
-  set({ hidden: { ...state.hidden, [target]: new Set(indices) } });
+  const before = state, was = before.hidden[target], now = new Set(indices);
+  set({ hidden: { ...before.hidden, [target]: now } });
   showHidden([target]);
+  noteView(() => {
+    const gone = [...now].filter((i) => !was.has(i)), back = [...was].filter((i) => !now.has(i)), name = (indices: number[]) => describeSelection({ target, indices });
+    return back.length === 0 ? `${name(gone)}を隠す` : gone.length === 0 ? `${name(back)}を表示` : `${collectionLabels[target]}の表示を切り替え`;
+  }, before);
 }
 export function toggleOverlay(name: Overlay): void {
   const on = !state.overlays[name];
@@ -1563,6 +1653,7 @@ export const needModel = () => state.model ?? (() => { throw new Error("モデ�
 const needBeside = () => besideStage?.viewport ?? (() => { throw new Error("お手本モデルが画面に出ていません"); })();
 
 async function handleRemote(method: string, p: any, signal: AbortSignal): Promise<unknown> {
+  gesture++;
   switch (method) {
     case "getState": return remoteState();
     case "open":
@@ -1605,9 +1696,11 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       });
     }
     case "undo": {
-      const last = doc?.history.at(-1);
+      const last = doc?.history.findLast(isEdit);
       if (last?.author !== "ai") throw new Error("直前の編集はAIのものではないため、戻せません");
-      doc!.undo();
+      // 人間がその後に隠した・選んだものは、画面ではそのままにする
+      while (doc!.history.includes(last)) doc!.undo();
+      notedIn = null;
       return { undone: last.label };
     }
     case "screenshot": {
@@ -1695,7 +1788,7 @@ function remoteState(): unknown {
     reference: referenceContext(),
     mirrorEditing: state.mirror,
     pendingProposal: proposal && { id: proposal.id, label: proposal.label },
-    history: doc?.history.slice(-10).map((h) => ({ label: h.label, author: h.author })) ?? [],
+    history: doc?.history.filter(isEdit).slice(-10).map((h) => ({ label: h.label, author: h.author })) ?? [],
     missingTextures: state.missing,
   };
 }

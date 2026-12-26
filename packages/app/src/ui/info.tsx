@@ -1,5 +1,5 @@
 /** 情報のエリア。モデルについて見るものを出す。開いても、編集する対象と選択は変わらない。 */
-import { bySeverity, collectionLabels, collections, countOf, getCollection, infoFields, isAtLeast, itemName, severities, severityLabels } from "@pmxforge/core";
+import { bySeverity, collectionLabels, collections, countOf, getCollection, infoFields, isAtLeast, isEdit, itemName, severities, severityLabels } from "@pmxforge/core";
 import type { Collection, PmxModel, Severity } from "@pmxforge/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -199,14 +199,14 @@ function Issues({ found, level, omitted = 0 }: { found: readonly Found[]; level:
 }
 
 function HistoryPage() {
-  useEditor((s) => s.revision);
+  useEditor((s) => s.steps);
   const { past, future } = getHistory();
   const go = (steps: number, run: () => void) => { for (let i = 0; i < steps; i++) run(); };
   return (
     <div className="list-panel scroll"><ul className="history">
       <li className={past.length === 0 ? "current" : ""} onClick={() => go(past.length, undo)}>開いたとき</li>
-      {past.map((h, i) => <li key={`p${i}`} className={i === past.length - 1 ? "current" : ""} onClick={() => go(past.length - 1 - i, undo)}>{h.author === "ai" && <span className="tag ai">AI</span>}{h.label}</li>)}
-      {[...future].reverse().map((h, i) => <li key={`f${i}`} className="future" onClick={() => go(i + 1, redo)}>{h.author === "ai" && <span className="tag ai">AI</span>}{h.label}</li>)}
+      {past.map((h, i) => <li key={`p${i}`} className={`${i === past.length - 1 ? "current" : ""} ${isEdit(h) ? "" : "view-only"}`} onClick={() => go(past.length - 1 - i, undo)}>{h.author === "ai" && <span className="tag ai">AI</span>}{h.label}</li>)}
+      {[...future].reverse().map((h, i) => <li key={`f${i}`} className={`future ${isEdit(h) ? "" : "view-only"}`} onClick={() => go(i + 1, redo)}>{h.author === "ai" && <span className="tag ai">AI</span>}{h.label}</li>)}
     </ul></div>
   );
 }

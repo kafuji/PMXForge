@@ -4,8 +4,8 @@ import { physicsPresets } from "@pmxforge/runtime";
 import type { PhysicsSettings } from "@pmxforge/runtime";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { setBackground, setClip, setDisplay, setPhysicsSettings, setPreferences, setTheme, stage, textSizes, uiScales, useEditor } from "../editor.ts";
-import type { PreferencesTab } from "../editor.ts";
+import { setBackground, setClip, setDisplay, setPhysicsSettings, setPreferences, setTheme, setUndoScope, stage, textSizes, uiScales, useEditor } from "../editor.ts";
+import type { PreferencesTab, UndoScope } from "../editor.ts";
 import { desktop } from "../server.ts";
 import { ColorInput, FloatingWindow, Select, toHex } from "./controls.tsx";
 import { KeyPane } from "./keys.tsx";
@@ -13,7 +13,7 @@ import { NumberInput, resolve } from "./number.tsx";
 import { PluginPane } from "./plugins.tsx";
 import { SkillPane } from "./skills.tsx";
 
-const tabs: readonly (readonly [PreferencesTab, string, () => ReactNode])[] = [["display", "表示", DisplayPane], ["view", "3Dビュー", ViewPane], ["physics", "物理", PhysicsPane], ["keys", "キー割り当て", KeyPane], ["plugins", "プラグイン", PluginPane], ["skills", "AIのスキル", SkillPane]];
+const tabs: readonly (readonly [PreferencesTab, string, () => ReactNode])[] = [["display", "表示", DisplayPane], ["view", "3Dビュー", ViewPane], ["edit", "編集", EditPane], ["physics", "物理", PhysicsPane], ["keys", "キー割り当て", KeyPane], ["plugins", "プラグイン", PluginPane], ["skills", "AIのスキル", SkillPane]];
 
 export function Preferences() {
   const tab = useEditor((s) => s.preferences);
@@ -88,6 +88,25 @@ function ClipRows() {
       <Row label="奥行きの細かさ" help="画面の中心あたりで、前後を見分けられる最小の差。手前の値を大きくするほど細かくなります"><output className="reading">{`${Number(step.toPrecision(2))}mm（深度 ${depth.bits}ビット）`}</output></Row>
       <p className="note">{clip ? "手動の範囲は視点を動かしても変わりません。モデルが欠けたら自動に戻してください。範囲はモデルのファイルごとに覚えます。" : "モデルの大きさと視点に合わせて、いつも最も細かくなる範囲にします。中を覗くために手前を切りたいときなどは、手動にしてください。"}</p>
     </>
+  );
+}
+
+const scopes: readonly (readonly [UndoScope, string, string])[] = [
+  ["edits", "モデルの編集だけ", "隠す・表示と選択は、元に戻す操作の対象になりません。"],
+  ["hide", "編集と、隠す・表示", "隠した・表示した操作も、1つずつ元に戻せます。"],
+  ["select", "編集と、隠す・表示、選択", "Blender と同じく、選択の変更も1つずつ元に戻せます。"],
+];
+
+function EditPane() {
+  const scope = useEditor((s) => s.undoScope), now = scopes.findIndex(([id]) => id === scope);
+  return (
+    <div className="pane">
+      <Row label="元に戻す対象" help="「元に戻す」と「やり直す」が、モデルを変えない操作にも効くかどうか">
+        <Select label="元に戻す対象" value={now} options={scopes.map(([, label], i) => [i, i === 0 ? `${label}（標準）` : label])} onChange={(i) => setUndoScope(scopes[i][0])} />
+      </Row>
+      <p className="note">{scopes[now][2]}</p>
+      {scope !== "edits" && <p className="note">元に戻したあとに隠したり{scope === "select" ? "選んだり" : "表示したり"}すると、そこから先のやり直しはできなくなります。ここの設定を変えると、隠す・表示と選択の履歴は消えます。編集の履歴は残ります。</p>}
+    </div>
   );
 }
 
