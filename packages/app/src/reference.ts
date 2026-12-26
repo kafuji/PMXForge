@@ -2,7 +2,8 @@
 import { collections, comparePose, getCollection, readMeta } from "@pmxforge/core";
 import type { PmxModel, PoseDifference } from "@pmxforge/core";
 import type { ScreenshotOptions, Viewport } from "@pmxforge/render";
-import { getState, needModel, needReference, parse, setReference, toast } from "./editor.ts";
+import { attempt, getState, needModel, needReference, parse, reloadReferenceTextures, setReference, toast, updateReference } from "./editor.ts";
+import type { Reference } from "./editor.ts";
 import { desktop, droppedSource, fileSource, listDir, readFile } from "./server.ts";
 import type { ModelSource } from "./server.ts";
 import { store } from "./settings.ts";
@@ -11,11 +12,46 @@ import { fileName } from "./text.ts";
 /** 最後に頼まれた読み込みの番号。先に頼まれたものが後から届いたら捨てる */
 let opening = 0;
 async function load(name: string, source: ModelSource, read: () => Promise<Uint8Array>): Promise<void> {
-  const id = ++opening, plain = parse(name, await read());
-  let model: PmxModel = plain;
-  // メタ情報が読めなくても、お手本としては使える
-  try { const { text } = await source.meta(); if (text !== null) model = readMeta(plain, text); } catch (e) { toast(`お手本モデルのメタ情報ファイルを読めません。${(e as Error).message}`, "error"); }
+  const id = ++opening, model = await modelOf(name, source, await read());
   if (id === opening) setReference({ model, source });
+}
+async function modelOf(name: string, source: ModelSource, bytes: Uint8Array): Promise<PmxModel> {
+  const plain = parse(name, bytes);
+  // メタ情報が読めなくても、お手本としては使える
+  try { const { text } = await source.meta(); if (text !== null) return readMeta(plain, text); } catch (e) { toast(`お手本モデルのメタ情報ファイルを読めません。${(e as Error).message}`, "error"); }
+  return plain;
+}
+
+let watching: AbortController | null = null;
+/** お手本のPMX、メタ情報、テクスチャのファイルを見張り、変わったら読み直す。場所の分からないもの（ブラウザに落とされたもの）は見張れない */
+export function watchReference(reference: Reference | null): void {
+  watching?.abort();
+  watching = null;
+  const path = reference?.source.path;
+  if (!reference?.source.watch || !path) return;
+  const { source } = reference, now = watching = new AbortController();
+  let { model } = reference, latest = 0;
+  const reload = async (quiet: boolean) => {
+    const id = ++latest;
+    // 消してから書き直す保存もあるので、読めないあいだは前のまま待つ
+    const file = await readFile(path).catch(() => null), next = file && await modelOf(source.name, source, file.bytes);
+    // 読んでいる間に、もう一度変わったか、別のお手本になった
+    if (!next || id !== latest || now.signal.aborted) return;
+    const moved = next.textures.join("\n") !== model.textures.join("\n");
+    model = next;
+    if (moved) watchReference({ model, source });
+    await updateReference({ model, source });
+    if (!quiet) toast("お手本モデルの更新を反映しました");
+  };
+  const start = () => void source.watch!(model.textures, (paths, changed) => {
+    if (changed) { attempt(() => reload(false)); return; }
+    void reloadReferenceTextures(paths);
+    toast(`お手本モデルのテクスチャの更新を反映しました: ${paths.length === 1 ? fileName(paths[0]) : `${paths.length}個`}`);
+  }, now.signal, true).catch(() => {}).then(() => {
+    // サーバーとのつながりが切れたら、間を置いてやり直す。その間の変化も拾う
+    if (watching === now) setTimeout(() => { if (watching === now) { start(); attempt(() => reload(true)); } }, 3000);
+  });
+  start();
 }
 
 export async function openReference(path: string): Promise<void> {

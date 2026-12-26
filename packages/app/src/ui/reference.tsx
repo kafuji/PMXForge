@@ -15,7 +15,8 @@ export function ReferenceView({ scene }: { scene: "dark" | "light" }) {
 }
 function Beside({ reference, scene }: { reference: Reference; scene: "dark" | "light" }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => startBeside(box.current!, reference), [reference]);
+  // ファイルの更新では、画面を作り直さない（updateReference が中身だけを替える）
+  useEffect(() => startBeside(box.current!, reference), [reference.source]);
   return (
     <section className="reference-view" aria-label="お手本モデル">
       <div ref={box} className="stage" />

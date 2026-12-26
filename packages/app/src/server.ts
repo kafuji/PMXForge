@@ -2,6 +2,7 @@
 import type { TextureSource } from "@pmxforge/render";
 import { decodeImage } from "@pmxforge/render";
 import { metaPath } from "@pmxforge/core";
+import { chooseInPage } from "./choice.ts";
 
 function readToken(): string | null {
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -49,9 +50,9 @@ export type UpdateState = {
   version?: string; percent?: number; notes?: string; message?: string; manual?: boolean; zip?: boolean;
 };
 export const desktop: Desktop | null = (globalThis as { desktopBridge?: Desktop }).desktopBridge ?? null;
-/** 選んでもらう。ブラウザの確認画面にはボタンが2つしかないので、「OK」は最初、「キャンセル」は最後の答えにする。 */
+/** 選んでもらう。押されたボタンの番号。閉じたときは cancel の番号 */
 export const choose = (message: string, buttons: readonly string[], cancel = buttons.length - 1): Promise<number> =>
-  desktop?.choose(message, buttons, cancel) ?? Promise.resolve(confirm(message) ? 0 : buttons.length - 1);
+  desktop?.choose(message, buttons, cancel) ?? chooseInPage(message, buttons, cancel);
 export const ask = async (message: string, yes: string): Promise<boolean> => await choose(message, [yes, "キャンセル"]) === 0;
 
 export class ApiError extends Error {
@@ -183,7 +184,8 @@ export interface ModelSource extends TextureSource {
   /** VRMやXPSを変換して開いたもの。保存するまで path はない */
   readonly converted?: Converted;
   /** テクスチャのファイルを見張り、書き換わるたびに知らせる。止めるか、つながりが切れるまで続く。見張れない開き方なら null */
-  readonly watch: ((textures: readonly string[], onChange: (paths: string[]) => void, signal: AbortSignal) => Promise<void>) | null;
+  /** self: モデルとメタ情報ファイルも見張る。変わったら onChange の model が true になる */
+  readonly watch: ((textures: readonly string[], onChange: (paths: string[], model: boolean) => void, signal: AbortSignal, self?: boolean) => Promise<void>) | null;
 }
 
 export function fileSource(path: string, mtime: string | null): ModelSource {
@@ -198,9 +200,9 @@ export function fileSource(path: string, mtime: string | null): ModelSource {
         return image;
       } catch { missing.add(texture); return null; }
     },
-    async watch(textures, onChange, signal) {
-      const res = await api("watch", { method: "POST", body: JSON.stringify({ model: base.path, textures }), signal });
-      await readLines(res, (line) => onChange((line as { changed: string[] }).changed));
+    async watch(textures, onChange, signal, self = false) {
+      const res = await api("watch", { method: "POST", body: JSON.stringify({ model: base.path, textures, self }), signal });
+      await readLines(res, (line) => { const { changed, model } = line as { changed: string[]; model: boolean }; onChange(changed, model); });
     },
   };
 }

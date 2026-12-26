@@ -221,7 +221,7 @@ class Viewport {
 | `GET /api/bridge?id=` | 画面が、その番号の中身を受け取る。返事が済むと消える |
 | `/api/skills` | スキル。`GET` で `{ folder, skills }`、`POST { text, overwrite }`（`text` は SKILL.md の中身）で加え、`DELETE ?name=` で消す |
 | `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集（`noteMaterials`）は `/api/recovery/note`（`POST { text }`、`GET`）に、PMXより先に書く |
-| `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |
+| `POST /api/watch` | `{ model, textures, self }` のテクスチャを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス], model }`）で知らせる。`self` が true なら、PMX とメタ情報ファイルも見張り、変わると `model` が true になる。接続を閉じるまで続く |
 | `GET /api/list?dir=絶対パス` | フォルダーの一覧（省略時はドライブとホーム） |
 | `WS /ws` | サーバー→画面 `{ id, method, params }`、画面→サーバー `{ id, result }` / `{ id, error }`。通知は `{ event, data }` |
 | `POST /api/assistant` | `{ agent, text, context, sessionId? }` を選んだエージェントに渡し、経過を1行1件のJSON（session, text, tool, ask, done）で返す。渡す道具は `mcp --panel` のものだけで、保存はさせない |
@@ -290,7 +290,8 @@ class Viewport {
 1. お手本は、同じシーンに置かず、もう1つの `Stage`（`Viewport`）で見せる。視点は `pairWith` で完全にそろう。横や真上から見ても重ならず、選択、ギズモ、「指す」、影、奥行きの範囲が、お手本に触れることはない。
 2. お手本は `EditorState.reference` に置くだけで、編集する口（`applyCommands` や履歴）には渡さない。3Dビューの見え方の設定（シェーディング、光、影、補助表示、物理）は、`editor.ts` の `viewports()` と `besideStage` を通して両方に当てる。設定を足すときも、ここに加える。
 3. 差の計算は `core/src/reference.ts`、値を写すのは標準の道具（`builtin/copy.ts`）。位置、向き、番号でつながるものは写さない。番号の意味がモデルごとに違うため。
-4. プラグインには、`reference: true` と書いた道具にだけ渡す。大きなモデルを、使わない道具のたびに囲いへ写さないため。
+4. 場所の分かるお手本は、PMX、メタ情報、テクスチャのファイルを見張り、変わったら読み直す（`watchReference`）。画面は作り直さず、視点も変えない。編集中のモデルは、利用者の編集を消さないように、テクスチャだけを読み直す。
+5. プラグインには、`reference: true` と書いた道具にだけ渡す。大きなモデルを、使わない道具のたびに囲いへ写さないため。
 
 ### ほかの形式の変換
 

@@ -199,16 +199,16 @@ test("テクスチャを、別のフォルダーへ保存したモデルに付�
   assert.deepEqual([await readFile(join(to, "tex", "b.bmp"), "utf8"), await readdir(outside)], ["old", ["d.png"]]);
 });
 
-test("テクスチャの見張り: 上書き、置き換え、削除、後からの追加", async () => {
+test("ファイルの見張り: 上書き、置き換え、削除、後からの追加、モデル", async () => {
   const home = join(dir, "watch"), model = join(home, "a.pmx");
   await mkdir(join(home, "tex"), { recursive: true });
   for (const name of ["a.png", "b.png", "same.png"]) await writeFile(join(home, "tex", name), "1");
   const abort = new AbortController();
   const res = await fetch(`http://127.0.0.1:${server.port}/api/watch`, {
-    method: "POST", signal: abort.signal, headers: { "x-editor-token": server.token }, body: JSON.stringify({ model, textures: ["tex\\A.png", "tex/b.png", "tex/same.png", "tex/new.png"] }),
+    method: "POST", signal: abort.signal, headers: { "x-editor-token": server.token }, body: JSON.stringify({ model, self: true, textures: ["tex\\A.png", "tex/b.png", "tex/same.png", "tex/new.png"] }),
   });
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-  const next = async () => JSON.parse((await reader.read()).value!).changed;
+  const line = async () => JSON.parse((await reader.read()).value!), next = async () => (await line()).changed;
   await writeFile(join(home, "tex", "a.png"), "22");
   assert.deepEqual(await next(), ["tex\\A.png"]);
   await writeFile(join(home, "tex", "b.tmp"), "333");
@@ -218,6 +218,8 @@ test("テクスチャの見張り: 上書き、置き換え、削除、後から
   assert.deepEqual(await next(), ["tex/b.png"]);
   await writeFile(join(home, "tex", "new.png"), "4");
   assert.deepEqual(await next(), ["tex/new.png"]);
+  await writeFile(model, "changed");
+  assert.deepEqual(await line(), { changed: [], model: true });
   abort.abort();
 });
 

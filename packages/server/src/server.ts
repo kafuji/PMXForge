@@ -158,9 +158,9 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       }
       case "PUT /api/texture": await writeTexture(q.get("model"), q.get("path") ?? "", await readBody(req, 256 << 20)); return sendJson(res, 200, { ok: true });
       case "POST /api/watch": {
-        const { model, textures } = await readJson(req, 4 << 20), abort = new AbortController();
+        const { model, textures, self } = await readJson(req, 4 << 20), abort = new AbortController();
         res.on("close", () => abort.abort());
-        await watchTextures(await checkReadable(String(model ?? "")), texts(textures, "textures"), (changed) => res.write(`${JSON.stringify({ changed })}\n`), abort.signal);
+        await watchTextures(await checkReadable(String(model ?? "")), texts(textures, "textures"), self === true, (changed, own) => res.write(`${JSON.stringify({ changed, model: own })}\n`), abort.signal);
         res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
         res.flushHeaders();
         return;
