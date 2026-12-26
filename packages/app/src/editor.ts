@@ -1,6 +1,6 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
-  MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
+  MetaError, PmxFormatError, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
   builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
@@ -11,13 +11,13 @@ import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, answerAssistant, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile,
+  ApiError, answerAssistant, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
 } from "./server.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
-import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
+import type { AgentInfo, Converted, ModelSource, ServerInfo, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
-import { fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { besideOf, fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
@@ -328,17 +328,26 @@ export async function openPath(path: string): Promise<void> {
       forget(path);
       throw new Error(`${e.message}\n「最近使ったモデル」から外しました`);
     });
+    if (canConvert(path)) return convert(fileName(path), bytes, fileName(folderOf(path)), (await listDir(folderOf(path))).entries.map((e) => e.name), fileSource(path, mtime));
     return { bytes, source: fileSource(path, mtime) };
   });
   if (opened) remember(path);
 }
 
+/** ほかの形式を、まだ保存していないPMXにする。 */
+async function convert(name: string, bytes: Uint8Array, folder: string, siblings: readonly string[], original: ModelSource): Promise<Opened> {
+  const { model, files, notes } = await convertModel(name, bytes, siblings, folder).catch((e) => { throw notOpened(name, e); });
+  return { bytes: writePmx(model), source: convertedSource(`${convertedName(name, folder)}.pmx`, original, files), notes: notes.map((n) => `${n.level === "warning" ? "注意: " : ""}${n.text}`) };
+}
+/** 変換できるファイルのうち、開くもの。同じモデルの文字版（.mesh.ascii）は、ほかになければ使う */
+const convertible = (names: readonly string[]): string[] => { const all = names.filter(canConvert), main = all.filter((n) => !/\.ascii$/i.test(n)); return main.length > 0 ? main : all; };
+
 /** デスクトップアプリに落とされたファイルかフォルダー。場所が分かるので、そのまま上書き保存できる。 */
 export async function openDroppedPath(path: string): Promise<void> {
-  if (/\.(pmx|pmd|vmd)$/i.test(path)) { await openPath(path); return; }
-  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMXかVMDのファイルか、モデルのフォルダーを落としてください") : e; });
-  const models = inside.entries.filter((e) => e.kind === "file" && /\.pmx$/i.test(e.name));
-  if (models.length === 1) { await openPath(models[0].path); return; }
+  if (/\.(pmx|pmd|vmd)$/i.test(path) || canConvert(path)) { await openPath(path); return; }
+  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMX、VRM、XPS、VMDのファイルか、モデルのフォルダーを落としてください") : e; });
+  const files = inside.entries.filter((e) => e.kind === "file").map((e) => e.path), pmx = files.filter((p) => /\.pmx$/i.test(p)), models = pmx.length > 0 ? pmx : convertible(files);
+  if (models.length === 1) { await openPath(models[0]); return; }
   const chosen = await desktop!.chooseFile("model", path);
   if (chosen) await openPath(chosen);
 }
@@ -346,9 +355,16 @@ export async function openDroppedPath(path: string): Promise<void> {
 export async function openDropped(files: ReadonlyMap<string, File>): Promise<void> {
   const names = [...files.keys()];
   const vmd = names.find((n) => /\.vmd$/i.test(n)), pmx = names.filter((n) => /\.pmx$/i.test(n)).sort((a, b) => a.length - b.length);
+  const [other] = convertible(names);
+  if (pmx.length === 0 && other !== undefined) {
+    const folder = other.slice(0, other.lastIndexOf("/") + 1);
+    await loadModel(fileName(other), async () => convert(fileName(other), new Uint8Array(await files.get(other)!.arrayBuffer()), fileName(folder.slice(0, -1)),
+      names.filter((n) => n.startsWith(folder) && !n.slice(folder.length).includes("/")).map(fileName), droppedSource(other, files)));
+    return;
+  }
   if (pmx.length === 0) {
     if (vmd) { loadMotion(new Uint8Array(await files.get(vmd)!.arrayBuffer()), fileName(vmd)); return; }
-    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMXかVMDのファイルが見つかりません");
+    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMX、VRM、XPS、VMDのファイルが見つかりません");
   }
   if (pmx.length > 1) toast(`PMXが${pmx.length}個ありました。「${pmx[0]}」を開きます`);
   await loadModel(pmx[0], async () => ({
@@ -361,6 +377,8 @@ let opening = 0;
 interface Opened {
   readonly bytes: Uint8Array;
   readonly source: ModelSource;
+  /** ほかの形式から変換したとき。何をしたか。まだ保存していない扱いにする */
+  readonly notes?: readonly string[];
   /** 控えから復元したとき。まだ保存していない扱いにする。note: PMXに入らない編集の控え、saved: 元のファイルの中身（どちらも、なければ null） */
   readonly restored?: { readonly note: string | null; readonly saved: Uint8Array | null };
 }
@@ -370,7 +388,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
   const id = ++opening, before = doc?.model;
   set({ loading: name });
   try {
-    const { bytes, source, restored } = await read(), opened = parse(name, bytes);
+    const { bytes, source, restored, notes } = await read(), opened = parse(name, bytes);
     let metaProblem: string | null = null;
     const { text } = await source.meta().catch((e: Error) => { metaProblem = e.message; return { text: null }; });
     const withMeta = (model: PmxModel): PmxModel => {
@@ -386,7 +404,7 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     set({ trial: null });
     dropAttachments();
     current = null;
-    doc = new PmxDocument(model, restored ? null : model);
+    doc = new PmxDocument(model, restored || notes ? null : model);
     meta = { base: saved, text, file: text, saved };
     doc.subscribe(onDocumentChange);
     set({
@@ -401,7 +419,9 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
     syncWatch();
     if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
     await loading;
-    if (state.source === source) noteMissing(source);
+    if (state.source === source) {
+      if (notes) { syncMissing(source); toast(["PMXに変換して開きました。まだ保存していません", ...notes].join("\n")); } else noteMissing(source);
+    }
     if (metaProblem !== null) toast(`メタ情報ファイル（${metaPath(source.name)}）を読めないため、材質タイプと発光などは出ません。${metaProblem}`, "error");
     return true;
   } finally {
@@ -409,8 +429,9 @@ async function loadModel(name: string, read: () => Promise<Opened>): Promise<boo
   }
 }
 function parse(name: string, bytes: Uint8Array): PmxModel {
-  try { return readPmx(bytes); } catch (e) { throw e instanceof PmxFormatError ? new Error(`「${name}」を開けません。${e.message}`) : e; }
+  try { return readPmx(bytes); } catch (e) { throw notOpened(name, e); }
 }
+const notOpened = (name: string, e: unknown) => (e instanceof PmxFormatError ? new Error(`「${name}」を開けません。${e.message}`) : e);
 /** 読めなかったテクスチャを、今のモデルが使うものに限って状態に移す。 */
 function syncMissing(source: ModelSource): void {
   if (state.source === source) set({ missing: state.model!.textures.filter((path) => source.missing.has(path)) });
@@ -486,7 +507,13 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
     if (next !== null) download(metaPath(source.name), next);
     meta = { ...meta, saved: model };
     now.markSaved(model);
+    if (source.converted?.images.size) toast("PMXだけを保存しました。画像も保存するには、アプリで開いてください", "error");
     return source.name;
+  }
+  const { converted } = source;
+  if (converted) {
+    const clashes = await clashingImages(target, converted.images);
+    if (clashes.length > 0) throw new Error(`同じ名前の別の画像（${clashes[0]}${clashes.length > 1 ? ` など${clashes.length}個` : ""}）がすでにあるため、保存しませんでした。別のフォルダーに保存してください`);
   }
   const plan = await planMeta(source, target, model, existing === "refuse"), bytes = writePmx(model);
   let mtime: string;
@@ -513,7 +540,9 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
   if (!same) {
     // 写さなければ、テクスチャは開いたときの場所から読み続けるので、今の表示は変わらない
     if (source.base && existing !== "refuse") copied = await offerTextures(source.base, target, model.textures);
-    const next: ModelSource = { ...source, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), metaBackedUp: plan.write };
+    const files = converted ? fileSource(target, mtime) : source;
+    if (converted) { copied = await placeImages(converted, target, model.textures); converted.settle(files); }
+    const next: ModelSource = { ...source, base: files.base, watch: files.watch, converted: undefined, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), metaBackedUp: plan.write };
     set({ source: next, dialog: null });
     syncWatch();
     if (state.clip) setClip(state.clip);
@@ -523,6 +552,16 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
   now.markSaved(model);
   toast(`保存しました${plan.write ? `。メタ情報は ${fileName(metaPath(target))} に書きました` : ""}${copied}`);
   return target;
+}
+/** 変換したモデルの画像を、保存先に置く。なければ絵が出ないので、尋ねずに置く。結果を文にして返す。 */
+async function placeImages({ from, images }: Converted, target: string, textures: readonly string[]): Promise<string> {
+  try {
+    const written = await writeImages(target, images), near = textures.filter((t) => !images.has(t));
+    if (from === null) return `。テクスチャ${written}個を書きました${near.length > 0 ? `。${near.length}個は、元のフォルダーからコピーしてください` : ""}`;
+    if (near.length === 0 || folderOf(from) === folderOf(target)) return written > 0 ? `。テクスチャ${written}個を書きました` : "";
+    const { copied, missing, failed } = await copyTextures(from, target, near), lost = missing.length + failed.length;
+    return `。テクスチャ${written + copied}個を書きました${lost > 0 ? `。${lost}個はコピーできませんでした` : ""}`;
+  } catch (e) { return `。テクスチャを書けませんでした。${(e as Error).message}`; }
 }
 /** 別のフォルダーに保存したとき、テクスチャも写すかを尋ねる。写したら、そこから読むようにする。結果を文にして返す。 */
 async function offerTextures(base: { path: string }, target: string, textures: readonly string[]): Promise<string> {
@@ -1090,7 +1129,8 @@ export function setDialog(dialog: EditorState["dialog"]): void {
   attempt(async () => {
     if (dialog === "saveAs") {
       // 上書きの確認は、Windowsの保存画面が済ませている
-      const path = await desktop!.chooseSavePath("model", near ?? state.source!.name);
+      const { name, converted } = state.source!, from = converted?.from;
+      const path = await desktop!.chooseSavePath("model", from ? besideOf(from, name) : near ?? name);
       if (path) await save(path, "overwrite");
       return;
     }
@@ -1553,7 +1593,7 @@ const remoteSelection = () => (hidesSelection() ? null : selectionContext().sele
 function remoteState(): unknown {
   const { model, source, dirty, revision, proposal } = state, selection = hidesSelection() ? null : state.selection, { marks, shots } = attached(), now = working();
   return {
-    path: source?.path ?? null, name: model?.info.name ?? null, dirty, revision,
+    path: source?.path ?? null, ...(source?.converted?.from ? { convertedFrom: source.converted.from } : {}), name: model?.info.name ?? null, dirty, revision,
     counts: model && { vertices: model.vertices.count, faces: model.indices.length / 3, ...Object.fromEntries(collections.map((c) => [c, getCollection(model, c).length])) },
     selection: selection && model && {
       ...selection, names: selection.indices.slice(0, 50).map((i) => itemName(selection.target, getCollection(model, selection.target)[i])),

@@ -118,7 +118,7 @@ function toonImage([r, g, b]: Vec3): Uint8Array {
   return bytes;
 }
 
-export async function readVrm(file: string, bytes: Uint8Array): Promise<Source> {
+export async function readVrm(name: string, bytes: Uint8Array): Promise<Source> {
   const gltf = new Gltf(bytes), { json } = gltf;
   const spec = json.extensions?.VRMC_vrm ? readNew(gltf) : json.extensions?.VRM ? readOld(gltf) : null;
   if (!spec) throw new PmxFormatError("VRMの情報がありません（ふつうの glTF には対応していません）");
@@ -249,7 +249,7 @@ export async function readVrm(file: string, bytes: Uint8Array): Promise<Source> 
   if (sways.length > 0) notes.push({ level: "info", text: `揺れもの${sways.length}列に、剛体とジョイントを付けました。硬さは元の設定からの見当です` });
   notes.push({ level: "info", text: "法線マップと発光は、PMXに入らないため読んでいません" });
   return {
-    name: spec.title || file.replace(/\.vrm$/i, ""), comment: spec.comment, bones, textures, materials, morphs, sways, files, notes,
+    name: spec.title || name, comment: spec.comment, bones, textures, materials, morphs, sways, files, notes,
     mesh: { positions: Float32Array.from(positions), normals: Float32Array.from(normals), uvs: Float32Array.from(uvs), weights, indices },
     colliders: spec.colliders.map((c): SourceCollider => ({ bone: c.node, radius: c.radius * unitsPerMeter, from: point(transform(world[c.node], c.from, 1)), to: point(transform(world[c.node], c.to, 1)) })),
   };

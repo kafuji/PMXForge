@@ -34,7 +34,7 @@ const help = `${name} - PMXモデルエディタ
   ${name} tool <道具> <file> [--match 正規表現 | --where JSON] [--params JSON] (-o <out> | --dry-run) [--force]
                                                    道具を使う。対象は --match か --where で選ぶ
   ${name} convert <file.vrm|.xps|.mesh|.mesh.ascii> -o <out.pmx> [--force]
-                                                   VRMやXPSをPMXにする（試作）。テクスチャは出力先の隣に置く
+                                                   VRMやXPSをPMXにする。テクスチャは出力先の隣に置く
   ${name} physics <file> [--seconds n] [--motion a.vmd] [--preset mmd|revivr]
                                                    物理の揺れを数値で確かめる。既定は MMD に近い動き
 
@@ -257,7 +257,7 @@ async function run(argv: string[]): Promise<number> {
       if (opt.out === undefined) return usage("-o で出力先を指定してください");
       const source = resolve(file), out = resolve(opt.out), from = dirname(source), to = dirname(out), refuse = opt.force !== true;
       const bytes = await readFile(source).catch((e) => { throw toUserError(e, source); });
-      const { model, files, notes } = await convertModel(basename(source), bytes, await readdir(from)), made = new Set(files.map((f) => f.path));
+      const { model, files, notes } = await convertModel(basename(source), bytes, await readdir(from), basename(from)), made = new Set(files.map((f) => f.path));
       const writes = files.map((f) => ({ path: join(to, ...f.path.split("\\")), write: (path: string, flag: string) => writeFile(path, f.bytes, { flag }) }));
       // XPSの画像は、元のファイルの隣にあるものを写す
       const near = from === to ? [] : model.textures.filter((t) => !made.has(t));

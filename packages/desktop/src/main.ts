@@ -18,7 +18,7 @@ app.setPath("userData", join(home(), "desktop"));
 Menu.setApplicationMenu(null);
 
 /** エクスプローラーから渡されたファイル */
-const given = process.argv.slice(1).find((a) => /\.(pmx|vmd)$/i.test(a));
+const given = process.argv.slice(1).find((a) => /\.(pmx|vmd|vrm|xps|mesh|mesh\.ascii)$/i.test(a));
 const file = given ? resolve(given) : null;
 
 const statePath = () => join(app.getPath("userData"), "window.json");
@@ -92,14 +92,14 @@ async function start(): Promise<void> {
     return run(...args);
   });
   handle("ready", () => { ready = true; if (waiting) page.send("open", waiting); waiting = null; });
-  const kinds = { model: ["モデル", "pmx"], motion: ["モーション", "vmd"], csv: ["CSV", "csv"], image: ["画像", "png", "jpg", "jpeg", "bmp", "tga", "dds", "gif", "webp", "sph", "spa"] };
+  const kinds = { model: ["モデル", "pmx", "vrm", "xps", "mesh", "ascii"], motion: ["モーション", "vmd"], csv: ["CSV", "csv"], image: ["画像", "png", "jpg", "jpeg", "bmp", "tga", "dds", "gif", "webp", "sph", "spa"] };
   const filters = (kind: keyof typeof kinds) => { const [name, ...extensions] = kinds[kind]; return [{ name, extensions }]; };
   handle("choose-file", async (kind: keyof typeof kinds, near: string | null) => {
     const r = await dialog.showOpenDialog(w, { title: `${kinds[kind][0]}を開く`, defaultPath: near ?? undefined, filters: filters(kind), properties: ["openFile"] });
     return r.canceled ? null : r.filePaths[0];
   });
   handle("choose-save-path", async (kind: keyof typeof kinds, near: string) => {
-    const r = await dialog.showSaveDialog(w, { title: kind === "csv" ? "CSVに書き出す" : "名前を付けて保存", defaultPath: near, filters: filters(kind) });
+    const r = await dialog.showSaveDialog(w, { title: kind === "csv" ? "CSVに書き出す" : "名前を付けて保存", defaultPath: near, filters: kind === "model" ? [{ name: "モデル", extensions: ["pmx"] }] : filters(kind) });
     return r.canceled ? null : r.filePath;
   });
   const ask = async (message: string, buttons: string[], cancelId = buttons.length - 1) =>

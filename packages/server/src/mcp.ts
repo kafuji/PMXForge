@@ -56,7 +56,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   const server = new McpServer({ name: cliName, version }, { instructions: panel ? panelInstructions : instructions });
 
   if (!panel) server.registerTool("open_model", {
-    description: "編集画面でPMXファイルを開く。エディタが起動していなければ起動してブラウザを開く。path を省くと画面だけを開く。未保存の編集があると失敗する。",
+    description: "編集画面でPMXファイルを開く。VRMとXPS（.xps、.mesh、.mesh.ascii）は、PMXに変換し、まだ保存していないモデルとして開く。エディタが起動していなければ起動してブラウザを開く。path を省くと画面だけを開く。未保存の編集があると失敗する。",
     inputSchema: { path: z.string().optional().describe("PMXファイルの絶対パス") },
   }, async ({ path }) => {
     const file = path === undefined ? undefined : await checkReadable(resolve(path));

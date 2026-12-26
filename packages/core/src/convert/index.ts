@@ -23,11 +23,17 @@ const isVrm = (name: string) => /\.vrm$/i.test(name);
 /** 変換して開けるファイルか */
 export const canConvert = (name: string): boolean => isVrm(name) || /\.(xps|mesh|mesh\.ascii)$/i.test(name);
 
-/** siblings は、モデルと同じフォルダーにあるファイルの名前。XPSのテクスチャを探すのに使う */
-export async function convertModel(name: string, bytes: Uint8Array, siblings: readonly string[] = []): Promise<Converted> {
+/** 変換したモデルの名前。XPSのファイル名はどれも同じ（generic_item など）なので、フォルダーの名前を使う */
+export function convertedName(name: string, folder = ""): string {
+  const stem = name.replace(/\.(vrm|xps|mesh|mesh\.ascii)$/i, "");
+  return folder !== "" && /^(generic_item|xps|model)$/i.test(stem) ? folder : stem;
+}
+
+/** siblings は、モデルと同じフォルダーにあるファイルの名前（XPSのテクスチャを探す）、folder はそのフォルダーの名前 */
+export async function convertModel(name: string, bytes: Uint8Array, siblings: readonly string[] = [], folder = ""): Promise<Converted> {
   if (!canConvert(name)) throw new PmxFormatError("変換できるのは .vrm、.xps、.mesh、.mesh.ascii です");
   let source: Source;
-  try { source = isVrm(name) ? await readVrm(name, bytes) : readXps(name, bytes, siblings); } catch (e) {
+  try { source = isVrm(name) ? await readVrm(convertedName(name, folder), bytes) : readXps(convertedName(name, folder), bytes, siblings, /\.ascii$/i.test(name)); } catch (e) {
     // 壊れたファイルでは、範囲の外を読む
     throw e instanceof RangeError || e instanceof TypeError || e instanceof SyntaxError ? new PmxFormatError(`ファイルが壊れているか、知らない書き方です（${e.message}）`) : e;
   }

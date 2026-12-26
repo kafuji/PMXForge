@@ -149,6 +149,14 @@ async function readLines(res: Response, onLine: (line: unknown) => void): Promis
 
 // ---- モデルの出どころ ----
 
+export interface Converted {
+  /** 元のファイルの場所。ブラウザに直接落とされたファイルでは null */
+  readonly from: string | null;
+  /** 保存するときに一緒に書く画像 */
+  readonly images: ReadonlyMap<string, Uint8Array<ArrayBuffer>>;
+  /** 保存した後は、保存先のファイルから読む */
+  readonly settle: (saved: ModelSource) => void;
+}
 export interface ModelSource extends TextureSource {
   readonly name: string;
   /** サーバー経由で開いたファイルの場所。ブラウザに直接落とされたファイルでは null */
@@ -163,6 +171,8 @@ export interface ModelSource extends TextureSource {
   readonly meta: () => Promise<MetaFile>;
   /** 開いてから、メタ情報ファイルの .bak を残したか */
   metaBackedUp?: boolean;
+  /** VRMやXPSを変換して開いたもの。保存するまで path はない */
+  readonly converted?: Converted;
   /** テクスチャのファイルを見張り、書き換わるたびに知らせる。止めるか、つながりが切れるまで続く。見張れない開き方なら null */
   readonly watch: ((textures: readonly string[], onChange: (paths: string[]) => void, signal: AbortSignal) => Promise<void>) | null;
 }
@@ -184,6 +194,45 @@ export function fileSource(path: string, mtime: string | null): ModelSource {
       await readLines(res, (line) => onChange((line as { changed: string[] }).changed));
     },
   };
+}
+
+/** 変換したモデル。取り出した画像はメモリーから、ほかは元のファイル（original）の隣から読む。 */
+export function convertedSource(name: string, original: ModelSource, files: readonly { readonly path: string; readonly bytes: Uint8Array }[]): ModelSource {
+  const missing = new Set<string>(), images = new Map(files.map((f) => [f.path, new Uint8Array(f.bytes)]));
+  let saved: ModelSource | null = null;
+  return {
+    name, path: null, mtime: null, base: null, missing, watch: null,
+    async meta() { return { text: null, mtime: "0" }; },
+    converted: { from: original.path, images, settle: (to) => { saved = to; } },
+    async load(texture) {
+      const own = saved ? undefined : images.get(texture), image = await (own ? decodeImage(own.slice().buffer, texture).catch(() => null) : (saved ?? original).load(texture));
+      if (image) missing.delete(texture); else missing.add(texture);
+      return image;
+    },
+  };
+}
+/** 保存先にある、同じ名前の画像。なければ null */
+const imageAt = async (target: string, path: string): Promise<Uint8Array | null> => {
+  const res = await api(`texture?model=${encodeURIComponent(target)}&path=${encodeURIComponent(path)}`).catch(missingAsNull);
+  return res && new Uint8Array(await res.arrayBuffer());
+};
+/** 保存先に、同じ名前で中身の違う画像があれば、その名前。上書きもせず、違う画像のまま使いもしないため、先に確かめる */
+export async function clashingImages(target: string, images: Converted["images"]): Promise<string[]> {
+  const found = await Promise.all([...images].map(async ([path, bytes]) => {
+    const there = await imageAt(target, path);
+    return !there || (there.length === bytes.length && there.every((v, i) => v === bytes[i])) ? [] : [path];
+  }));
+  return found.flat();
+}
+/** 画像を書き、書いた数を返す。clashingImages で確かめた後に呼ぶので、すでにあるものは同じ画像 */
+export async function writeImages(target: string, images: Converted["images"]): Promise<number> {
+  let written = 0;
+  for (const [path, body] of images) {
+    if (await imageAt(target, path)) continue;
+    await api(`texture?model=${encodeURIComponent(target)}&path=${encodeURIComponent(path)}`, { method: "PUT", body });
+    written++;
+  }
+  return written;
 }
 
 const normal = (p: string) => p.replaceAll("\\", "/").replace(/^\.\//, "").normalize("NFC").toLowerCase();

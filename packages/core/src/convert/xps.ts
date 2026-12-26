@@ -125,8 +125,8 @@ function finder(siblings: readonly string[]): (name: string) => string | null {
   return (name) => exact.get(name.toLowerCase()) ?? loose.get(stem(name)) ?? null;
 }
 
-export function readXps(file: string, bytes: Uint8Array, siblings: readonly string[]): Source {
-  const { bones, meshes } = /\.ascii$/i.test(file) ? readAscii(bytes) : readBinary(bytes), role = rolesOf(bones);
+export function readXps(name: string, bytes: Uint8Array, siblings: readonly string[], ascii: boolean): Source {
+  const { bones, meshes } = ascii ? readAscii(bytes) : readBinary(bytes), role = rolesOf(bones);
   const at = ([x, y, z]: Vec3): Vec3 => [x * unitsPerMeter, y * unitsPerMeter, -z * unitsPerMeter];
   const notes: { text: string; level: "info" | "warning" }[] = [];
 
@@ -171,7 +171,7 @@ export function readXps(file: string, bytes: Uint8Array, siblings: readonly stri
   if (sets.size > 0) notes.push({ level: "info", text: `初めは見えない部品${sets.size}組を透明にし、「表示」のモーフで出せるようにしました: ${[...sets.keys()].slice(0, 8).join("、")}` });
   notes.push({ level: "warning", text: "XPSには、表情のモーフと揺れものの設定がありません。要るものは作ってください" });
   return {
-    name: file.replace(/\.(xps|mesh|mesh\.ascii)$/i, ""), comment: "", textures, materials, notes,
+    name, comment: "", textures, materials, notes,
     bones: bones.map((b, i): SourceBone => ({ name: b.name, parent: b.parent, position: at(b.position), role: role[i] })),
     mesh: { positions, normals, uvs, weights, indices: Uint32Array.from(indices) },
     morphs: [...sets].map(([set, list]): SourceMorph => ({ name: `表示${set}`, nameEn: `show ${set}`, panel: 4, shape: { kind: "show", materials: list } })),

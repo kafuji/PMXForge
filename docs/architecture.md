@@ -205,6 +205,7 @@ class Viewport {
 | `GET /api/file?path=絶対パス` | ファイルの中身 |
 | `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
+| `PUT /api/texture?model=絶対パス&path=PMX内のパス` | 変換で取り出した画像を、同じ配置で書く。書き換えない・外に書かないのは `copy-textures` と同じ |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
 | `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集（`noteMaterials`）は `/api/recovery/note`（`POST { text }`、`GET`）に、PMXより先に書く |
 | `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |
@@ -263,9 +264,10 @@ class Viewport {
 3. 標準の道具はその場で動かし、加えたプラグインは必ずAIのスクリプトと同じ囲いで動かす。結果はどちらも `replaceWith` で1つのコマンドになる。CLI には囲いがないので、加えたプラグインを断る。
 4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えだけ。
 
-### ほかの形式の変換（試作）
+### ほかの形式の変換
 
 1. 入口は `core/src/convert/index.ts` の `convertModel`。形式ごとの読み手（`vrm.ts`、`xps.ts`）が共通の `Source` にし、姿勢（`pose.ts`）、PMX の組み立て（`rig.ts`）、標準の道具（`add-bones`、`tidy-frames`）の順に通す。形式を足すときは、読み手だけを書く。
 2. 座標は読み手が PMX のもの（左手系、-Z 向き、1 メートル = 12.5）に直す。XPS は面の表裏がもともと PMX と同じ向き、VRM は逆。
 3. 元の姿勢が T ポーズなら、頂点、法線、モーフ、当たり判定ごと腕を下げる。もう下がっている腕は変えない。
 4. 模様が透明で見えない面は除く。MMD の輪郭は、透明な所にも描かれるため。
+5. 画面では、変換したものを場所のない（`path` が null の）未保存のモデルとして開く（`convertedSource`）。取り出した画像は保存するまでメモリーに置く。保存先に同じ名前の別の画像があれば、PMX も書かずに断る。保存する前は、編集の控えを取らない。

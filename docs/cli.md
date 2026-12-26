@@ -12,7 +12,7 @@ pmxforge diff <a> <b>                       2つのモデルの違い
 pmxforge apply <file> --commands <json>     まとめて変える（-o 出力先 か --dry-run が必要）
 pmxforge tools                              標準の道具と、設定の項目
 pmxforge tool <道具> <file>                 道具を使う（対象は --match か --where、設定は --params JSON、-o か --dry-run が必要）
-pmxforge convert <file> -o <out.pmx>        VRM・XPS を PMX にする（試作。.vrm、.xps、.mesh、.mesh.ascii）
+pmxforge convert <file> -o <out.pmx>        VRM・XPS を PMX にする（.vrm、.xps、.mesh、.mesh.ascii）
 pmxforge physics <file>                     物理の揺れを数値で確かめる（--seconds、--motion a.vmd、--preset mmd|revivr）
 pmxforge schema [target]                    編集できる項目と、変更の書き方
 pmxforge open [model.pmx]                   アプリで開く（もう動いていれば、その画面で開く）
