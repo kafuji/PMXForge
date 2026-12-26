@@ -117,6 +117,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     }
   };
   const relay = createRelay(() => touch());
+  /** Blenderから届いた最新の1つ。画面が受け取りに来る */
+  let bridged: Buffer = Buffer.alloc(0);
 
   const sameToken = (given: string | null | undefined) => {
     if (typeof given !== "string") return false;
@@ -189,6 +191,10 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       case "GET /api/list": return sendJson(res, 200, await listDirectory(q.get("dir")));
       case "POST /api/assistant": return runAssistant(res, await readJson(req, 1 << 20));
       case "POST /api/assistant/answer": answerAssistant(await readJson(req, 1 << 16)); return sendJson(res, 200, { ok: true });
+      case "POST /api/bridge":
+        bridged = await readBody(req, 512 << 20);
+        return sendJson(res, 200, await relay.call("bridge", {}) as object);
+      case "GET /api/bridge": res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" }); res.end(bridged); return;
       case "POST /api/agent": {
         const body: { method?: unknown; params?: unknown } = await readJson(req, 64 << 20);
         const abort = new AbortController();

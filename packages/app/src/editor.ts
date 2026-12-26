@@ -1,7 +1,7 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
   MetaError, PmxFormatError, appName, applyCommands, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
-  builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
+  bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
 import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
@@ -11,8 +11,9 @@ import { physicsPresets, physicsSettings } from "@pmxforge/runtime";
 import type { PhysicsReport, PhysicsSettings } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, answerAssistant, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile,
+  ApiError, answerAssistant, api, ask, choose, connect, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile,
 } from "./server.ts";
+import { receiveBridge } from "./bridge.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
 import type { AgentInfo, ModelSource, ServerInfo, UpdateState } from "./server.ts";
@@ -1455,6 +1456,12 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "save": {
       const path = await save(p.path, "refuse"), base = state.source?.base?.path;
       return { path, ...(path && base && folderOf(base) !== folderOf(path) ? { note: "テクスチャはコピーしていません。新しいフォルダーで使うには、同じ配置でコピーが必要です" } : {}) };
+    }
+    case "bridge": {
+      const bytes = await (await api("bridge")).arrayBuffer(), before = needModel(), at = performance.now();
+      const { model, note } = receiveBridge(bytes, before), merged = performance.now();
+      if (model) apply([bridgeCommand(before, model)], "Blenderの編集を反映", "blender");
+      return { ...note, changed: model !== null, mergeMs: merged - at, showMs: performance.now() - merged };
     }
     case "query": return queryItems(needModel(), p as QueryOptions);
     case "validate": return validateModel(needModel());
