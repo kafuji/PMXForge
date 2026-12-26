@@ -13,7 +13,7 @@ import { UserError, toUserError } from "./errors.ts";
 /** runtime を読み込まずに使えるよう、名前だけをここにも置く */
 export const shakeHelp: Readonly<Record<ShakeKind, string>> = {
   body: "全身を左右と上下に", "long-hair": "長い髪向け。頭を大きくゆっくり振る", "short-hair": "短い髪向け。頭を小さく小刻みに振る",
-  bust: "胸向け。ジャンプと、胸のひねり・横振り", skirt: "スカート向け。腰振り、もも上げ、足踏み",
+  bust: "胸向け。ジャンプと、胸のひねり・横振り", skirt: "スカート向け。腰振り、もも上げ、足踏み", twirl: "マント、しっぽ、広がるスカート向け。1回転して止まり、おじぎ",
 };
 export const shakeNames = Object.keys(shakeHelp) as [ShakeKind, ...ShakeKind[]];
 

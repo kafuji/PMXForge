@@ -27,12 +27,25 @@ test("揺らす動き: 急に飛ばず、終わると元の姿勢に戻る", () 
     for (let t = 0; t < shaker.seconds; t += 1 / 120) {
       shaker.apply(runtime, t);
       const now = runtime.poseRotations.slice();
-      assert.ok(now.every((v, i) => Math.abs(v - before[i]) < 0.05), `${kind} ${t}`);
+      // 四元数は、符号が逆でも同じ向き
+      assert.ok(Array.from({ length: now.length / 4 }, (_, b) => Math.abs([0, 1, 2, 3].reduce((sum, k) => sum + now[b * 4 + k] * before[b * 4 + k], 0))).every((same) => same > 0.998), `${kind} ${t}`);
       before = now;
     }
     shaker.apply(runtime, shaker.seconds);
     assert.deepEqual([runtime.poseTranslations, runtime.poseRotations, runtime.ikEnabled], rest, kind);
   }
+});
+
+test("揺らす動き: くるりと回ると、中央の軸を外れずに後ろを向く", () => {
+  const runtime = new ModelRuntime(model), shaker = new Shaker("twirl"), at = bone("センター") * 16;
+  let facing = 1;
+  for (let t = 0; t < shaker.seconds; t += 1 / 60) {
+    shaker.apply(runtime, t);
+    runtime.evaluate(0);
+    facing = Math.min(facing, runtime.boneWorldMatrices[at + 10]);
+    assert.ok(Math.hypot(runtime.boneWorldMatrices[at + 12], runtime.boneWorldMatrices[at + 14]) < 0.01);
+  }
+  assert.ok(facing < -0.99);
 });
 
 test("揺らす動き: 部位ごとに、狙ったボーンが動く", () => {
@@ -50,7 +63,7 @@ test("揺らす動き: 物理テストで、使うボーンがないことと、
   const wasm = readFileSync(new URL(import.meta.resolve("ammojs-typed/ammo.wasm.wasm")));
   const engine = await loadPhysicsEngine({ wasmBinary: new Uint8Array(wasm).buffer });
   const bare = { ...model, bones: model.bones.map((b, i) => ({ ...b, name: `b${i}` })) };
-  assert.deepEqual(shakeKinds.filter((kind) => canShake(bare, kind)), ["body"]);
+  assert.deepEqual(shakeKinds.filter((kind) => canShake(bare, kind)), ["body", "twirl"]);
   assert.throws(() => runPhysicsTest(engine, bare, { shake: "skirt" }), /ボーンがありません/);
   const report = runPhysicsTest(engine, model, { shake: "skirt" });
   assert.equal(report.restStart, shakes.skirt.seconds);

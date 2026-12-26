@@ -16,7 +16,7 @@ metadata:
 
 ## 2. 測る
 
-1. test_physics を、直す部位に合う shake（長い髪は long-hair、短い髪は short-hair、胸は bust、スカートは skirt）で行う。全体を調べるときや、ほかの部位では省く。これが比べる基準になる。次の値を控える。
+1. test_physics を、直す部位に合う shake（長い髪は long-hair、短い髪は short-hair、胸は bust、スカートは skirt、マントやしっぽは twirl）で行う。全体を調べるときや、ほかの部位では省く。これが比べる基準になる。次の値を控える。
    - a. stable、settleSeconds（null は、収まらなかった）、residualSpeed
    - b. problems の数と中身
    - c. joints の maxLinearExcess（伸び）と maxAngularExcess

@@ -123,7 +123,7 @@ function readVmd(bytes: Uint8Array): VmdMotion; // Shift_JIS。ボーン・モ�
 class MotionPlayer { constructor(motion: VmdMotion, model: PmxModel); readonly durationSeconds: number; apply(runtime: ModelRuntime, seconds: number): void; }
 
 /** 部位ごとの体の動かし方（shake.ts）。画面の「揺らす」と物理テストが同じものを使う。動きを加えるときは shakes に足す */
-const shakes: Record<"body" | "long-hair" | "short-hair" | "bust" | "skirt", { label: string; help: string; seconds: number }>;
+const shakes: Record<"body" | "long-hair" | "short-hair" | "bust" | "skirt" | "twirl", { label: string; help: string; seconds: number }>;
 function canShake(model: PmxModel, kind: ShakeKind): boolean; // 使うボーンがあるか
 /** 今の姿勢の上に重ねる。姿勢を書き換える前とモデルを差し替える前に lift で外す */
 class Shaker { constructor(kind: ShakeKind); readonly seconds: number; apply(runtime: ModelRuntime, seconds: number): void; lift(runtime: ModelRuntime): void; }
