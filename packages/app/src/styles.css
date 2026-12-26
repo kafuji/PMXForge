@@ -96,7 +96,7 @@ code, kbd { font: calc(11 * var(--u))/1.4 ui-monospace, Consolas, monospace; bac
 .issues .level { margin-right: 6px; font-weight: 400; font-size: calc(10.5 * var(--u)); color: var(--dim); } .issues .error .level { color: var(--bad); } .issues .warning .level { color: var(--warn); }
 .levels { position: sticky; top: 0; z-index: 1; padding: 6px 6px 2px; background: var(--panel); } .levels .segments { display: flex; } .levels small { margin-left: 5px; font-size: calc(10.5 * var(--u)); opacity: .9; font-variant-numeric: tabular-nums; }
 .issues li:hover { background: var(--accent-soft); } .issues li.error { border-color: var(--bad); } .issues li.warning { border-color: var(--warn); color: inherit; } .issues strong { display: block; font-weight: 600; }
-.history li { padding: 2px 10px; font-size: calc(12 * var(--u)); cursor: pointer; overflow-wrap: anywhere; } .history li:hover { background: var(--row-hover); } .history .current { background: var(--accent-soft); } .history .future { opacity: .65; }
+.history li { padding: 2px 10px; font-size: calc(12 * var(--u)); cursor: pointer; overflow-wrap: anywhere; } .history li:hover { background: var(--row-hover); } .history .current { background: var(--accent-soft); } .history .future { opacity: .65; } .history .view-only { color: var(--dim); }
 .counts div { display: flex; justify-content: space-between; padding: 3px 0; } .counts dt { color: var(--dim); } .counts dd { font-variant-numeric: tabular-nums; }
 
 main { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; } .stage { position: absolute; inset: 0; touch-action: none; }

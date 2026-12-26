@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCommands, bySeverity, CommandError, diffModels, followItems, isAtLeast, itemDefaults, PmxDocument, readPmx, tidyFloat, validateModel, writePmx } from "../src/index.ts";
+import { applyCommands, bySeverity, CommandError, diffModels, followItems, isAtLeast, isEdit, itemDefaults, PmxDocument, readPmx, tidyFloat, validateModel, writePmx } from "../src/index.ts";
 import { makeModel } from "./fixture.ts";
 
 for (const version of [2, 2.1] as const) for (const encoding of [0, 1] as const) {
@@ -118,6 +118,27 @@ test("材質の結合", () => {
   assert.deepEqual(m.materials.map((x) => [x.name, x.indexCount]), [["肌", 6], ["髪", 3]]);
   assert.deepEqual([...m.indices], [0, 1, 2, 2, 3, 4, 1, 2, 3]);
   assert.deepEqual((m.morphs[4].offsets as unknown as { material: number }[]).map((o) => o.material), [-1, 1]);
+});
+
+test("画面だけの操作も履歴に入り、モデルの編集とは別に数える", () => {
+  const doc = new PmxDocument<{ hidden?: number; chosen?: number }>(makeModel()), original = doc.model;
+  const slide = (value: number) => doc.apply([{ op: "update", target: "materials", where: { indices: [0] }, changes: [{ path: "edgeSize", value }] }], { label: "輪郭", mergeKey: "a" });
+  doc.note("隠す", { before: { hidden: 0 }, after: { hidden: 1 } });
+  doc.note("隠す", { before: { chosen: 1 }, after: { chosen: 0 } }, true);
+  assert.deepEqual([doc.history.length, doc.dirty, doc.history[0].view], [1, false, { before: { hidden: 0, chosen: 1 }, after: { hidden: 1, chosen: 0 } }]);
+  slide(1.1);
+  doc.note("輪郭", { before: { chosen: 0 }, after: { chosen: 2 } }, true);
+  doc.note("表示", { before: { hidden: 1 }, after: { hidden: 0 } });
+  // 間に別の操作があれば、同じ欄の編集でもまとめない
+  slide(1.2);
+  assert.deepEqual(doc.history.map(isEdit), [false, true, false, true]);
+  doc.undo();
+  assert.deepEqual(doc.undo()?.view?.before, { hidden: 1 });
+  assert.equal(doc.undo()?.label, "輪郭");
+  assert.equal(doc.model, original);
+  doc.redo();
+  doc.forgetViews();
+  assert.deepEqual([doc.history.length, doc.future.length, doc.history[0].view], [1, 1, undefined]);
 });
 
 test("履歴はドラッグをまとめ、元に戻せる", () => {
