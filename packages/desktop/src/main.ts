@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, screen, session, shell } from "electron";
 import type { Rectangle } from "electron";
 import { appId, appName as name, repository } from "@pmxforge/core";
-import { clearRecovery, editorUrl, home, pluginFolder, serveApp } from "@pmxforge/server";
+import { clearRecovery, editorUrl, home, pluginFolder, serveApp, skillFolder } from "@pmxforge/server";
+import type { RunningServer } from "@pmxforge/server";
 import { startUpdater } from "./updater.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +19,7 @@ app.setPath("userData", join(home(), "desktop"));
 Menu.setApplicationMenu(null);
 
 /** エクスプローラーから渡されたファイル */
-const given = process.argv.slice(1).find((a) => /\.(pmx|vmd)$/i.test(a));
+const given = process.argv.slice(1).find((a) => /\.(pmx|vmd|vrm|xps|mesh|mesh\.ascii)$/i.test(a));
 const file = given ? resolve(given) : null;
 
 const statePath = () => join(app.getPath("userData"), "window.json");
@@ -44,10 +45,9 @@ function openInWindow(path: string | null): void {
   win?.focus();
 }
 
-async function start(): Promise<void> {
-  // 裏のサーバーを止める依頼（stop コマンド）が来たら、確認済みなのでそのまま終える
-  const server = await serveApp(() => app.exit());
-  const origin = `http://127.0.0.1:${server.port}`;
+/** serving は、窓を作れるようになる前から始めておいたサーバー */
+async function start(serving: Promise<RunningServer>): Promise<void> {
+  let origin: string | null = null;
   const state = readState();
   let theme: Theme = state.theme === "light" ? "light" : "dark", dirty = false, edited = false;
   // 画面全体の拡大率と、上の帯の高さ。最初の表示から前回の大きさにする
@@ -65,11 +65,16 @@ async function start(): Promise<void> {
       preload: join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, zoomFactor: scale,
       // ほかの窓に隠れていても、AIの作業と物理テストを止めない
       backgroundThrottling: false,
+      // 画面のコードの下ごしらえを、2回目の起動から使い回す（既定では、短い間に何度か開くまで残さない）
+      v8CacheOptions: "bypassHeatCheck",
     },
   });
   const w = win, page = w.webContents;
+  // 前回最大化していたら、初めからその大きさで中身を用意するために、先に出す
   if (state.maximized) w.maximize();
-  w.once("ready-to-show", () => w.show());
+  // 先に窓だけを出すと、中身の用意が0.1秒ほど遅れる。中身を待つが、PCの起動直後などで長くかかるときは、窓だけを先に出す
+  const show = () => { clearTimeout(late); w.off("ready-to-show", show); if (!w.isDestroyed()) w.show(); }, late = setTimeout(show, 700);
+  w.once("ready-to-show", show);
 
   // 画面はこのサーバーのページだけを表示し、ほかへは移動しない
   page.setWindowOpenHandler(({ url }) => {
@@ -88,18 +93,18 @@ async function start(): Promise<void> {
   });
 
   const handle = (channel: string, run: (...args: any[]) => unknown) => ipcMain.handle(channel, (event, ...args) => {
-    if (event.sender !== page || !event.senderFrame?.url.startsWith(`${origin}/`)) throw new Error("この画面からは使えません");
+    if (event.sender !== page || !origin || !event.senderFrame?.url.startsWith(`${origin}/`)) throw new Error("この画面からは使えません");
     return run(...args);
   });
   handle("ready", () => { ready = true; if (waiting) page.send("open", waiting); waiting = null; });
-  const kinds = { model: ["モデル", "pmx"], motion: ["モーション", "vmd"], csv: ["CSV", "csv"], image: ["画像", "png", "jpg", "jpeg", "bmp", "tga", "dds", "gif", "webp", "sph", "spa"] };
+  const kinds = { model: ["モデル", "pmx", "vrm", "xps", "mesh", "ascii"], motion: ["モーション", "vmd"], csv: ["CSV", "csv"], image: ["画像", "png", "jpg", "jpeg", "bmp", "tga", "dds", "gif", "webp", "sph", "spa"] };
   const filters = (kind: keyof typeof kinds) => { const [name, ...extensions] = kinds[kind]; return [{ name, extensions }]; };
   handle("choose-file", async (kind: keyof typeof kinds, near: string | null) => {
     const r = await dialog.showOpenDialog(w, { title: `${kinds[kind][0]}を開く`, defaultPath: near ?? undefined, filters: filters(kind), properties: ["openFile"] });
     return r.canceled ? null : r.filePaths[0];
   });
   handle("choose-save-path", async (kind: keyof typeof kinds, near: string) => {
-    const r = await dialog.showSaveDialog(w, { title: kind === "csv" ? "CSVに書き出す" : "名前を付けて保存", defaultPath: near, filters: filters(kind) });
+    const r = await dialog.showSaveDialog(w, { title: kind === "csv" ? "CSVに書き出す" : "名前を付けて保存", defaultPath: near, filters: kind === "model" ? [{ name: "モデル", extensions: ["pmx"] }] : filters(kind) });
     return r.canceled ? null : r.filePath;
   });
   const ask = async (message: string, buttons: string[], cancelId = buttons.length - 1) =>
@@ -123,9 +128,9 @@ async function start(): Promise<void> {
     const ok = process.platform === "win32" && shell.writeShortcutLink(join(app.getPath("desktop"), `${name}.lnk`), { target: process.execPath, cwd: dirname(process.execPath) });
     if (!ok) throw new Error("ショートカットを作れませんでした");
   });
-  handle("open-plugin-folder", async () => {
-    mkdirSync(pluginFolder(), { recursive: true });
-    const problem = await shell.openPath(pluginFolder());
+  for (const [channel, folder] of [["open-plugin-folder", pluginFolder], ["open-skill-folder", skillFolder]] as const) handle(channel, async () => {
+    mkdirSync(folder(), { recursive: true });
+    const problem = await shell.openPath(folder());
     if (problem) throw new Error(`フォルダーを開けませんでした: ${problem}`);
   });
 
@@ -166,6 +171,9 @@ async function start(): Promise<void> {
     app.exit(1);
   });
   w.on("closed", () => { win = null; app.quit(); });
+  const server = await serving;
+  if (w.isDestroyed()) return;
+  origin = `http://127.0.0.1:${server.port}`;
   await w.loadURL(editorUrl(server.port, server.token, file ?? undefined));
 }
 
@@ -173,7 +181,11 @@ async function start(): Promise<void> {
 if (!app.requestSingleInstanceLock({ file })) app.quit();
 else {
   app.on("second-instance", (_, _argv, _cwd, data) => openInWindow((data as { file: string | null }).file));
-  app.whenReady().then(start).catch((e: Error) => {
+  // 裏のサーバーを止める依頼（stop コマンド）が来たら、確認済みなのでそのまま終える
+  const serving = serveApp(() => app.exit());
+  // 窓を作れるようになる前の失敗も、start の中で受け取る
+  serving.catch(() => {});
+  app.whenReady().then(() => start(serving)).catch((e: Error) => {
     dialog.showErrorBox(name, `起動できませんでした。\n${e.message}`);
     app.exit(1);
   });

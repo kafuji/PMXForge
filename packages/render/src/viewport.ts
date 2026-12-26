@@ -116,6 +116,11 @@ export class Viewport {
   private lost = false;
   private disposed = false;
   private framed = false;
+  /** 視点をそろえる、もう1つの画面 */
+  private beside: Viewport | null = null;
+  private viewKey = "";
+  /** 式ごとの、シェーダーの用意。できたものは true */
+  private readonly prepared = new Map<ShadingModel, boolean>();
   private readonly extent = new Extent();
   private clip: ClipRange | null = null;
   private readonly depthBits: number;
@@ -171,7 +176,8 @@ export class Viewport {
       menu: (event) => this.onMenu?.(event),
       box: (area, done, event) => {
         const { style } = this.boxFrame;
-        style.display = area && !done ? "block" : "none";
+        // 何も選べない画面（お手本）では、枠も出さない
+        style.display = area && !done && this.onBox ? "block" : "none";
         if (area && !done) for (const [name, value] of Object.entries({ left: area.x, top: area.y, width: area.width, height: area.height })) style.setProperty(name, `${value}px`);
         if (area && done && event) this.onBox?.(area, event);
       },
@@ -199,6 +205,25 @@ export class Viewport {
     this.resize();
   }
 
+  /**
+   * 式を切り替えるときのシェーダーを裏で用意し、できていれば true。できると描き直す。それまでは、前の絵のまま操作できる。
+   * 起動して最初に使う式は、待たずに描くときに用意する。裏で用意するより早く見えるため。
+   */
+  private prepare(model: ShadingModel): boolean {
+    const done = this.prepared.get(model);
+    if (done === undefined) {
+      this.prepared.set(model, this.prepared.size === 0);
+      if (this.prepared.size === 1) return true;
+      const scene = new THREE.Scene(), geometry = new THREE.BufferGeometry();
+      for (const material of this.model.formulas) scene.add(new THREE.Mesh(geometry, material));
+      void this.renderer.compileAsync(scene, this.orbit.camera).then(() => {
+        this.prepared.set(model, true);
+        if (!this.disposed) this.invalidate();
+      });
+    }
+    return done === true;
+  }
+
   /** モデルはすぐに表示される。戻り値はテクスチャがすべて届いたときに解決する。 */
   setModel(runtime: RuntimeView | null, textures: TextureSource | null): Promise<void> {
     this.runtime = runtime;
@@ -210,6 +235,21 @@ export class Viewport {
     this.framed = false;
     this.invalidate();
     return loaded;
+  }
+
+  /** もう1つの画面と、いつも同じ視点にする。どちらを動かしても、もう片方が付いてくる */
+  pairWith(other: Viewport | null): void {
+    if (this.beside) this.beside.beside = null;
+    this.beside = other;
+    if (!other) return;
+    other.beside = this;
+    other.follow(this);
+  }
+  private follow(from: Viewport): void {
+    this.orbit.match(from.orbit);
+    this.viewKey = this.orbit.key;
+    this.framed = from.framed;
+    this.invalidate();
   }
 
   modelChanged(before: PmxModel, after: PmxModel): void {
@@ -531,7 +571,10 @@ export class Viewport {
     this.invalidate();
   }
   frameAll(animate = true): void {
-    this.orbit.frame(this.modelBounds(), animate);
+    // 並べ方が変わった直後でも、今の広さに合わせる
+    this.resize();
+    this.beside?.resize();
+    this.orbit.frame(this.pairBounds(), animate);
     this.invalidate();
   }
 
@@ -579,7 +622,7 @@ export class Viewport {
     const height = clamp(options.height, this.height);
     const view = options.view ?? null;
     if (view !== null && !isViewName(view)) throw new Error(`不明な視点: ${view}`);
-    const camera = this.orbit.snapshot(width / height, view, view ? this.modelBounds() : new THREE.Box3());
+    const camera = this.orbit.snapshot(width / height, view, view ? (options.paired ? this.pairBounds() : this.modelBounds()) : new THREE.Box3());
     const transparent = options.background === "transparent";
     const overlays = options.overlays ?? false;
 
@@ -627,6 +670,7 @@ export class Viewport {
 
   dispose(): void {
     if (this.disposed) return;
+    this.pairWith(null);
     this.disposed = true;
     cancelAnimationFrame(this.request);
     for (const cleanup of this.cleanups) cleanup();
@@ -644,6 +688,8 @@ export class Viewport {
   private tick(time: number): void {
     this.request = 0;
     if (this.lost || this.disposed) return;
+    // モデルがないあいだは、案内が3Dビューをすべて覆っているので、描かない
+    if (!this.runtime || !this.prepare(this.shadingModel)) return;
     // 止まっていた後の最初のフレームでは時間を進めない
     const delta = this.lastFrame ? Math.min(0.1, Math.max(0, (time - this.lastFrame) / 1000)) : 0;
     this.lastFrame = time;
@@ -658,8 +704,9 @@ export class Viewport {
       if (!this.framed && this.runtime) {
         this.framed = true;
         this.model.sync(performance.now() / 1000);
-        this.orbit.frame(this.modelBounds(), false);
+        this.orbit.frame(this.pairBounds(), false);
       }
+      if (this.orbit.key !== this.viewKey) { this.viewKey = this.orbit.key; this.beside?.follow(this); }
       more = this.orbit.update(delta) || more;
       more = this.sync(performance.now() / 1000) || more;
       this.reportAxes();
@@ -824,6 +871,12 @@ export class Viewport {
 
   private modelBounds(): THREE.Box3 {
     return toThree(this.model.bounds(null, new THREE.Box3()));
+  }
+
+  private pairBounds(): THREE.Box3 {
+    const box = this.modelBounds();
+    if (this.beside) { this.beside.model.sync(performance.now() / 1000); box.union(this.beside.modelBounds()); }
+    return box;
   }
 
   private selectionBounds(): THREE.Box3 {

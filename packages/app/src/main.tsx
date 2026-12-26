@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
-import { applyDisplay, attempt, startConnection } from "./editor.ts";
+import { applyDisplay, attempt, findAi, startConnection } from "./editor.ts";
 import { loadPlugins } from "./plugins.ts";
+import { loadSkills } from "./skills.ts";
 import { desktop, initialPath } from "./server.ts";
 import { resetSettings } from "./settings.ts";
 import { App } from "./ui/app.tsx";
@@ -26,5 +27,7 @@ createRoot(document.getElementById("root")!, {
   },
 }).render(<App />);
 const initial = initialPath();
-// 最初の描画で表示領域ができてから、指定のモデルを開く。
-requestAnimationFrame(() => setTimeout(() => { startConnection(initial); attempt(loadPlugins); }));
+// 画面ができるのを待たずに、指定のモデルを読み始める
+startConnection(initial);
+// 最初の表示に要らないものは、手が空いてから調べる
+requestIdleCallback(() => { attempt(findAi); attempt(loadPlugins); attempt(loadSkills); }, { timeout: 1000 });

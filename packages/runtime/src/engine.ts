@@ -1,6 +1,5 @@
 import type AmmoNamespace from "ammojs-typed/wasm";
 import type { PmxModel } from "@pmxforge/core";
-import init from "../vendor/ammo.js";
 import { PhysicsWorld } from "./physics.ts";
 import type { PhysicsSettings } from "./physics-settings.ts";
 
@@ -26,7 +25,8 @@ export interface PhysicsEngineOptions {
 
 /** 何も渡さなければ Node では node_modules から読む。ブラウザではどちらかを必ず渡す。 */
 export async function loadPhysicsEngine(options: PhysicsEngineOptions = {}): Promise<PhysicsEngine> {
-  const wasmBinary = options.wasmBinary ?? await readWasm(options.locateFile);
+  // 大きいので、物理を使うときに読む
+  const [{ default: init }, wasmBinary] = await Promise.all([import("../vendor/ammo.js"), options.wasmBinary ?? readWasm(options.locateFile)]);
   return new PhysicsEngine(await init({ wasmBinary }));
 }
 

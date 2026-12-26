@@ -4,7 +4,7 @@ import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
 import { useEffect, useRef, useState } from "react";
 import { command, keysOf, runCommand, shadingNow, withKey } from "../commands.ts";
 import {
-  attempt, clearMotion, isStandardLight, lightLabel, openDropped, openPath, openPie, recentFiles, seekMotion, setDialog, setGizmo, setMotionOn, setPhysics, setPlaying, setView, shake, stage, startStage, toggleOverlay, useEditor,
+  attempt, clearMotion, isStandardLight, lightLabel, openDropped, openPath, openPie, recentFiles, resetPhysics, seekMotion, setDialog, setGizmo, setMotionOn, setPhysics, setPlaying, setView, shake, stage, startStage, toggleOverlay, useEditor,
 } from "../editor.ts";
 import { showKey } from "../keys.ts";
 import { serverAvailable } from "../server.ts";
@@ -13,11 +13,12 @@ import { IconButton, Popover } from "./controls.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
 import { MenuBar, MenuList } from "./menus.tsx";
+import { ReferenceView } from "./reference.tsx";
 import type { MenuItem } from "./menus.tsx";
 
 const shadings = (["mmd", "revivr", "texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"] as const).map((s) => `shading.${s}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
-  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.shadows", "light.open", "light.spin", "light.compare", "light.reset", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
+  ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.shadows", "light.open", "light.spin", "light.compare", "light.reset", null, "reference.open", "reference.compare", "reference.close", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
@@ -50,7 +51,7 @@ export function ViewArea() {
           <span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
         </span>
       </AreaHeader>
-      <main>
+      <div className="views"><main>
         <div ref={box} className="stage" />
         {model ? <>
           <div className="toolbar">{gizmos.map(([m, icon]) => <IconButton key={m} icon={icon} label={command(`tool.${m}`).label} active={gizmo === m} onClick={() => setGizmo(m)} />)}</div>
@@ -68,7 +69,7 @@ export function ViewArea() {
           <Transport />
         </> : <Welcome />}
         {connection === "replaced" && <div className="banner">別のタブで開かれたため、AIとの接続はそちらに移りました。</div>}
-      </main>
+      </main>{model && <ReferenceView scene={scene} />}</div>
     </>
   );
 }
@@ -135,7 +136,7 @@ function AxisBalls() {
 function Welcome() {
   const loading = useEditor((s) => s.loading), recent = serverAvailable ? recentFiles().slice(0, 8) : [];
   return <div className="welcome">{loading ? <p>{loading} を読み込んでいます</p> : <div className="splash">
-    <h2>{appName}</h2><p>PMXファイルを選ぶか、モデルのフォルダーごとここへドロップしてください。</p>
+    <h2>{appName}</h2><p>PMX、VRM、XPSのファイルを選ぶか、モデルのフォルダーごとここへドロップしてください。</p>
     <button type="button" className="primary" onClick={() => runCommand(command("file.open"))}>ファイルを選ぶ</button>
     {recent.length > 0 && <><h3>最近使ったモデル</h3><ul>{recent.map((path) => <li key={path}><button type="button" title={path} onClick={() => attempt(() => openPath(path))}><Icon name="file" size={14} /><span className="name">{path.split(/[\\/]/).at(-1)}</span></button></li>)}</ul></>}
   </div>}</div>;
@@ -156,7 +157,7 @@ function Transport() {
     <div className="transport">
       <IconButton icon={physics ? "stop" : "play"} label={withKey(motion ? "physics.toggle" : "physics.play", physics ? "物理を止める" : "物理を動かす")} text="物理" active={physics} onClick={() => setPhysics(!physics)} />
       <IconButton icon="shake" className="brief" label={withKey("physics.shake")} text="揺らす" onClick={shake} />
-      <IconButton icon="reset" label="物理を初期位置に戻す" disabled={!physics} onClick={() => stage.resetPhysics()} />
+      <IconButton icon="reset" label="物理を初期位置に戻す" disabled={!physics} onClick={resetPhysics} />
       <span className="divider" />
       {motion ? <IconButton icon="music" label={withKey("motion.toggle", motionOn ? "モーションを外してレストポーズに戻す" : "モーションを当てる")} text="モーション" active={motionOn} onClick={() => setMotionOn(!motionOn)} />
         : <IconButton icon="music" label="モーション（VMD）を開く" text="モーション" onClick={open} />}

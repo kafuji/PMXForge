@@ -3,6 +3,9 @@
 export const fileName = (path: string): string => path.split(/[\\/]/).at(-1)!;
 export const folderOf = (path: string): string => path.replace(/[\\/][^\\/]*$/, "");
 
+/** 同じフォルダーの、別の名前のファイル */
+export const besideOf = (path: string, name: string): string => path.slice(0, -fileName(path).length) + name;
+
 /** folder の中にあるファイルの、folder からのパス。PMXの習慣に合わせて「\\」で区切る。中になければ null */
 export function relativeTo(folder: string, path: string): string | null {
   const plain = (p: string) => p.replaceAll("\\", "/").replace(/\/$/, ""), start = `${plain(folder)}/`, full = plain(path);
@@ -21,3 +24,8 @@ export function requestToFix(draft: string, problems: readonly string[]): string
   const text = draft.trimEnd(), start = text.includes(lead) ? text : text ? `${text}\n\n${lead}` : lead, lines = new Set(start.split("\n"));
   return [start, ...new Set(problems.map((p) => `- ${p}`).filter((l) => !lines.has(l)))].join("\n");
 }
+
+/** スキルを使う依頼の文。note は、入力欄に書いてあった補足 */
+export const skillRequest = (skill: { readonly title: string; readonly body: string }, note: string): string => [
+  `スキル「${skill.title}」を、開いているモデルに使ってください。次の手順書に従ってください。変更案の分け方と、返事に書くことも、手順書のとおりにしてください。`, `<skill>\n${skill.body}\n</skill>`, ...(note ? [`補足（手順書と食い違うときは、こちらを優先）:\n${note}`] : []),
+].join("\n\n");

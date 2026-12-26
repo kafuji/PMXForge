@@ -152,9 +152,11 @@ test("送信が途中で切れたら元のファイルを残す", async () => {
     req.write("PMX broken");
     setTimeout(() => req.destroy(new Error("cut")), 50);
   });
-  await new Promise((r) => setTimeout(r, 100));
+  // サーバーが切断に気づいて一時ファイルを消すまでの時間は、環境で変わる
+  const left = async () => (await readdir(dir)).filter((n) => n.endsWith(".tmp"));
+  for (let i = 0; i < 50 && (i === 0 || (await left()).length > 0); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await left(), []);
   assert.deepEqual(await readFile(path), one);
-  assert.ok(!(await readdir(dir)).some((n) => n.endsWith(".tmp")));
 });
 
 test("テクスチャの検索と一覧", async () => {
@@ -190,6 +192,11 @@ test("テクスチャを、別のフォルダーへ保存したモデルに付�
     { copied: 1, existing: 1, missing: ["none.png", "C:\\x.png"], failed: ["..\\outside\\d.png", "link/c.png", "readme.txt"] });
   assert.deepEqual([(await readdir(join(to, "tex"))).sort(), await readFile(join(to, "tex", "b.bmp"), "utf8"), await readdir(outside)], [["a.png", "b.bmp"], "old", ["d.png"]]);
   assert.equal((await copy({ from: join(from, "m.pmx"), to: join(dir, "none", "m.pmx"), textures })).status, 404);
+  const put = async (path: string) => (await call("PUT", `/api/texture?model=${encodeURIComponent(join(to, "m.pmx"))}&path=${encodeURIComponent(path)}`, {}, "made")).status;
+  assert.equal(await put("made\\x.png"), 200);
+  assert.equal(await readFile(join(to, "made", "x.png"), "utf8"), "made");
+  for (const path of ["tex/b.bmp", "..\\outside\\x.png", "link/x.png", "x.exe"]) assert.notEqual(await put(path), 200, path);
+  assert.deepEqual([await readFile(join(to, "tex", "b.bmp"), "utf8"), await readdir(outside)], ["old", ["d.png"]]);
 });
 
 test("テクスチャの見張り: 上書き、置き換え、削除、後からの追加", async () => {

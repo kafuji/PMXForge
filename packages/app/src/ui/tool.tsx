@@ -1,9 +1,9 @@
 /** 道具の窓。設定の欄は、道具の説明（core の Param）から作る。設定を変えるたびに試し、結果を3Dビューに見せる。 */
-import { collectionLabels, defaultParams, missingSelection } from "@pmxforge/core";
+import { collectionLabels, defaultParams } from "@pmxforge/core";
 import type { Param, ParamValue, ParamValues, PmxModel } from "@pmxforge/core";
 import { useEffect, useState } from "react";
-import { applyTool, attempt, describeSelection, openTool, setTrial, toastDone, useEditor } from "../editor.ts";
-import { findTool, rememberedParams, rememberParams, tryTool } from "../plugins.ts";
+import { applyTool, attempt, describeSelection, openTool, setDialog, setTrial, toastDone, useEditor } from "../editor.ts";
+import { findTool, missingFor, rememberedParams, rememberParams, tryTool } from "../plugins.ts";
 import type { ToolResult } from "../plugins.ts";
 import { FloatingWindow, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
 import { NumberInput, resolve } from "./number.tsx";
@@ -23,7 +23,8 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
   const [params, setParams] = useState<ParamValues>(() => rememberedParams(tool)), [preview, setPreview] = useState(true);
   const [{ on, result, error, busy }, setState] = useState<State>({ on: null, result: null, error: null, busy: true });
   const all = useEditor((s) => s.selection), proposal = useEditor((s) => s.proposal !== null);
-  const selection = info.target ? all : null, missing = missingSelection(info, selection);
+  const reference = useEditor((s) => (info.reference ? s.reference?.model ?? null : null)), needsReference = info.reference === true && !reference;
+  const selection = info.target ? all : null, missing = missingFor(info, selection);
   const close = () => openTool(null);
 
   useEffect(() => {
@@ -38,7 +39,7 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
       );
     }, 120);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [model, selection, params, missing, code]);
+  }, [model, reference, selection, params, missing, code]);
   useEffect(() => { setTrial(preview && on === model && result?.command ? { model: result.model, select: result.select } : null); }, [preview, result, on, model]);
   useEffect(() => () => setTrial(null), []);
 
@@ -54,8 +55,9 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
     <FloatingWindow title={info.label} className="tool-window" focus=".body" onClose={close}>
       <div className="body" tabIndex={-1}>
         {info.help && <p className="note">{info.help}</p>}
+        {needsReference && <button type="button" onClick={() => setDialog("openReference")}>お手本モデルを開く…</button>}
         {info.target && <p className={missing ? "warning" : ""}>{missing ?? (selection?.target === info.target && selection.indices.length > 0 ? `対象: ${describeSelection(selection)}` : `${collectionLabels[info.target]}は選ばれていません`)}</p>}
-        {names.map((key) => <ParamField key={key} param={info.params![key]} value={params[key]} model={model} onChange={(value) => setParams((p) => ({ ...p, [key]: value }))} />)}
+        {names.map((key) => <ParamField key={key} param={info.params![key]} value={params[key]} model={model} reference={reference} onChange={(value) => setParams((p) => ({ ...p, [key]: value }))} />)}
         {error && <p className="bad" role="alert">{error}</p>}
         {result && !missing && <section className={`result ${busy ? "old" : ""}`} aria-label="結果" aria-busy={busy}>
           {result.notes.length + result.problems.length > 0 && <ul>
@@ -76,7 +78,7 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
   );
 }
 
-function ParamField({ param: p, value, model, onChange }: { param: Param; value: ParamValue; model: PmxModel; onChange: (value: ParamValue) => void }) {
+function ParamField({ param: p, value, model, reference, onChange }: { param: Param; value: ParamValue; model: PmxModel; reference: PmxModel | null; onChange: (value: ParamValue) => void }) {
   if (p.kind === "choices") {
     const chosen = value as readonly string[];
     return (
@@ -91,7 +93,10 @@ function ParamField({ param: p, value, model, onChange }: { param: Param; value:
       case "boolean": return <Toggle label={value ? "する" : "しない"} value={value as boolean} onChange={onChange} />;
       case "text": return <TextInput label={p.label} value={value as string} onCommit={onChange} />;
       case "choice": return <Select label={p.label} value={p.options.findIndex((o) => o.value === value)} options={p.options.map((o, i) => [i, o.label])} onChange={(i) => onChange(p.options[i].value)} />;
-      case "item": return <RefPicker model={model} to={p.target} label={p.label} value={value as number} onChange={onChange} />;
+      case "item": {
+        const from = p.from === "reference" ? reference : model;
+        return from ? <RefPicker model={from} to={p.target} label={p.label} value={value as number} none={p.from === "reference" ? "選ばない（同じ名前）" : undefined} onChange={onChange} /> : <span className="note">お手本モデルを開くと選べます</span>;
+      }
     }
   };
   return <div className="field" title={p.help}><span className="label">{p.label}</span><div className="value">{input()}</div></div>;

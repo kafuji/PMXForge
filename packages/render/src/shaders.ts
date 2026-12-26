@@ -143,6 +143,18 @@ uniform vec4 m[11];
 uniform sampler2D map;
 `;
 
+/**
+ * 材質の式。uniform の値で分けると、使わない式まで GPU 用に翻訳され、起動してからモデルが見えるまでが遅くなる。
+ * そのため、式ごとに別のシェーダーにする。式を選ぶのは ModelView の variant。
+ */
+const revivrSwitch = /* glsl */`
+#ifdef REVIVR
+const bool revivr = true;
+#else
+const bool revivr = false;
+#endif
+`;
+
 export const meshVertex = skinning + eyeFrom + /* glsl */`
 in vec2 uv;
 in vec4 uv1;
@@ -174,7 +186,7 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
-export const meshFragment = materialHeader + surfaceHeader + /* glsl */`
+export const meshFragment = materialHeader + revivrSwitch + surfaceHeader + /* glsl */`
 uniform sampler2D sphereMap;
 uniform sampler2D toonMap;
 uniform vec3 lightDirection; // MMD の式の、光の進む向き
@@ -191,7 +203,6 @@ in vec3 vPlace; // PMXの座標系での位置
 in vec2 vSphere;
 in vec3 vViewNormal;
 in vec3 vViewEye;
-uniform bool revivr; // RevivR の式で、質感、発光、加算も描くか
 uniform vec3 emission; // 発光の色×強さ。リニアの色
 uniform bool additive; // 光として足すか
 out vec4 result;
@@ -241,7 +252,10 @@ vec4 inspect() {
   return vec4(vec3(0.15, 0.155, 0.17) + key * vec3(0.62, 0.61, 0.59) + fill * vec3(0.12, 0.14, 0.17) + shine * 0.12, 1.0);
 }
 
+${revivrLight}
+#ifdef REVIVR
 ${surfaceShader}
+#endif
 /** MMD の式。光の色は、材質の色に掛けてから環境色に足し、1 で止める */
 vec4 material(vec3 n, vec3 eye) {
   float light = dot(n, -lightDirection);
@@ -269,7 +283,11 @@ vec4 material(vec3 n, vec3 eye) {
 void main() {
   vec3 n = normalize(vNormal);
   vec3 eye = normalize(vEye);
-  vec4 color = shading != 0 ? inspect() : !revivr ? material(n, eye) : surfaceKind == 0 ? plainSurface(n) : typedSurface(gl_FrontFacing ? n : -n, eye);
+#ifdef REVIVR
+  vec4 color = shading != 0 ? inspect() : surfaceKind == 0 ? plainSurface(n) : typedSurface(gl_FrontFacing ? n : -n, eye);
+#else
+  vec4 color = shading != 0 ? inspect() : material(n, eye);
+#endif
   if (color.a < 0.004) discard;
   float mark = highlight * highlightGain;
   if (mark > 0.0) {
@@ -312,8 +330,7 @@ void main() {
 }`;
 
 /** MMD では輪郭色のまま。RevivR では光の明るさを掛け、材質が透けていれば輪郭も透かす */
-export const edgeFragment = materialHeader + revivrLight + /* glsl */`
-uniform bool revivr;
+export const edgeFragment = materialHeader + revivrSwitch + revivrLight + /* glsl */`
 in vec2 vUv;
 in vec3 vLevel;
 out vec4 result;
@@ -360,8 +377,7 @@ void main() {
 export const floorFragment = /* glsl */`
 precision highp float;
 precision highp int;
-` + revivrLight + /* glsl */`
-uniform bool revivr;
+` + revivrSwitch + revivrLight + /* glsl */`
 uniform float extent;
 in vec3 vPlace;
 out vec4 result;
