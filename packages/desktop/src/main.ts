@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, screen, session, shell } from "electron";
 import type { Rectangle } from "electron";
 import { appId, appName as name, repository } from "@pmxforge/core";
-import { clearRecovery, editorUrl, home, pluginFolder, serveApp } from "@pmxforge/server";
+import { clearRecovery, editorUrl, home, pluginFolder, serveApp, skillFolder } from "@pmxforge/server";
 import { startUpdater } from "./updater.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -123,9 +123,9 @@ async function start(): Promise<void> {
     const ok = process.platform === "win32" && shell.writeShortcutLink(join(app.getPath("desktop"), `${name}.lnk`), { target: process.execPath, cwd: dirname(process.execPath) });
     if (!ok) throw new Error("ショートカットを作れませんでした");
   });
-  handle("open-plugin-folder", async () => {
-    mkdirSync(pluginFolder(), { recursive: true });
-    const problem = await shell.openPath(pluginFolder());
+  for (const [channel, folder] of [["open-plugin-folder", pluginFolder], ["open-skill-folder", skillFolder]] as const) handle(channel, async () => {
+    mkdirSync(folder(), { recursive: true });
+    const problem = await shell.openPath(folder());
     if (problem) throw new Error(`フォルダーを開けませんでした: ${problem}`);
   });
 

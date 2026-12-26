@@ -36,6 +36,7 @@ export interface Desktop {
   setScale(scale: number, bar: number): void;
   createShortcut(): Promise<void>;
   openPluginFolder(): Promise<void>;
+  openSkillFolder(): Promise<void>;
   /** 自動更新。onChange は、登録した直後にも今の状態を渡す */
   updates: { onChange(run: (state: UpdateState) => void): void; check(): void; install(): void };
 }
@@ -116,6 +117,14 @@ export const pluginFiles = {
   list: async (): Promise<{ folder: string; plugins: PluginFile[] }> => (await api("plugins")).json(),
   add: (name: string, code: string, overwrite: boolean) => api("plugins", { method: "POST", body: JSON.stringify({ name, code, overwrite }) }),
   remove: (name: string) => api(`plugins?name=${encodeURIComponent(name)}`, { method: "DELETE" }),
+};
+
+/** AIへの手順書。項目の意味は server/src/skills.ts */
+export interface Skill { readonly name: string; readonly standard: boolean; readonly title: string; readonly description: string; readonly body: string; readonly error?: string }
+export const skillFiles = {
+  list: async (): Promise<{ folder: string; skills: Skill[] }> => (await api("skills")).json(),
+  add: async (text: string, overwrite: boolean): Promise<{ name: string }> => (await api("skills", { method: "POST", body: JSON.stringify({ text, overwrite }) })).json(),
+  remove: (name: string) => api(`skills?name=${encodeURIComponent(name)}`, { method: "DELETE" }),
 };
 
 /** 「AI」の欄から動かせるエージェント。項目の意味は server/src/agents.ts */

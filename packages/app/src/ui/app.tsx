@@ -8,6 +8,7 @@ import { readCsv } from "../csv.ts";
 import { installPlugin, usableTools } from "../plugins.ts";
 import { collectDropped, desktop } from "../server.ts";
 import { isTypingKey, keyName, showKey } from "../keys.ts";
+import { installSkill } from "../skills.ts";
 import { fileLabels } from "../text.ts";
 import { About } from "./about.tsx";
 import { Areas } from "./areas.tsx";
@@ -22,6 +23,7 @@ import { PieMenu } from "./pie.tsx";
 import { Preferences } from "./preferences.tsx";
 import { CommandSearch } from "./search.tsx";
 import { openDroppedReference, openReferenceAt } from "../reference.ts";
+import { SkillDialog } from "./skills.tsx";
 import { ToolWindow } from "./tool.tsx";
 
 export function App() {
@@ -39,6 +41,7 @@ export function App() {
       const items = e.dataTransfer.items, [file] = e.dataTransfer.files;
       if (file && /\.csv$/i.test(file.name)) { attempt(async () => readCsv(new Uint8Array(await file.arrayBuffer()))); return; }
       if (file && /\.js$/i.test(file.name)) { attempt(async () => installPlugin(file.name, await file.text())); return; }
+      if (file && /\.md$/i.test(file.name) && e.dataTransfer.files.length === 1) { attempt(async () => installSkill(await file.text())); return; }
       if ((e.target as Element).closest(".reference-view")) {
         if (desktop && file) { const path = desktop.pathOf(file); attempt(() => openReferenceAt(path)); } else attempt(async () => openDroppedReference(await collectDropped(items)));
         return;
@@ -55,12 +58,13 @@ export function App() {
       <CommandSearch />
       <Preferences />
       <ToolWindow />
+      <SkillDialog />
       <LightWindow />
       <ReferenceWindow />
       <LightSheetWindow />
       <About />
       <Toast />
-      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VMD、モデルのフォルダー、CSV、プラグイン</small></p></div>}
+      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VMD、モデルのフォルダー、CSV、プラグイン、スキル</small></p></div>}
     </div>
   );
 }

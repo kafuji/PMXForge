@@ -72,6 +72,8 @@ codex mcp add pmxforge --env ELECTRON_RUN_AS_NODE=1 -- "<アプリのフォル�
 
 画面の「AI」欄と違い、この方法でつないだ AI は、モデルを開くことと、頼まれたときに保存することもできます。その AI が持っているほかの道具（ファイルやコマンド）は、PMX Forge では制限できません。
 
+よくある仕事の手順書（[スキル](skills.md)）も、`list_skills` と `read_skill` で読めます。「スキルを使って、配布前の点検をして」のように頼んでください。標準のものと、画面で有効にしたものだけが出ます。
+
 ## 「AI」の欄に、ほかのエージェントを足す
 
 Claude Code、Codex、Antigravity、GitHub Copilot CLI、Gemini CLI、Cursor CLI、OpenCode は、入れてサインインするだけで選べます。そのほかのものは、[ACP（Agent Client Protocol）](https://agentclientprotocol.com)に対応していれば、`C:\Users\<名前>\.pmxforge\agents.json` に書くと選べるようになります。

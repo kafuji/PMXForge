@@ -11,8 +11,9 @@ import { ColorInput, FloatingWindow, Select, toHex } from "./controls.tsx";
 import { KeyPane } from "./keys.tsx";
 import { NumberInput, resolve } from "./number.tsx";
 import { PluginPane } from "./plugins.tsx";
+import { SkillPane } from "./skills.tsx";
 
-const tabs: readonly (readonly [PreferencesTab, string, () => ReactNode])[] = [["display", "表示", DisplayPane], ["view", "3Dビュー", ViewPane], ["physics", "物理", PhysicsPane], ["keys", "キー割り当て", KeyPane], ["plugins", "プラグイン", PluginPane]];
+const tabs: readonly (readonly [PreferencesTab, string, () => ReactNode])[] = [["display", "表示", DisplayPane], ["view", "3Dビュー", ViewPane], ["physics", "物理", PhysicsPane], ["keys", "キー割り当て", KeyPane], ["plugins", "プラグイン", PluginPane], ["skills", "AIのスキル", SkillPane]];
 
 export function Preferences() {
   const tab = useEditor((s) => s.preferences);

@@ -22,7 +22,7 @@ const otherWords: Readonly<Record<string, string>> = {
   "tab.textures": "画像", "tab.check": "エラー 警告 チェック 点検", "tab.history": "ヒストリー", "texture.reload": "画像 更新 リロード", "texture.watch": "画像 自動 リロード",
   "edit.copy": "PMX Editor CSV クリップボード", "edit.copyFields": "PMX Editor CSV 一部", "edit.paste": "ペースト PMX Editor CSV", "edit.pasteNew": "ペースト PMX Editor CSV 複製", "file.importCsv": "インポート PMX Editor", "file.exportCsv": "エクスポート PMX Editor",
   "run.standard/check-bones": "プラグイン チェッカー 修復 名前 親 検査", "run.standard/add-bones": "プラグイン 上半身2 腕捩 手捩 グルーブ 腰 足D 足先EX 肩P 調整用",
-  "run.standard/split-morphs": "プラグイン まばたき ウィンク 分割 表情", "run.standard/tidy-frames": "プラグイン 登録 整理 並べ替え", "app.plugins": "追加 アドオン 拡張",
+  "run.standard/split-morphs": "プラグイン まばたき ウィンク 分割 表情", "run.standard/tidy-frames": "プラグイン 登録 整理 並べ替え", "app.plugins": "追加 アドオン 拡張", "app.skills": "手順書 SKILL.md 追加 変換後の後始末 揺れの診断と修正 配布前の点検",
   "app.about": "バージョン ライセンス 情報", "app.update": "アップデート 新しい版", "app.report": "バグ 不具合 要望", "app.readme": "ヘルプ マニュアル 説明",
   "app.preferences": "設定 オプション", "app.keymap": "ショートカット キーボード", "app.theme": "ダーク ライト テーマ 配色", "app.scaleUp": "文字 拡大", "app.scaleDown": "文字 縮小", "panel.reset": "ウィンドウ 配置 元に戻す",
 };

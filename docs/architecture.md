@@ -206,6 +206,7 @@ class Viewport {
 | `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
+| `/api/skills` | スキル。`GET` で `{ folder, skills }`、`POST { text, overwrite }`（`text` は SKILL.md の中身）で加え、`DELETE ?name=` で消す |
 | `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集（`noteMaterials`）は `/api/recovery/note`（`POST { text }`、`GET`）に、PMXより先に書く |
 | `POST /api/watch` | `{ model, textures }` のファイルを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス] }`）で知らせる。接続を閉じるまで続く |
 | `GET /api/list?dir=絶対パス` | フォルダーの一覧（省略時はドライブとホーム） |
@@ -255,6 +256,14 @@ class Viewport {
 2. 囲いは、`server.ts` がワーカーのファイルにだけ付ける CSP（`default-src 'none'; script-src 'unsafe-eval'`）。画面の CSP はゆるめない。ワーカーは始めに通信が止まることを確かめ、止まらなければ動かない（`npm run dev` では、このため使えない）。
 3. ワーカーの中の JavaScript は信用しない。戻ってきたモデルは `sealModel` が、項目、長さ、数値、番号の範囲まで確かめ、変わっていない要素を元の参照に戻す。新しいエラーが増えるものは断る。
 4. 承認を待つ間に人が編集したときは、重ならなければ両方を残し、重なるか番号がずれるときは断って、もう一度動かしてもらう。
+
+### スキル
+
+1. スキルは、AIへの手順書。書式は公開の [Agent Skills](https://agentskills.io) に合わせ、標準のものはリポジトリの `skills/`、利用者のものは `~/.pmxforge/skills/` に置く。書く人向けの説明は [skills.md](skills.md)。
+2. 書くのは、順番、判断の基準、確かめ方だけ。答えが計算で決まるものは、道具（`core/src/builtin/`）にする。
+3. 「AI」の欄からは、本文を依頼の文に入れて送る（`app/src/text.ts` の `skillRequest`）。相手のスキル対応には頼らない。会話の欄には、本文を出さない。
+4. ほかのAIには、MCP の `list_skills` と `read_skill` で渡す。モデルに触れないので、画面へは中継せず、MCPのプロセスが自分でファイルを読む。
+5. 利用者のスキルは、画面で中身を見て有効にするまで使えない。有効にした名前は、設定の `skills-on` に入る。書式の確認は `server/src/skills.ts` だけに書く。
 
 ### 道具とプラグイン
 
