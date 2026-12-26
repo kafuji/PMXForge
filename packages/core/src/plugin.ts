@@ -31,8 +31,8 @@ export type Param =
   | ParamBase & { readonly kind: "choice"; readonly options: readonly Option[]; readonly default: string }
   /** いくつでも選ぶ */
   | ParamBase & { readonly kind: "choices"; readonly options: readonly Option[]; readonly default: readonly string[] }
-  /** モデルの要素を1つ選ぶ。値は番号で、選ばなければ -1 */
-  | ParamBase & { readonly kind: "item"; readonly target: Collection };
+  /** 要素を1つ選ぶ。値は番号で、選ばなければ -1。from が "reference" なら、お手本モデルから選ぶ */
+  | ParamBase & { readonly kind: "item"; readonly target: Collection; readonly from?: "reference" };
 export type ParamValue = number | boolean | string | readonly string[];
 export type ParamValues = Readonly<Record<string, ParamValue>>;
 
@@ -45,6 +45,8 @@ export interface ToolInfo {
   readonly target?: Exclude<Collection, "textures">;
   /** 選ぶ数の下限。target があるときの初めの値は1 */
   readonly min?: number;
+  /** お手本モデルを使う道具か。開いていなければ動かさない */
+  readonly reference?: boolean;
   readonly params?: Readonly<Record<string, Param>>;
 }
 export interface Tool extends ToolInfo { readonly run: (context: ToolContext) => void | Promise<void> }
@@ -65,6 +67,8 @@ export interface Writable { [key: string]: any }
 export interface ToolContext {
   /** 書き換えてよい写し。形は PmxModel と同じ */
   readonly model: PmxModel & Writable;
+  /** お手本モデル。変えても、何にも反映されない。reference を true にした道具だけに渡し、ほかでは null */
+  readonly reference: PmxModel | null;
   /** 選んでいる要素の番号。target のない道具では空 */
   readonly selection: readonly number[];
   readonly params: Writable;
@@ -122,7 +126,7 @@ function readParam(given: unknown, where: string): Param {
       param = { ...base, kind, options, default: given.default as never };
       break;
     }
-    case "item": param = { ...base, kind, target: collections.includes(given.target as Collection) ? given.target as Collection : fail(`${where}.target は ${collections.join(", ")} のどれかです`) }; break;
+    case "item": param = { ...base, kind, target: collections.includes(given.target as Collection) ? given.target as Collection : fail(`${where}.target は ${collections.join(", ")} のどれかです`), from: given.from === undefined || given.from === "reference" ? given.from : fail(`${where}.from に書けるのは "reference" だけです`) }; break;
     default: return fail(`${where}.kind は number, boolean, text, choice, choices, item のどれかです`);
   }
   if (param.kind !== "item") checkParam(param, param.default, `${where}.default`);
@@ -138,7 +142,7 @@ function readTool(given: unknown, where: string): Tool {
   if (!isObject(params) || Object.keys(params).length > limits.params) return fail(`${where}.params は、${limits.params}個までの項目をオブジェクトで書いてください`);
   return without<Tool>({
     id: identifier(given.id, `${where}.id`), label: text(given.label, `${where}.label`), help: optional(given.help, `${where}.help`),
-    target: target as ToolInfo["target"], min: min as number | undefined,
+    target: target as ToolInfo["target"], min: min as number | undefined, reference: given.reference === true || undefined,
     params: Object.fromEntries(Object.entries(params).map(([key, p]) => [/^\w{1,64}$/.test(key) && key !== "__proto__" ? key : fail(`${where}.params の名前「${key}」は使えません`), readParam(p, `${where}.params.${key}`)])),
     run: run as Tool["run"],
   });
@@ -244,15 +248,18 @@ export interface ToolRun {
 }
 const maxNotes = 500;
 
+export const needsReference = "お手本モデルを開いてください";
+
 /** 道具を、モデルの写しに対して動かす。 */
-export async function runTool(tool: Tool, copied: PmxModel, selection: readonly number[], given: Readonly<Record<string, unknown>>): Promise<ToolRun> {
+export async function runTool(tool: Tool, copied: PmxModel, selection: readonly number[], given: Readonly<Record<string, unknown>>, reference: PmxModel | null = null): Promise<ToolRun> {
   const params = fillParams(tool, given), missing = missingSelection(tool, tool.target ? { target: tool.target, indices: selection } : null);
   if (missing) fail(missing);
+  if (tool.reference && !reference) fail(needsReference);
   if (tool.target) for (const i of selection) if (!Number.isInteger(i) || !(i in getCollection(copied, tool.target))) fail(`${collectionLabels[tool.target]} ${i} はありません`);
   const draft = openDraft(copied), notes: ToolNote[] = [];
   let select: ToolSelection | null = null;
   await tool.run({
-    model: draft.model as unknown as ToolContext["model"], selection: tool.target ? [...selection] : [], params: { ...params },
+    model: draft.model as unknown as ToolContext["model"], reference: tool.reference ? reference : null, selection: tool.target ? [...selection] : [], params: { ...params },
     apply: draft.apply, query: draft.query, validate: draft.validate,
     note: (value, level = "info") => { if (notes.length < maxNotes) notes.push({ text: String(value).slice(0, limits.long), level: level === "warning" ? "warning" : "info" }); },
     select: (target, indices) => { select = { target, indices: [...indices] }; },

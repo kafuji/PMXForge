@@ -14,12 +14,14 @@ import { Areas } from "./areas.tsx";
 import { IconButton } from "./controls.tsx";
 import { CsvDialog } from "./csv.tsx";
 import { FileDialog } from "./dialogs.tsx";
+import { ReferenceWindow } from "./reference.tsx";
 import { LightSheetWindow, LightWindow } from "./light.tsx";
 import { MenuBar } from "./menus.tsx";
 import type { MenuItem } from "./menus.tsx";
 import { PieMenu } from "./pie.tsx";
 import { Preferences } from "./preferences.tsx";
 import { CommandSearch } from "./search.tsx";
+import { openDroppedReference, openReferenceAt } from "../reference.ts";
 import { ToolWindow } from "./tool.tsx";
 
 export function App() {
@@ -37,6 +39,10 @@ export function App() {
       const items = e.dataTransfer.items, [file] = e.dataTransfer.files;
       if (file && /\.csv$/i.test(file.name)) { attempt(async () => readCsv(new Uint8Array(await file.arrayBuffer()))); return; }
       if (file && /\.js$/i.test(file.name)) { attempt(async () => installPlugin(file.name, await file.text())); return; }
+      if ((e.target as Element).closest(".reference-view")) {
+        if (desktop && file) { const path = desktop.pathOf(file); attempt(() => openReferenceAt(path)); } else attempt(async () => openDroppedReference(await collectDropped(items)));
+        return;
+      }
       if (desktop && file) { const path = desktop.pathOf(file); attempt(() => openDroppedPath(path)); return; }
       attempt(async () => openDropped(await collectDropped(items)));
     }}>
@@ -50,6 +56,7 @@ export function App() {
       <Preferences />
       <ToolWindow />
       <LightWindow />
+      <ReferenceWindow />
       <LightSheetWindow />
       <About />
       <Toast />
@@ -67,7 +74,7 @@ function Toast() {
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ファイル", () => {
     const recent = desktop ? recentFiles().slice(0, 8) : [], labels = fileLabels(recent);
-    return ["file.open", "file.save", "file.saveAs", null, "file.importCsv", "file.exportCsv", null, "motion.open", "motion.clear", null, "texture.reload", "texture.watch", ...(getState().update?.zip ? [null, "app.shortcut"] : []),
+    return ["file.open", "file.save", "file.saveAs", null, "file.importCsv", "file.exportCsv", null, "reference.open", "reference.close", null, "motion.open", "motion.clear", null, "texture.reload", "texture.watch", ...(getState().update?.zip ? [null, "app.shortcut"] : []),
       ...(recent.length > 0 ? [null, ...recent.map((path, i): MenuItem => ({ label: labels[i], icon: "file", run: () => attempt(() => openPath(path)) }))] : [])];
   }],
   ["編集", () => ["edit.undo", "edit.redo", "tab.history", null, "edit.copy", "edit.copyFields", "edit.paste", "edit.pasteNew", null, "edit.rename", "edit.duplicate", "edit.delete", null, "search", null, "app.keymap", "app.preferences"]],

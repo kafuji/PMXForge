@@ -88,7 +88,7 @@ test("MCP: ツール一覧と、画面を通した編集の提案", async () => 
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [main, "mcp"], env }));
   try {
     assert.match(client.getInstructions() ?? "", /propose_edit/);
-    assert.equal((await client.listTools()).tools.length, 19);
+    assert.equal((await client.listTools()).tools.length, 20);
     const r = await client.callTool({ name: "propose_edit", arguments: { commands: JSON.parse(commands), label: "輪郭", waitSeconds: 1 } });
     assert.deepEqual(JSON.parse((r.content as any)[0].text), { status: "applied", proposalId: 7, diff: ["材質「髪」: 輪郭の太さ 1 → 1.5"], comment: "いいね" });
     const shot = await client.callTool({ name: "screenshot", arguments: {} });

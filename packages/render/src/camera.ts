@@ -106,6 +106,19 @@ export class OrbitCamera {
     this.start(animate);
   }
 
+  /** 利用者が決めた視点。動いている途中では変わらない */
+  get key(): string { const { target, yaw, pitch, distance } = this.goal; return `${target.toArray()} ${yaw} ${pitch} ${distance} ${this.chosen} ${this.aligned} ${this.view}`; }
+  /** ほかのカメラと同じ視点にする。大きさと縦横の比は変えない */
+  match(from: OrbitCamera): void {
+    copy(from.now, this.now);
+    copy(from.goal, this.goal);
+    this.rate = from.rate;
+    this.chosen = from.chosen;
+    this.aligned = from.aligned;
+    this.view = from.view;
+    this.changed();
+  }
+
   setAspect(aspect: number): void {
     this.perspective.aspect = aspect;
     this.place(this.camera, this.now);

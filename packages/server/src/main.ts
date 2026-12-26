@@ -31,7 +31,7 @@ const help = `${name} - PMXモデルエディタ
   ${name} apply <file> --commands <commands.json または -> (-o <out> | --dry-run) [--force]
                                                    編集コマンドを適用する。-o に同じファイルを指定すると .bak を残して上書き
   ${name} tools                                        標準の道具（準標準ボーンの追加など）と、設定の項目
-  ${name} tool <道具> <file> [--match 正規表現 | --where JSON] [--params JSON] (-o <out> | --dry-run) [--force]
+  ${name} tool <道具> <file> [--match 正規表現 | --where JSON] [--params JSON] [--reference お手本.pmx] (-o <out> | --dry-run) [--force]
                                                    道具を使う。対象は --match か --where で選ぶ
   ${name} physics <file> [--seconds n] [--motion a.vmd] [--preset mmd|revivr]
                                                    物理の揺れを数値で確かめる。既定は MMD に近い動き
@@ -96,7 +96,7 @@ async function run(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" }, port: { type: "string" }, browser: { type: "boolean" },
       match: { type: "string" }, where: { type: "string" }, fields: { type: "string" }, limit: { type: "string" }, offset: { type: "string" },
       commands: { type: "string" }, out: { type: "string", short: "o" }, "dry-run": { type: "boolean" }, force: { type: "boolean" }, panel: { type: "boolean" },
-      seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" }, params: { type: "string" },
+      seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" }, params: { type: "string" }, reference: { type: "string" },
     },
   });
   const [command, ...args] = positionals;
@@ -244,9 +244,10 @@ async function run(argv: string[]): Promise<number> {
       if (!tool) return usage(id.includes("/") ? "加えたプラグインは、編集画面かAIから使ってください。コマンドで使えるのは標準の道具だけです" : `道具「${id}」はありません（${builtinPlugin.tools.map((t) => t.id).join(", ")}）`);
       const params = opt.params === undefined ? {} : parseJson(opt.params, "--params ") as Record<string, unknown>;
       const where = opt.where === undefined ? null : parseJson(opt.where, "--where ") as Selector;
+      const reference = opt.reference === undefined ? null : await loadModel(opt.reference);
       return change(file, async (before) => {
         const selection = tool.target && (where || opt.match !== undefined) ? select(before, tool.target, { ...where, ...(opt.match === undefined ? {} : { match: opt.match }) }) : [];
-        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params), command = replaceWith(before, draft, materials);
+        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference), command = replaceWith(before, draft, materials);
         return { after: command ? applyCommands(before, [command]) : before, notes };
       });
     }

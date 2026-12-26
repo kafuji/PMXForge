@@ -6,9 +6,9 @@
 import * as pmx from "@pmxforge/core";
 import type { Claim, ParamValues, Plugin, PluginInfo, PmxModel, ToolNote, ToolSelection } from "@pmxforge/core";
 
-export interface ScriptInput { readonly code: string; readonly model: PmxModel; readonly selection: unknown; readonly marks: unknown }
+export interface ScriptInput { readonly code: string; readonly model: PmxModel; readonly reference: PmxModel | null; readonly selection: unknown; readonly marks: unknown }
 /** use がなければ、プラグインの説明だけを返す */
-export interface PluginInput { readonly plugin: string; readonly use?: { readonly tool: string; readonly model: PmxModel; readonly selection: readonly number[]; readonly params: ParamValues } }
+export interface PluginInput { readonly plugin: string; readonly use?: { readonly tool: string; readonly model: PmxModel; readonly reference: PmxModel | null; readonly selection: readonly number[]; readonly params: ParamValues } }
 export type SandboxInput = ScriptInput | PluginInput;
 export type SandboxOutput =
   | { readonly type: "texture"; readonly id: number; readonly path: string }
@@ -63,10 +63,10 @@ async function run(input: SandboxInput): Promise<void> {
   if (await fetch(location.origin).then(() => true, () => false)) throw new Error("スクリプトを安全に動かす準備ができていません。アプリをビルドしたもので開いてください");
   if ("plugin" in input) await runPlugin(input); else await runScript(input);
 }
-async function runScript({ code, model, selection, marks }: ScriptInput): Promise<void> {
+async function runScript({ code, model, reference, selection, marks }: ScriptInput): Promise<void> {
   const draft = pmx.openDraft(model), textures = () => draft.model.textures as string[];
   const result = await evaluate(code, {
-    model: draft.model, selection, marks, pmx: helpers, apply: draft.apply, query: draft.query, validate: draft.validate,
+    model: draft.model, reference, selection, marks, pmx: helpers, apply: draft.apply, query: draft.query, validate: draft.validate,
     texture: (which: number | string) => pixels(typeof which === "number" ? textures()[which] : which), console: consoleTools,
   });
   send({ type: "done", model: draft.model, materials: draft.claims(), result: result === undefined ? null : cut(show(result)), logs });
@@ -78,7 +78,7 @@ async function runPlugin({ plugin: code, use }: PluginInput): Promise<void> {
   if (!use) { send({ type: "described", info: pmx.pluginInfo(defined[0]) }); return; }
   const tool = defined[0].tools.find((t) => t.id === use.tool);
   if (!tool) throw new Error(`道具「${use.tool}」がありません`);
-  const { draft, materials, notes, select } = await pmx.runTool(tool, use.model, use.selection, use.params);
+  const { draft, materials, notes, select } = await pmx.runTool(tool, use.model, use.selection, use.params, use.reference);
   send({ type: "done", model: draft, materials, result: null, logs, notes, select });
 }
 

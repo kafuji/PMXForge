@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { attempt, getState, openPath, recentFiles, save, setDialog, toast, useEditor } from "../editor.ts";
+import { openReference } from "../reference.ts";
 import { listDir } from "../server.ts";
 import { store, stored } from "../settings.ts";
 import type { Listing } from "../server.ts";
@@ -12,11 +13,11 @@ export function FileDialog() {
   return mode && <FileDialogBody key={mode} mode={mode} />;
 }
 
-function FileDialogBody({ mode }: { mode: "open" | "saveAs" | "openMotion" }) {
+function FileDialogBody({ mode }: { mode: "open" | "saveAs" | "openMotion" | "openReference" }) {
   const box = useRef<HTMLDialogElement>(null);
   useFocusReturn(box);
   const source = getState().source;
-  const memory = `dir-${mode === "openMotion" ? "motion" : "model"}`;
+  const memory = `dir-${mode === "openMotion" ? "motion" : mode === "openReference" ? "reference" : "model"}`;
   const [dir, setDir] = useState<string | null>(() => (mode === "saveAs" && source?.path ? folderOf(source.path) : stored<string | null>(memory, null) ?? (source?.path ? folderOf(source.path) : null)));
   const [listing, setListing] = useState<Listing | null>(null);
   const [query, setQuery] = useState(""), [name, setName] = useState(source?.name ?? "model.pmx"), [address, setAddress] = useState("");
@@ -33,13 +34,13 @@ function FileDialogBody({ mode }: { mode: "open" | "saveAs" | "openMotion" }) {
   }, [dir]);
   const choose = (path: string) => {
     if (dir) store(memory, dir);
-    attempt(() => openPath(path));
-    if (mode === "open") setDialog(null);
+    attempt(() => (mode === "openReference" ? openReference(path) : openPath(path)));
+    if (mode !== "openMotion") setDialog(null);
   };
   const q = query.normalize("NFKC").toLowerCase();
   const entries = (listing?.entries ?? []).filter((e) => (e.kind === "dir" || pattern.test(e.name)) && e.name.normalize("NFKC").toLowerCase().includes(q));
-  const title = { open: "モデルを開く", saveAs: "名前を付けて保存", openMotion: "モーションを開く" }[mode];
-  const recent = mode === "open" ? recentFiles() : [], labels = fileLabels(recent);
+  const title = { open: "モデルを開く", saveAs: "名前を付けて保存", openMotion: "モーションを開く", openReference: "お手本モデルを開く" }[mode];
+  const recent = mode === "open" || mode === "openReference" ? recentFiles() : [], labels = fileLabels(recent);
   return (
     <dialog ref={box} className="file-dialog" onClose={() => setDialog(null)} onKeyDown={(e) => e.stopPropagation()}>
       <header><h2>{title}</h2><IconButton icon="close" label="閉じる" onClick={() => setDialog(null)} /></header>
