@@ -6,6 +6,8 @@ import { isDynamic, isUsableJoint, jointFrame, jointLimits } from "./physics.ts"
 import type { PhysicsSettings } from "./physics-settings.ts";
 import { MotionPlayer } from "./player.ts";
 import { ModelRuntime } from "./runtime.ts";
+import { canShake, shakes as shakeMotions, Shaker } from "./shake.ts";
+import type { ShakeKind } from "./shake.ts";
 import type { VmdMotion } from "./vmd.ts";
 
 export interface PhysicsShake {
@@ -17,12 +19,15 @@ export interface PhysicsShake {
   frequency: number;
 }
 export interface PhysicsTestOptions {
-  /** 秒数。既定は5。motion があるときはモーションを再生する秒数で、既定は全体（最大60秒） */
+  /** 秒数。既定は5。部位ごとの shake では、動かし終えてから3秒静止するまで。motion があるときはモーションを再生する秒数で、既定は全体（最大60秒） */
   seconds?: number;
   /** 再生するモーション。終わったら最後の姿勢のまま2秒静止させる */
   motion?: VmdMotion;
-  /** 体全体の揺らし方。前半の4割で揺らし、残りは静止させる。null なら揺らさない。既定は左右と上下の揺れ（motion があるときは揺らさない） */
-  shake?: PhysicsShake | null;
+  /**
+   * 揺らし方。PhysicsShake なら体全体を前半の4割で揺らし、残りは静止させる。名前なら、その部位の動きを1回行ってから静止させる。
+   * null なら揺らさない。既定と body は、体全体の左右と上下の揺れ（motion があるときの既定は、揺らさない）
+   */
+  shake?: PhysicsShake | ShakeKind | null;
   /** bodies と joints に載せる剛体の番号。省略すると動く剛体すべて */
   bodies?: readonly number[];
   /** 計算のしかた。既定は MMD と同じ */
@@ -60,8 +65,8 @@ export interface PhysicsReport {
     /** 可動軸のどれかが範囲の端に当たっていた時間の割合（0〜1） */
     limitRatio: number;
   }[];
-  /** めり込みが深い順に最大10組。ratio は接触していた時間の割合 */
-  contacts: { a: number; b: number; nameA: string; nameB: string; maxDepth: number; ratio: number }[];
+  /** めり込みが深い順に最大10組。ratio は接触していた時間の割合、time は最も深かった時刻 */
+  contacts: { a: number; b: number; nameA: string; nameB: string; maxDepth: number; ratio: number; time: number }[];
   /** 重要な順に最大40件。omittedProblems は載せきれなかった件数 */
   problems: PhysicsProblem[];
   omittedProblems: number;
@@ -83,6 +88,7 @@ const round = (v: number) => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 :
 
 /** 画面なしで物理を動かし、調整の良し悪しを数値で返す。 */
 export function runPhysicsTest(engine: PhysicsEngine, model: PmxModel, options: PhysicsTestOptions = {}): PhysicsReport {
+  if (typeof options.shake === "string" && !canShake(model, options.shake)) throw new Error(`この動きに使うボーンがありません: ${shakeMotions[options.shake].label}`);
   const world = engine.createWorld(model, options.physics);
   try {
     return simulate(world, world.model, options);
@@ -94,16 +100,21 @@ export function runPhysicsTest(engine: PhysicsEngine, model: PmxModel, options: 
 function simulate(world: ReturnType<PhysicsEngine["createWorld"]>, model: PmxModel, options: PhysicsTestOptions): PhysicsReport {
   const { rigidBodies, joints } = model, h = world.timeStep;
   const runtime = new ModelRuntime(model), player = options.motion ? new MotionPlayer(options.motion, model) : null;
-  const wanted = Math.min(600, Math.max(0.1, finite(options.seconds ?? (player ? Math.min(60, player.durationSeconds) : 5), 5)));
-  const restStart = player ? Math.min(wanted, Math.max(0.1, player.durationSeconds)) : wanted * 0.4;
+  const shaker = typeof options.shake === "string" && options.shake !== "body" ? new Shaker(options.shake) : null, whole = typeof options.shake === "object" ? options.shake : null;
+  const usual = player ? Math.min(60, player.durationSeconds) : shaker ? shaker.seconds + 3 : 5;
+  const wanted = Math.min(600, Math.max(0.1, finite(options.seconds ?? usual, 5)));
+  const restStart = player ? Math.min(wanted, Math.max(0.1, player.durationSeconds)) : shaker ? Math.min(wanted, shaker.seconds) : wanted * 0.4;
   const seconds = player ? restStart + 2 : wanted;
-  const shakes: PhysicsShake[] = options.shake ? [options.shake] : options.shake === null || player ? [] : [
+  const shakes: PhysicsShake[] = whole ? [whole] : shaker || options.shake === null || (player && options.shake === undefined) ? [] : [
     { axis: "x", amplitude: 1, frequency: 1.5 }, { axis: "y", amplitude: 0.4, frequency: 3 },
   ];
   const roots = model.bones.flatMap((b, i) => (model.bones[b.parent] ? [] : [i]));
 
   const pose = (time: number): void => {
+    shaker?.lift(runtime);
     if (player) player.apply(runtime, Math.min(time, restStart));
+    // 途中で打ち切るときも、最後は元の姿勢で静止させる
+    shaker?.apply(runtime, time < restStart ? time : shaker.seconds);
     if (!shakes.length) return;
     const offset = [0, 0, 0];
     // 始めと終わりを滑らかにして、急発進による揺れを混ぜない
@@ -120,7 +131,7 @@ function simulate(world: ReturnType<PhysicsEngine["createWorld"]>, model: PmxMod
   const usable = joints.flatMap((j, i) => (isUsableJoint(model, j) ? [i] : []));
   const probes = usable.map((i) => new JointProbe(model, i));
   const displacement = new Float64Array(rigidBodies.length), angle = new Float64Array(rigidBodies.length), residual = new Float64Array(rigidBodies.length);
-  const contacts = new Map<number, { a: number; b: number; maxDepth: number; steps: number; initial: number }>();
+  const contacts = new Map<number, { a: number; b: number; maxDepth: number; steps: number; initial: number; time: number }>();
 
   pose(0);
   runtime.setPhysics(world);
@@ -153,8 +164,8 @@ function simulate(world: ReturnType<PhysicsEngine["createWorld"]>, model: PmxMod
     world.forEachContact((a, b, depth) => {
       if (!isDynamic(rigidBodies[a]) && !isDynamic(rigidBodies[b])) return;
       const key = a * rigidBodies.length + b, found = contacts.get(key);
-      if (!found) contacts.set(key, { a, b, maxDepth: depth, steps: 1, initial: step === 1 ? depth : 0 });
-      else { found.maxDepth = Math.max(found.maxDepth, depth); found.steps++; }
+      if (!found) contacts.set(key, { a, b, maxDepth: depth, steps: 1, initial: step === 1 ? depth : 0, time });
+      else { found.steps++; if (depth > found.maxDepth) { found.maxDepth = depth; found.time = time; } }
     });
   }
 
@@ -212,8 +223,12 @@ function simulate(world: ReturnType<PhysicsEngine["createWorld"]>, model: PmxMod
     if (tooStiff > 1) report("warning", "joints", i, tooStiff, `移動ばねが剛体の質量に対して強すぎ、振動や暴れの原因になります（この質量なら ${round(1 / (h * h * inverse))} 以下が目安）`);
   }
   const deepest = [...contacts.values()].sort((a, b) => b.maxDepth - a.maxDepth);
-  for (const { a, b, initial } of deepest) {
+  for (const { a, b, initial, maxDepth, time } of deepest) {
     if (initial > 0.1) report("warning", "rigidBodies", isDynamic(rigidBodies[a]) ? a : b, initial, `${name(a)}と${name(b)}が最初から ${round(initial)} めり込んでいます。衝突グループを外すか、離してください`);
+    // 薄いほうの半分を超えて食い込めば、見た目でも突き抜けている見込みが高い。薄い板では、見えないほどの浅さは数えない
+    else if (maxDepth > Math.max(0.1, Math.min(thickness(rigidBodies[a]), thickness(rigidBodies[b])) / 2)) {
+      report("warning", "rigidBodies", isDynamic(rigidBodies[a]) ? a : b, maxDepth, `${round(time)}秒に、${name(a)}と${name(b)}が ${round(maxDepth)} めり込みました`);
+    }
   }
   problems.sort((a, b) => bySeverity(a, b) || b.score - a.score);
 
@@ -229,8 +244,8 @@ function simulate(world: ReturnType<PhysicsEngine["createWorld"]>, model: PmxMod
       index: p.index, name: joints[p.index].name,
       maxLinearExcess: round(p.linearExcess), maxAngularExcess: round(p.angularExcess), limitRatio: round(p.limitSteps / steps),
     })),
-    contacts: deepest.slice(0, 10).map(({ a, b, maxDepth, steps: touched }) => ({
-      a, b, nameA: rigidBodies[a].name, nameB: rigidBodies[b].name, maxDepth: round(maxDepth), ratio: round(touched / steps),
+    contacts: deepest.slice(0, 10).map(({ a, b, maxDepth, time, steps: touched }) => ({
+      a, b, nameA: rigidBodies[a].name, nameB: rigidBodies[b].name, maxDepth: round(maxDepth), ratio: round(touched / steps), time: round(time),
     })),
     problems: problems.slice(0, 40).map(({ score: _, ...problem }) => problem),
     omittedProblems: Math.max(0, problems.length - 40),
@@ -301,6 +316,9 @@ function moved(p: Float64Array, q: Float64Array, oldP: Float64Array, oldQ: Float
 function surfaceRadius({ shape, size }: PmxRigidBody): number {
   return finite(shape === 0 ? size[0] : shape === 2 ? size[0] + size[1] / 2 : Math.max(size[0], size[1], size[2]));
 }
+
+/** 中心から、いちばん近い表面まで */
+const thickness = ({ shape, size }: PmxRigidBody): number => finite(shape === 1 ? Math.min(size[0], size[1], size[2]) : size[0]);
 
 /** Bullet が制限と比べる角度。A から見た B の回転の逆向きになる（MMDも同じ） */
 function bulletAngles(out: Float64Array, q: Float64Array): void {

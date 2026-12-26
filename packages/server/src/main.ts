@@ -10,7 +10,7 @@ import { UserError, toUserError } from "./errors.ts";
 import { checkReadable, saveFile } from "./files.ts";
 import { openEditor, serve } from "./launch.ts";
 import { runMcp } from "./mcp.ts";
-import { formatReport, testPhysics } from "./physics.ts";
+import { formatReport, shakeNames, testPhysics } from "./physics.ts";
 import { editorUrl } from "./server.ts";
 import { callSession, findRunning, requestJson } from "./session.ts";
 
@@ -35,7 +35,7 @@ const help = `${name} - PMXモデルエディタ
                                                    道具を使う。対象は --match か --where で選ぶ
   ${name} convert <file.vrm|.xps|.mesh|.mesh.ascii> -o <out.pmx> [--force]
                                                    VRMやXPSをPMXにする。テクスチャは出力先の隣に置く
-  ${name} physics <file> [--seconds n] [--motion a.vmd] [--preset mmd|revivr]
+  ${name} physics <file> [--seconds n] [--motion a.vmd] [--shake ${shakeNames.join("|")}] [--preset mmd|revivr]
                                                    物理の揺れを数値で確かめる。既定は MMD に近い動き
 
 target: ${collections.join(", ")}, info, summary
@@ -98,7 +98,7 @@ async function run(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" }, port: { type: "string" }, browser: { type: "boolean" },
       match: { type: "string" }, where: { type: "string" }, fields: { type: "string" }, limit: { type: "string" }, offset: { type: "string" },
       commands: { type: "string" }, out: { type: "string", short: "o" }, "dry-run": { type: "boolean" }, force: { type: "boolean" }, panel: { type: "boolean" },
-      seconds: { type: "string" }, motion: { type: "string" }, preset: { type: "string" }, params: { type: "string" }, reference: { type: "string" },
+      seconds: { type: "string" }, motion: { type: "string" }, shake: { type: "string" }, preset: { type: "string" }, params: { type: "string" }, reference: { type: "string" },
     },
   });
   const [command, ...args] = positionals;
@@ -277,7 +277,9 @@ async function run(argv: string[]): Promise<number> {
       if (seconds !== undefined && !(seconds >= 0.1 && seconds <= 600)) usage("--seconds は 0.1〜600 です");
       const { preset } = opt;
       if (preset !== undefined && preset !== "revivr" && preset !== "mmd") return usage("--preset は mmd か revivr です");
-      const report = await testPhysics(await loadModel(file), { seconds, motion: opt.motion, preset });
+      const shake = shakeNames.find((name) => name === opt.shake);
+      if (opt.shake !== undefined && !shake) return usage(`--shake は ${shakeNames.join("、")} のどれかです`);
+      const report = await testPhysics(await loadModel(file), { seconds, motion: opt.motion, shake, preset });
       show(report, () => formatReport(report));
       return 0;
     }

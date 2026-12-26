@@ -122,6 +122,12 @@ class PhysicsWorld {
 function readVmd(bytes: Uint8Array): VmdMotion; // Shift_JIS。ボーン・モーフ・IK表示切替
 class MotionPlayer { constructor(motion: VmdMotion, model: PmxModel); readonly durationSeconds: number; apply(runtime: ModelRuntime, seconds: number): void; }
 
+/** 部位ごとの体の動かし方（shake.ts）。画面の「揺らす」と物理テストが同じものを使う。動きを加えるときは shakes に足す */
+const shakes: Record<"body" | "long-hair" | "short-hair" | "bust" | "skirt", { label: string; help: string; seconds: number }>;
+function canShake(model: PmxModel, kind: ShakeKind): boolean; // 使うボーンがあるか
+/** 今の姿勢の上に重ねる。姿勢を書き換える前とモデルを差し替える前に lift で外す */
+class Shaker { constructor(kind: ShakeKind); readonly seconds: number; apply(runtime: ModelRuntime, seconds: number): void; lift(runtime: ModelRuntime): void; }
+
 /** 画面なしの物理テスト。AIが調整結果を数値で確かめるのに使う。 */
 function runPhysicsTest(engine: PhysicsEngine, model: PmxModel, options): PhysicsReport;
 ```

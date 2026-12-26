@@ -1,11 +1,13 @@
 /** 情報のエリア。モデルについて見るものを出す。開いても、編集する対象と選択は変わらない。 */
 import { bySeverity, collectionLabels, collections, countOf, getCollection, infoFields, isAtLeast, isEdit, itemName, severities, severityLabels } from "@pmxforge/core";
 import type { Collection, PmxModel, Severity } from "@pmxforge/core";
+import { shakeKinds, shakes } from "@pmxforge/runtime";
+import type { ShakeKind } from "@pmxforge/runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { keysOf, withKey } from "../commands.ts";
 import {
-  attempt, chooseTexture, draftFix, edit, getHistory, insert, issuesOf, moveItems, redo, reloadTextures, reveal, selectTextures, setCheckLevel, setSelection, setWatching, showPage, stage, testPhysics, undo, useEditor,
+  attempt, chooseTexture, draftFix, edit, getHistory, insert, issuesOf, moveItems, redo, reloadTextures, reveal, selectTextures, setCheckLevel, setSelection, setShakeKind, setWatching, showPage, stage, testPhysics, undo, useEditor,
 } from "../editor.ts";
 import type { InfoPage } from "../editor.ts";
 import { keyName } from "../keys.ts";
@@ -141,7 +143,7 @@ const levels: readonly (readonly [Severity, string, string])[] = [
 ];
 
 function CheckPage({ model }: { model: PmxModel }) {
-  const report = useEditor((s) => s.report), missing = useEditor((s) => s.missing), level = useEditor((s) => s.checkLevel);
+  const report = useEditor((s) => s.report), missing = useEditor((s) => s.missing), level = useEditor((s) => s.checkLevel), shakeKind = useEditor((s) => s.shakeKind);
   const [testing, setTesting] = useState(false);
   const jump = (target: Collection, index: number) => () => { if (index < 0) return; reveal(target, [index]); if (target !== "textures") stage.viewport.frameSelection(); };
   const structure = useMemo(() => issuesOf(model).toSorted(bySeverity).map(({ severity, target, index, message }): Found => {
@@ -161,7 +163,8 @@ function CheckPage({ model }: { model: PmxModel }) {
         <button key={key} type="button" className={level === key ? "active" : ""} aria-pressed={level === key} title={help} onClick={() => setCheckLevel(key)}>{label}<small>{count([...physics, ...structure, ...lost], key)}</small></button>
       ))}</span></div>
       <Section title="物理テスト" count={report ? count(physics) : undefined}>
-        <p className="note">体を揺らした後の動きを計算し、暴れ・伸び・めり込みを探します。</p>
+        <p className="note">体を動かしたときの揺れを計算し、暴れ・伸び・剛体のめり込みを探します。見た目だけの突き抜けは分からないので、「揺らす」で確かめてください。</p>
+        <div className="field"><span className="label">揺らし方</span><div className="value"><select aria-label="揺らし方" value={shakeKind} title={shakes[shakeKind].help} onChange={(e) => setShakeKind(e.target.value as ShakeKind)}>{shakeKinds.map((kind) => <option key={kind} value={kind}>{shakes[kind].label}</option>)}</select></div></div>
         <button type="button" className="primary" disabled={testing || model.rigidBodies.length === 0} onClick={() => {
           setTesting(true);
           setTimeout(() => attempt(() => testPhysics().finally(() => setTesting(false))), 30);
