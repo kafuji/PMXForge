@@ -105,7 +105,7 @@ test("メタ情報: 保存とその控え", async () => {
   await rm(home, { recursive: true });
 });
 
-test("CSVの保存と、落ちて残った一時ファイルの片付け", async () => {
+test("CSVとVPDの保存と、落ちて残った一時ファイルの片付け", async () => {
   const home = join(dir, "csv"), path = join(home, "a.csv"), body = "\uFEFF\r\n;PmxBone,ボーン名\r\n";
   await mkdir(home);
   for (const name of [".a.csv.0123abcd.tmp", ".a.csv.bak.0123abcd.tmp", ".b.csv.0123abcd.tmp", ".a.csv.mine.tmp", ".a.csv.89abcdef.tmp"]) {
@@ -116,6 +116,9 @@ test("CSVの保存と、落ちて残った一時ファイルの片付け", async
   assert.equal((await call("PUT", q(path), {}, body)).status, 200);
   assert.equal((await call("GET", q(path))).body.toString(), body);
   assert.deepEqual((await readdir(home)).sort(), [".a.csv.89abcdef.tmp", ".a.csv.mine.tmp", ".b.csv.0123abcd.tmp", "a.csv"]);
+  const pose = join(home, "a.vpd");
+  assert.equal((await call("PUT", q(pose), {}, "{}")).status, 400);
+  assert.equal((await call("PUT", q(pose), {}, "Vocaloid Pose Data file\r\n")).status, 200);
 });
 
 test("編集の控え: 書く、読む、書きかけ、消す", async () => {

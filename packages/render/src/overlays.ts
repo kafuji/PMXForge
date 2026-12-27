@@ -116,7 +116,7 @@ export class BodyOverlay {
   }
 
   sync(runtime: RuntimeView, marked: Marked, hidden: ReadonlySet<number>, previews: Previews, theme: Theme): void {
-    const bodies = runtime.model.rigidBodies;
+    const bodies = runtime.shaped.rigidBodies;
     if (this.bodies !== bodies) {
       const before = this.bodies;
       if (!before || before.length !== bodies.length || before.some((b, i) => shapeOf(b.shape) !== shapeOf(bodies[i].shape))) this.rebuild(bodies);
@@ -151,7 +151,7 @@ export class BodyOverlay {
     const hits: { index: number; near: number; far: number; volume: number }[] = [];
     const inverse = new THREE.Matrix4();
     const local = new THREE.Ray();
-    runtime.model.rigidBodies.forEach((body, index) => {
+    runtime.shaped.rigidBodies.forEach((body, index) => {
       if (hidden.has(index)) return;
       inverse.copy(bodyMatrix(runtime, index, scratch)).invert();
       local.set(ray.origin, ray.direction).applyMatrix4(inverse);
@@ -322,13 +322,13 @@ export class BoneOverlay {
 
 export function bodyMatrix(runtime: RuntimeView, index: number, out: THREE.Matrix4): THREE.Matrix4 {
   if (runtime.bodyMatrices.length >= (index + 1) * 16) return out.fromArray(runtime.bodyMatrices, index * 16);
-  const body = runtime.model.rigidBodies[index];
+  const body = runtime.shaped.rigidBodies[index];
   return poseMatrix(body.position, body.rotation, out);
 }
 
 /** 初期姿勢から表示中の姿勢への変換。つながった剛体の動きに従う */
 export function jointCarry(runtime: RuntimeView, index: number, out: THREE.Matrix4): THREE.Matrix4 {
-  const { joints, rigidBodies } = runtime.model;
+  const { joints, rigidBodies } = runtime.shaped;
   const link = [joints[index].bodyA, joints[index].bodyB].find((b) => rigidBodies[b]);
   if (link === undefined) return out.identity();
   const body = rigidBodies[link];
@@ -336,7 +336,7 @@ export function jointCarry(runtime: RuntimeView, index: number, out: THREE.Matri
 }
 
 export function jointMatrix(runtime: RuntimeView, index: number, out: THREE.Matrix4): THREE.Matrix4 {
-  const joint = runtime.model.joints[index];
+  const joint = runtime.shaped.joints[index];
   return jointCarry(runtime, index, out).multiply(poseMatrix(joint.position, joint.rotation, scratch2));
 }
 
@@ -347,7 +347,7 @@ export function boneHead(runtime: RuntimeView, index: number, previews: Previews
 }
 
 function boneTail(runtime: RuntimeView, index: number, previews: Previews, out: THREE.Vector3): THREE.Vector3 {
-  const bone = runtime.model.bones[index];
+  const bone = runtime.shaped.bones[index];
   const tail = bone.tailBone ?? -1;
   if (runtime.model.bones[tail]) return boneHead(runtime, tail, previews, out);
   const offset = bone.tailOffset ?? [0, 0, 0];

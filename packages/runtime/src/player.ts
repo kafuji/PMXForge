@@ -63,7 +63,7 @@ export class MotionPlayer {
 }
 
 /** 完全一致を優先し、なければ15バイトに切った名前で探す。同名は先のものを使う */
-function nameFinder(items: readonly { name: string }[]): (name: string) => number {
+export function nameFinder(items: readonly { name: string }[]): (name: string) => number {
   const exact = new Map<string, number>(), short = new Map<string, number>();
   items.forEach(({ name }, i) => {
     if (!exact.has(name)) exact.set(name, i);

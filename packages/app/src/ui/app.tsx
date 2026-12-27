@@ -21,6 +21,7 @@ import { draggingImages } from "./image-drop.tsx";
 import { ReferenceWindow } from "./reference.tsx";
 import { LightSheetWindow, LightWindow } from "./light.tsx";
 import { MenuBar } from "./menus.tsx";
+import { PoseWindow } from "./pose.tsx";
 import type { MenuItem } from "./menus.tsx";
 import { PieMenu } from "./pie.tsx";
 import { Preferences } from "./preferences.tsx";
@@ -69,11 +70,12 @@ export function App() {
       <SkillDialog />
       <SkillDraftDialog />
       <LightWindow />
+      <PoseWindow />
       <ReferenceWindow />
       <LightSheetWindow />
       <About />
       <Toast />
-      {dropping === "open" && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VRM、XPS、VMD、モデルのフォルダー、CSV、プラグイン、スキル</small>{getState().model && <small>画像は、3Dビューのモデルか、テクスチャの欄へ</small>}</p></div>}
+      {dropping === "open" && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VRM、XPS、VMD、VPD、モデルのフォルダー、CSV、プラグイン、スキル</small>{getState().model && <small>画像は、3Dビューのモデルか、テクスチャの欄へ</small>}</p></div>}
     </div>
   );
 }
@@ -87,7 +89,7 @@ function Toast() {
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ファイル", () => {
     const recent = desktop ? recentFiles().slice(0, 8) : [], labels = fileLabels(recent);
-    return ["file.open", "file.save", "file.saveAs", null, "file.importCsv", "file.exportCsv", null, "reference.open", "reference.close", null, "motion.open", "motion.clear", null, "app.blender", null, "texture.reload", "texture.watch", ...(getState().update?.zip ? [null, "app.shortcut"] : []),
+    return ["file.open", "file.save", "file.saveAs", null, "file.importCsv", "file.exportCsv", null, "reference.open", "reference.close", null, "motion.open", "motion.clear", "pose.open", "pose.save", null, "app.blender", null, "texture.reload", "texture.watch", ...(getState().update?.zip ? [null, "app.shortcut"] : []),
       ...(recent.length > 0 ? [null, ...recent.map((path, i): MenuItem => ({ label: labels[i], icon: "file", run: () => attempt(() => openPath(path)) }))] : [])];
   }],
   ["編集", () => ["edit.undo", "edit.redo", "tab.history", null, "edit.copy", "edit.copyFields", "edit.paste", "edit.pasteNew", null, "edit.rename", "edit.duplicate", "edit.delete", null, "search", null, "app.keymap", "app.preferences"]],

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { verticesOfMaterials } from "@pmxforge/core";
+import { verticesOfMaterials, weightsOf } from "@pmxforge/core";
 import type { Collection, PmxModel, Vec3 } from "@pmxforge/core";
 import { Backdrop } from "./backdrop.ts";
 import { OrbitCamera, clipRange, isViewName } from "./camera.ts";
@@ -172,7 +172,7 @@ export class Viewport {
       brushSize: (factor) => { this.brushRadius = Math.min(400, Math.max(4, this.brushRadius * factor)); invalidate(); },
       hover: (at) => { this.brushAt = at; if (this.onBrush) invalidate(); },
       click: (event) => {
-        if (this.onPick) this.onPick(this.pick(event.clientX, event.clientY), event); },
+        if (this.onPick) this.onPick(this.pickToSelect(event.clientX, event.clientY), event); },
       menu: (event) => this.onMenu?.(event),
       box: (area, done, event) => {
         const { style } = this.boxFrame;
@@ -378,6 +378,13 @@ export class Viewport {
     this.invalidate();
   }
 
+  /** つかんで動かすのを、ボーンの初期位置からポーズに切り替える */
+  setPosing(on: boolean): void {
+    if (on === this.gizmo.posing) return;
+    this.gizmo.commit();
+    this.gizmo.posing = on;
+    this.invalidate();
+  }
   /** 変形の途中か */
   get transforming(): boolean { return this.gizmo.active !== null; }
   /** キー操作の変形（G・R・S）を始める。できなければ理由を返す */
@@ -606,6 +613,18 @@ export class Viewport {
     if (!this.runtime || this.lost || !this.width) return null;
     const rect = this.canvas.getBoundingClientRect();
     return this.pickMaterial(clientX - rect.left, clientY - rect.top)?.index ?? null;
+  }
+
+  /** 押したときに選ぶもの。ポーズを付けているあいだは、体の上を押しても、そこを動かすボーンを選ぶ */
+  pickToSelect(clientX: number, clientY: number): PickResult | null {
+    const { runtime } = this;
+    if (!this.gizmo.posing || !runtime || this.lost || !this.width) return this.pick(clientX, clientY);
+    const rect = this.canvas.getBoundingClientRect(), x = clientX - rect.left, y = clientY - rect.top;
+    const near = this.bones.pick(runtime, this.ray(x, y), this.hidden.bones);
+    if (near) return { target: "bones", index: near.index };
+    const { data } = this.readSurface(Math.floor(x), Math.floor(y), 1, 1, 1, 1), anchor = data[0] ? this.anchorAt(x, y, data[1], [data[0] - 1]) : null;
+    const [heaviest] = anchor ? weightsOf(runtime.model.vertices, anchor.vertex).sort((a, b) => b[1] - a[1]) : [];
+    return heaviest ? { target: "bones", index: heaviest[0] } : null;
   }
 
   /** 画面上の枠に入っているもの。ボーン・剛体・ジョイントは中心で、材質は見えている部分で判定する */
@@ -900,7 +919,7 @@ export class Viewport {
         if (target === "bones" && runtime.model.bones[i]) box.expandByPoint(boneHead(runtime, i, null, point));
         if (target === "joints" && runtime.model.joints[i]) box.expandByPoint(point.setFromMatrixPosition(jointMatrix(runtime, i, matrix)));
         if (target === "rigidBodies" && runtime.model.rigidBodies[i]) {
-          const { shape, size } = runtime.model.rigidBodies[i];
+          const { shape, size } = runtime.shaped.rigidBodies[i];
           const radius = shape === 0 ? size[0] : shape === 2 ? size[0] + size[1] / 2 : Math.hypot(...size);
           point.setFromMatrixPosition(bodyMatrix(runtime, i, matrix));
           box.union(new THREE.Box3().setFromCenterAndSize(point, new THREE.Vector3(1, 1, 1).multiplyScalar(radius * 2)));

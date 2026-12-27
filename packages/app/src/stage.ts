@@ -1,7 +1,7 @@
 /** 表示・姿勢・物理・モーションをまとめて動かす。React からは独立している。 */
 import type { PmxModel } from "@pmxforge/core";
-import { loadPhysicsEngine, ModelRuntime, MotionPlayer, readVmd, runPhysicsTest, Shaker } from "@pmxforge/runtime";
-import type { PhysicsEngine, PhysicsReport, PhysicsSettings, PhysicsTestOptions, PhysicsWorld, ShakeKind, VmdMotion } from "@pmxforge/runtime";
+import { applyPose, loadPhysicsEngine, ModelRuntime, MotionPlayer, readVmd, restPose, runPhysicsTest, Shaker } from "@pmxforge/runtime";
+import type { Pose, PhysicsEngine, PhysicsReport, PhysicsSettings, PhysicsTestOptions, PhysicsWorld, ShakeKind, VmdMotion } from "@pmxforge/runtime";
 import { Viewport } from "@pmxforge/render";
 import type { TextureSource } from "@pmxforge/render";
 import wasmUrl from "ammojs-typed/ammo.wasm.wasm?url";
@@ -19,12 +19,14 @@ export class Stage {
   private settings: Partial<PhysicsSettings> = {};
   private player: MotionPlayer | null = null;
   private motion: VmdMotion | null = null;
-  /** 読み込んだモーションを姿勢に当てているか。外しているあいだはレストポーズにする */
+  /** 読み込んだモーションを姿勢に当てているか。外しているあいだは、利用者のポーズ（なければレストポーズ）にする */
   motionOn = true;
   /** 外したときに再生中だったか。当て直したら続きから再生する */
   private resume = false;
   /** 利用者が決めたモーフの強さ（名前ごと）。モーションが動かした分は含まない */
   private readonly weights = new Map<string, number>();
+  /** 利用者が付けたポーズ。モーションを当てているあいだは、使わない */
+  private userPose: Pose = restPose;
   /** 揺らしている間の動きと、始めてからの秒数 */
   private shaker: Shaker | null = null;
   private shakeTime = 0;
@@ -45,6 +47,7 @@ export class Stage {
     this.time = 0;
     this.playing = this.resume = false;
     this.weights.clear();
+    this.userPose = restPose;
     if (this.motion) this.player = new MotionPlayer(this.motion, model);
     this.applied?.apply(this.runtime, 0);
     this.runtime.evaluate(0);
@@ -140,7 +143,7 @@ export class Stage {
     this.restPose();
   }
   private get applied(): MotionPlayer | null { return this.motionOn ? this.player : null; }
-  /** モーションを読み込んだまま、当てるか、外してレストポーズに戻すか。時刻は変えない */
+  /** モーションを読み込んだまま、当てるか、外すか。時刻は変えない */
   setMotion(on: boolean): void {
     if (on === this.motionOn) return;
     this.motionOn = on;
@@ -149,6 +152,20 @@ export class Stage {
     this.world?.reset();
     this.restPose();
     if (on) this.play(this.resume);
+  }
+  /** ポーズを当てる。jump: 続きの動きではなく、姿勢が飛ぶ（物理は新しい姿勢から始める） */
+  setPose(pose: Pose, jump: boolean): void {
+    this.userPose = pose;
+    if (!this.runtime || this.applied) return;
+    if (jump) { this.world?.reset(); this.restPose(); return; }
+    this.shaker?.lift(this.runtime);
+    this.pose();
+  }
+  /** 今の姿勢を調べる。runtime を書き換えたら、あとで setPose で当て直すこと */
+  study<T>(run: (runtime: ModelRuntime) => T): T {
+    if (!this.runtime) throw new Error("先にモデルを開いてください");
+    if (this.shaker) { this.stopShake(); this.runtime.evaluate(0); }
+    return run(this.runtime);
   }
   seek(seconds: number): void {
     this.stopShake();
@@ -187,7 +204,7 @@ export class Stage {
   }
   private pose(): void {
     if (!this.runtime) return;
-    this.applied?.apply(this.runtime, this.time);
+    if (this.applied) this.applied.apply(this.runtime, this.time); else applyPose(this.runtime, this.userPose);
     this.runtime.evaluate(0);
     this.viewport.invalidate();
   }

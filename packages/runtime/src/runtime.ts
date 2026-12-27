@@ -3,6 +3,8 @@ import { eulerYxzToQuat, quatMul, rotateAdd, writeMatrix } from "./math.ts";
 import { Morphs } from "./morphs.ts";
 import type { EvaluatedMaterial } from "./morphs.ts";
 import type { PhysicsWorld } from "./physics.ts";
+import { same, shapeModel } from "./shape.ts";
+import type { Scales, Shaped } from "./shape.ts";
 import { bodyOffset, Skeleton } from "./skeleton.ts";
 
 /** 1つのモデルの姿勢を計算する。出力の配列は使い回し、updateModel の後だけ差し替わることがある。 */
@@ -13,6 +15,8 @@ export class ModelRuntime {
   #physics: PhysicsWorld | null = null;
   #restOffset: Float64Array;
   #restRotation: Float64Array;
+  /** ボーンの大きさを変えていなければ null */
+  #shape: Shaped | null = null;
 
   /** ボーンごとに移動3・回転4（四元数xyzw） */
   poseTranslations: Float32Array;
@@ -20,6 +24,9 @@ export class ModelRuntime {
   morphWeights: Float32Array;
   /** ボーン番号ごとのIKの有効・無効（1: 有効）。IKでないボーンの値は使わない */
   ikEnabled: Uint8Array;
+  /** ボーンの大きさ。中身を変えずに、丸ごと差し替えること */
+  scales: Scales = noScales;
+  #shapedBy: Scales = noScales;
   /** モーションの表示切替。描画側が見る */
   visible = true;
 
@@ -45,6 +52,10 @@ export class ModelRuntime {
   }
 
   get model(): PmxModel { return this.#model; }
+  /** 大きさを当てたあとの、ボーン・剛体・ジョイント。頂点は model と同じ */
+  get shaped(): PmxModel { return this.#shape?.model ?? this.#model; }
+  /** 大きさによる、ボーンごとの形の変え方。変えていなければ null */
+  get shape(): Shaped | null { return this.#shape; }
   get physics(): PhysicsWorld | null { return this.#physics; }
   get morphedPositions(): Float32Array { return this.#morphs.positions; }
   get positionsVersion(): number { return this.#morphs.positionsVersion; }
@@ -59,6 +70,7 @@ export class ModelRuntime {
     for (let i = 0; i < this.poseRotations.length; i++) this.poseRotations[i] = i % 4 === 3 ? 1 : 0;
     this.morphWeights.fill(0);
     this.ikEnabled.fill(1);
+    this.scales = noScales;
     this.visible = true;
   }
 
@@ -68,12 +80,12 @@ export class ModelRuntime {
     if (model === before) return;
     this.#model = model;
     if (model.bones !== before.bones) {
-      this.#skeleton = new Skeleton(model.bones);
       const map = matchByName(before.bones, model.bones);
       if (map) {
         this.poseTranslations = remap(this.poseTranslations, map, [0, 0, 0]);
         this.poseRotations = remap(this.poseRotations, map, [0, 0, 0, 1]);
         this.ikEnabled = remap(this.ikEnabled, map, [1]);
+        this.scales = new Map([...map].flatMap((from, i) => (this.scales.has(from) ? [[i, this.scales.get(from)!] as const] : [])));
       }
       if (model.bones.length !== before.bones.length) {
         this.boneWorldMatrices = new Float32Array(model.bones.length * 16);
@@ -84,24 +96,33 @@ export class ModelRuntime {
       const map = matchByName(before.morphs, model.morphs);
       if (map) this.morphWeights = remap(this.morphWeights, map, [0]);
     }
-    if (model.rigidBodies !== before.rigidBodies || model.bones !== before.bones) {
-      [this.#restOffset, this.#restRotation] = restBodies(model);
-      if (model.rigidBodies.length !== before.rigidBodies.length) this.bodyMatrices = new Float32Array(model.rigidBodies.length * 16);
-    }
+    if (model.rigidBodies.length !== before.rigidBodies.length) this.bodyMatrices = new Float32Array(model.rigidBodies.length * 16);
     this.#morphs.updateModel(model);
-    this.#physics?.updateModel(model);
+    this.#reshape(before);
     this.evaluate(0);
+  }
+
+  /** 大きさを変えた形を作り直し、骨組みと物理に伝える */
+  #reshape(before: PmxModel): void {
+    const { scales } = this, old = this.#shape?.model ?? before;
+    this.#shapedBy = scales;
+    this.#shape = scales.size > 0 ? shapeModel(this.#model, scales) : null;
+    const { shaped } = this;
+    if (shaped.bones !== old.bones) this.#skeleton = new Skeleton(shaped.bones);
+    if (shaped.rigidBodies !== old.rigidBodies || shaped.bones !== old.bones) [this.#restOffset, this.#restRotation] = restBodies(shaped);
+    this.#physics?.updateModel(shaped);
   }
 
   /** 物理をつなぐ。剛体は次の evaluate のボーン姿勢から始まる。null で止める（破棄は呼び出し側が行う） */
   setPhysics(physics: PhysicsWorld | null): void {
     this.#physics = physics;
-    physics?.updateModel(this.#model);
+    physics?.updateModel(this.shaped);
     physics?.reset();
   }
 
   /** 姿勢を計算する。deltaSeconds = 0 なら物理は進めず、今の揺れのまま表示する */
   evaluate(deltaSeconds: number): void {
+    if (this.scales !== this.#shapedBy) this.#reshape(this.#model);
     const s = this.#skeleton, morphs = this.#morphs, physics = this.#physics;
     morphs.evaluate(this.morphWeights);
     s.begin(this.poseTranslations, this.poseRotations, morphs.boneTranslation, morphs.boneRotation, morphs.hasBoneMorph);
@@ -122,6 +143,7 @@ export class ModelRuntime {
       s.updateWorld();
     }
     s.writeMatrices(this.boneWorldMatrices, this.skinMatrices);
+    if (this.#shape) stretchSkin(this.skinMatrices, this.#model, this.#shape);
     this.#writeBodies();
   }
 
@@ -140,6 +162,20 @@ export class ModelRuntime {
       } else writeMatrix(out, i * 16, r, i4, o[i3], o[i3 + 1], o[i3 + 2]);
     }
   }
+}
+
+const noScales: Scales = new Map();
+/** 元の形の頂点に当てる行列にする。大きさを変えてから、姿勢を当てるのと同じ */
+function stretchSkin(skin: Float32Array, { bones }: PmxModel, { model, linears }: Shaped): void {
+  linears.forEach((m, b) => {
+    if (m === same && model.bones[b] === bones[b]) return;
+    const at = b * 16, s = skin.slice(at, at + 16), from = bones[b].position, to = model.bones[b].position;
+    const offset = [0, 1, 2].map((r) => to[r] - m[r * 3] * from[0] - m[r * 3 + 1] * from[1] - m[r * 3 + 2] * from[2]);
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) skin[at + c * 4 + r] = s[r] * m[c] + s[r + 4] * m[c + 3] + s[r + 8] * m[c + 6];
+      skin[at + 12 + r] = s[r] * offset[0] + s[r + 4] * offset[1] + s[r + 8] * offset[2] + s[r + 12];
+    }
+  });
 }
 
 const position = new Float64Array(3), rotation = new Float64Array(4);
