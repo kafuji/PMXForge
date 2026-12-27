@@ -229,7 +229,7 @@ class Viewport {
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
 | `POST /api/bridge` | Blenderのアドオンからの形と、つながっているという合図（書式は `app/src/bridge.ts`）。番号を付けて画面へ中継し、画面の返事を返す |
 | `GET /api/bridge?id=` | 画面が、その番号の中身を受け取る。返事が済むと消える |
-| `/api/skills` | スキル。`GET` で `{ folder, skills }`、`POST { text, overwrite }`（`text` は SKILL.md の中身）で加え、`DELETE ?name=` で消す |
+| `/api/skills` | スキル。`GET` で `{ folder, skills }`、`POST { text, overwrite }`（`text` は SKILL.md の中身。代わりに `draft: { name, title, description, body }` も渡せる）で加え、`DELETE ?name=` で消す |
 | `/api/recovery` | 落ちたときのための、編集の控え（1つだけ）。`PUT ?path=元の絶対パス` で書き、`GET` で `{ path, name, savedAt }` か null、`GET /api/recovery/file` で中身、`DELETE` で消す。PMXに入らない編集（`noteMaterials`）は `/api/recovery/note`（`POST { text }`、`GET`）に、PMXより先に書く |
 | `POST /api/watch` | `{ model, textures, self }` のテクスチャを見張り、書き終わったものから1行1件のJSON（`{ changed: [PMX内のパス], model }`）で知らせる。`self` が true なら、PMX とメタ情報ファイルも見張り、変わると `model` が true になる。接続を閉じるまで続く |
 | `GET /api/list?dir=絶対パス` | フォルダーの一覧（省略時はドライブとホーム） |
@@ -258,6 +258,7 @@ class Viewport {
 | `texture` | `{ index, maxSize? }` → `{ path, width, height, mimeType, base64 }` |
 | `waitForRequest` | `{ timeoutMs }` → `{ request: { id, text, selection, view, marks, images } \| null }` |
 | `replyRequest` | `{ id, text, done }` → `{}` |
+| `draftSkill` | `{ name, title, description, body }` → `{}`。スキルの下書きを「AI」の欄に出す |
 
 ### 「AI」の欄のエージェント
 
@@ -287,6 +288,8 @@ class Viewport {
 3. 「AI」の欄からは、本文を依頼の文に入れて送る（`app/src/text.ts` の `skillRequest`）。相手のスキル対応には頼らない。会話の欄には、本文を出さない。
 4. ほかのAIには、MCP の `list_skills` と `read_skill` で渡す。モデルに触れないので、画面へは中継せず、MCPのプロセスが自分でファイルを読む。
 5. 利用者のスキルは、画面で中身を見て有効にするまで使えない。有効にした名前は、設定の `skills-on` に入る。書式の確認は `server/src/skills.ts` だけに書く。
+6. うまくいった仕事をスキルにするときは、同じ会話の AI に下書きを頼む（`app/src/skills.ts` の `askSkillDraft`）。経緯を知っているのは、その AI だけなので。よい手順書の書き方は、道具 `draft_skill` の説明だけに書く。文で「スキルにして」と頼まれても、MCP でつないだ AI でも、同じように書ける。
+7. 下書きは画面の状態（`skillDraft`）に置くだけで、ファイルに書くのは利用者が中身を見て保存したとき。だから、保存したらそのまま有効にする。
 
 ### 道具とプラグイン
 

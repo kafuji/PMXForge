@@ -25,6 +25,12 @@ export function requestToFix(draft: string, problems: readonly string[]): string
   return [start, ...new Set(problems.map((p) => `- ${p}`).filter((l) => !lines.has(l)))].join("\n");
 }
 
+/** この会話の仕事をスキルにする依頼の文。書き方の決まりは、道具 draft_skill の説明にある */
+export const draftRequest = (note: string): string => [
+  "この会話でいちばん最近うまくいった仕事を、別のモデルでも同じように頼めるスキルにしてください。始める前に、get_state の history で、人があとから直したり戻したりしていないかを見てください。モデルは変えず、draft_skill の説明のとおりに書いて、下書きを渡してください。",
+  ...(note ? [`補足（こちらを優先）:\n${note}`] : []),
+].join("\n\n");
+
 /** スキルを使う依頼の文。note は、入力欄に書いてあった補足 */
 export const skillRequest = (skill: { readonly title: string; readonly body: string }, note: string): string => [
   `スキル「${skill.title}」を、開いているモデルに使ってください。次の手順書に従ってください。変更案の分け方と、返事に書くことも、手順書のとおりにしてください。`, `<skill>\n${skill.body}\n</skill>`, ...(note ? [`補足（手順書と食い違うときは、こちらを優先）:\n${note}`] : []),
