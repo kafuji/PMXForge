@@ -608,6 +608,13 @@ export class Viewport {
     return body ?? this.pickMaterial(x, y);
   }
 
+  /** 画面上の位置に見えている材質の番号。手前の補助表示は通り抜ける。なければ null */
+  pickSurface(clientX: number, clientY: number): number | null {
+    if (!this.runtime || this.lost || !this.width) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    return this.pickMaterial(clientX - rect.left, clientY - rect.top)?.index ?? null;
+  }
+
   /** 押したときに選ぶもの。ポーズを付けているあいだは、体の上を押しても、そこを動かすボーンを選ぶ */
   pickToSelect(clientX: number, clientY: number): PickResult | null {
     const { runtime } = this;

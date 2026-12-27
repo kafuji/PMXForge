@@ -7,14 +7,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { keysOf, withKey } from "../commands.ts";
 import {
-  attempt, chooseTexture, draftFix, edit, getHistory, insert, issuesOf, moveItems, redo, reloadTextures, reveal, selectTextures, setCheckLevel, setSelection, setShakeKind, setWatching, showPage, stage, testPhysics, undo, useEditor,
+  attempt, draftFix, edit, getHistory, issuesOf, moveItems, redo, reloadTextures, reveal, selectTextures, setCheckLevel, setSelection, setShakeKind, setWatching, showPage, stage, testPhysics, undo, useEditor,
 } from "../editor.ts";
 import type { InfoPage } from "../editor.ts";
 import { keyName } from "../keys.ts";
 import { infoPages } from "../layout.ts";
-import { desktop } from "../server.ts";
+import { addTextures, replaceTexture } from "../textures.ts";
 import { AreaHeader, Tabs } from "./areas.tsx";
 import { ChoiceSelect, EffectInput, fold, IconButton, SearchBox, TextInput, useRows, VirtualList } from "./controls.tsx";
+import { useImageDrop } from "./image-drop.tsx";
 import { Section } from "./section.tsx";
 
 export function InfoArea({ id, page }: { id: string; page: InfoPage }) {
@@ -33,7 +34,7 @@ export function InfoArea({ id, page }: { id: string; page: InfoPage }) {
 function TexturesPage({ model, tabs }: { model: PmxModel; tabs: ReactNode }) {
   const chosen = useEditor((s) => s.textures), missing = useEditor((s) => s.missing), watching = useEditor((s) => s.watching), canWatch = useEditor((s) => s.source?.watch != null);
   const [query, setQuery] = useState("");
-  const box = useRef<HTMLDivElement>(null);
+  const { over, drop } = useImageDrop(addTextures, true);
   const { textures } = model, selected = useMemo(() => new Set(chosen), [chosen]);
   const shown = useMemo(() => textures.flatMap((path, i) => (fold(path).includes(fold(query)) ? [i] : [])), [textures, query]);
   const rows = useMemo(() => shown.flatMap((i, k) => (selected.has(i) ? [k] : [])), [shown, selected]);
@@ -42,9 +43,9 @@ function TexturesPage({ model, tabs }: { model: PmxModel; tabs: ReactNode }) {
   return (
     <>
       <AreaHeader>{tabs}</AreaHeader>
-      <div className="area-body"><div ref={box} className="list-panel">
+      <div className="area-body"><div className="list-panel">
         <SearchBox label="テクスチャ" value={query} onChange={setQuery} />
-        <VirtualList label="テクスチャ" count={shown.length} reveal={rows} {...list} onKeyDown={(e) => {
+        <div {...drop} className={`texture-list image-drop ${over ? "over" : ""}`}><VirtualList label="テクスチャ" count={shown.length} reveal={rows} {...list} onKeyDown={(e) => {
           // ここで押した削除キーで、編集中の材質や剛体を消さない
           if (keysOf("edit.delete").includes(keyName(e.nativeEvent))) { e.preventDefault(); e.stopPropagation(); if (chosen.length > 0) remove(); } else list.onKeyDown(e);
         }} row={(k) => {
@@ -54,13 +55,9 @@ function TexturesPage({ model, tabs }: { model: PmxModel; tabs: ReactNode }) {
               <span className="index">{i}</span><span className="name" title={path}>{path}</span>{missing.includes(path) && <span className="warning" title="ファイルが見つかりません">見つかりません</span>}
             </div>
           );
-        }} />
+        }} /></div>
         <div className="list-tools">
-          <IconButton icon="plus" label="追加" onClick={() => {
-            // 仮の名前で加え、下の「パス」にすぐ書けるようにする
-            attempt(() => insert("textures", ["tex/new.png"], undefined, "テクスチャを追加"));
-            requestAnimationFrame(() => box.current?.querySelector<HTMLInputElement>('input[aria-label="パス"]')?.select());
-          }} />
+          <IconButton icon="plus" label="画像のファイルを選んで追加（一覧に落としても加えられます）" onClick={() => attempt(() => addTextures())} />
           <IconButton icon="reset" label="すべて読み直す" onClick={() => attempt(reloadTextures)} />
           <label className="switch" title={canWatch ? "オンの間は、画像のファイルが書き換わるとすぐに反映します" : "ブラウザに直接落としたファイルは、更新を監視できません"}>
             <input type="checkbox" role="switch" checked={watching && canWatch} disabled={!canWatch} onChange={(e) => setWatching(e.target.checked)} />更新を監視
@@ -75,10 +72,9 @@ function TexturesPage({ model, tabs }: { model: PmxModel; tabs: ReactNode }) {
   );
 }
 
-const imageFile = /\.(png|jpe?g|bmp|dib|tga|gif|dds|webp|spa|sph)$/i;
 function TextureDetail({ model, index }: { model: PmxModel; index: number }) {
   const path = model.textures[index], source = useEditor((s) => s.source), revision = useEditor((s) => s.textureRevision);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), { over, drop } = useImageDrop(([image]) => replaceTexture(index, image));
   const [size, setSize] = useState<string | null>("読み込み中");
   useEffect(() => {
     let live = true;
@@ -95,16 +91,9 @@ function TextureDetail({ model, index }: { model: PmxModel; index: number }) {
   }, [path, source, revision]);
   const users = model.materials.flatMap((m, i) => (m.texture === index || m.sphereTexture === index || (!m.sharedToon && m.toon === index) ? [i] : []));
   return (
-    <div className="texture-detail" onDrop={(e) => {
-      const [file] = e.dataTransfer.files;
-      if (!desktop || !file || !imageFile.test(file.name)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const dropped = desktop.pathOf(file);
-      attempt(() => chooseTexture(index, dropped));
-    }}>
+    <div {...drop} className={`texture-detail image-drop ${over ? "over" : ""}`}>
       <div className="line"><TextInput label="パス" value={path} onCommit={(p) => attempt(() => edit([{ op: "renameTexture", index, path: p }], "テクスチャのパス"))} />
-        {desktop && source?.base && <button type="button" title="モデルのフォルダーの中から画像を選びます。ここに画像を落としても替えられます" onClick={() => attempt(() => chooseTexture(index))}>参照…</button>}</div>
+        <button type="button" title="画像のファイルを選びます。ここに画像を落としても替えられます。モデルのフォルダーの外の画像は、中にコピーして使います" onClick={() => attempt(() => replaceTexture(index))}>参照…</button></div>
       <div className="texture-preview"><canvas ref={canvas} hidden={size === null || size === "読み込み中"} />{size === null && <p className="warning">ファイルが見つからないか、読めない形式です</p>}</div>
       <div className="line"><span className="note">{size}</span><span className="spacer" />
         <IconButton icon="materials" label="使っている材質を選ぶ" text={`使っている材質（${users.length}）`} disabled={users.length === 0} onClick={() => setSelection("materials", users)} /></div>

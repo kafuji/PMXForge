@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { attempt, edit, editSelection, endEdit, reveal, setSelection, setShadingModel, useEditor } from "../editor.ts";
 import type { EditTarget, Selection } from "../editor.ts";
 import { copyItems, pasteFields } from "../csv.ts";
+import { assignImage, browseImage } from "../textures.ts";
+import type { TextureSlot } from "../textures.ts";
 import { gradientCommands, renamed } from "../tools.ts";
 import type { Renaming } from "../tools.ts";
 import { command, runCommand, withKey } from "../commands.ts";
@@ -12,6 +14,7 @@ import { ChoiceSelect, ColorInput, EffectInput, groupStyles, IconButton, modeSty
 import { Icon } from "./icons.tsx";
 import { NumberInput, parseNumber, showNumber } from "./number.tsx";
 import type { NumberAction } from "./number.tsx";
+import { useImageDrop } from "./image-drop.tsx";
 import { Section } from "./section.tsx";
 import { BoneExtras, FrameItems, MorphOffsets, morphTypeName } from "./structs.tsx";
 
@@ -57,7 +60,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
               <IconButton icon="paste" label={`コピーした「${name}」の値を、選んでいるすべてに貼り付け`} onClick={() => attempt(() => pasteFields(target, copied(entries), name))} />
             </span>}>
           {target === "materials" && name === "テクスチャ"
-            ? entries.map(([key, field]) => key === "toon" ? <ToonField key={key} model={model} items={items} change={change} /> : <FieldRow key={key} {...{ model, target, indices, items, path: key, field, change }} />)
+            ? entries.map(([key, field]) => key === "texture" || key === "sphereTexture" || key === "toon" ? <TextureField key={key} {...{ model, indices, items, field, change }} slot={key} /> : <FieldRow key={key} {...{ model, target, indices, items, path: key, field, change }} />)
             : entries.map(([key, field]) => <FieldRow key={key} {...{ model, target, indices, items, path: key, field, change }} />)}
           {(name === "質感" ? items.some((x) => x.surface) : name === "発光・合成" && items.some((x) => x.emission || x.blend)) && <ShadingNote />}
         </Section>
@@ -191,15 +194,19 @@ function MaskInput({ value, indices, items, change }: Pick<RowProps, "indices" |
   );
 }
 
-function ToonField({ model, items, change }: { model: PmxModel; items: readonly Record<string, unknown>[]; change: RowProps["change"] }) {
-  const shared = common(items, (x) => x.sharedToon) as boolean | null, value = common(items, (x) => x.toon) as number | null;
+/** テクスチャ、スフィア、トゥーンの欄。一覧から選ぶほか、画像のファイルを選ぶか、欄に落として替えられる */
+function TextureField({ model, indices, items, slot, field, change }: Pick<RowProps, "model" | "indices" | "items" | "field" | "change"> & { slot: TextureSlot }) {
+  const value = common(items, (x) => x[slot]) as number | null, shared = slot === "toon" ? common(items, (x) => x.sharedToon) as boolean | null : false;
+  const { over, drop } = useImageDrop(([image]) => assignImage(indices, slot, image));
+  const put = (v: number) => change({ path: slot, value: v }, field.label, false);
   return (
-    <div className="field"><span className="label">トゥーン</span><div className="value">
+    <div {...drop} className={`field image-drop ${over ? "over" : ""}`} title="画像のファイルをここに落としても替えられます"><span className="label">{field.label}</span><div className="value">
       {shared === null ? <span className="note">共有の指定が混在しています</span> : shared
-        ? <select aria-label="共有トゥーン" value={value ?? ""} onChange={(e) => change({ path: "toon", value: Number(e.target.value) }, "トゥーン", false)}>
+        ? <select aria-label="共有トゥーン" value={value ?? ""} onChange={(e) => put(Number(e.target.value))}>
             {value === null && <option value="">混在</option>}{Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>toon{String(i + 1).padStart(2, "0")}</option>)}
           </select>
-        : <RefPicker model={model} to="textures" label="トゥーン" value={value} onChange={(v) => change({ path: "toon", value: v }, "トゥーン", false)} />}
+        : <RefPicker model={model} to="textures" label={field.label} value={value} onChange={put} onJump={(i) => reveal("textures", [i])} />}
+      <button type="button" className="browse" aria-label={`${field.label}の画像のファイルを選ぶ`} title="画像のファイルを選びます。モデルのフォルダーの外の画像は、中にコピーして使います" onClick={() => attempt(() => browseImage(indices, slot))}>参照…</button>
     </div></div>
   );
 }

@@ -13,6 +13,7 @@ import { AreaHeader } from "./areas.tsx";
 import { IconButton, Popover } from "./controls.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
+import { useMaterialDrop } from "./image-drop.tsx";
 import { MenuBar, MenuList } from "./menus.tsx";
 import { ReferenceView } from "./reference.tsx";
 import type { MenuItem } from "./menus.tsx";
@@ -34,7 +35,7 @@ const gizmos: [GizmoMode, IconName][] = [["none", "cursor"], ["translate", "move
 const viewNames: Record<ViewName, string> = { front: "フロント", back: "バック", left: "ライト", right: "レフト", top: "トップ", bottom: "ボトム", "three-quarter": "" };
 
 export function ViewArea() {
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), dropped = useMaterialDrop();
   const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror), shadows = useEditor((s) => s.shadows);
   const proposal = useEditor((s) => s.proposal), previewing = useEditor((s) => s.previewing), view = useEditor((s) => s.view), transform = useEditor((s) => s.transform);
   const connection = useEditor((s) => s.connection), trial = useEditor((s) => s.trial !== null), pointing = useEditor((s) => s.pointing), posing = useEditor((s) => s.posing && s.tab === "bones");
@@ -54,7 +55,7 @@ export function ViewArea() {
           <span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
         </span>
       </AreaHeader>
-      <div className="views"><main>
+      <div className="views"><main {...dropped.drop}>
         <div ref={box} className="stage" />
         {model ? <>
           <div className="toolbar">{gizmos.map(([m, icon]) => <IconButton key={m} icon={icon} label={command(`tool.${m}`).label} active={gizmo === m} onClick={() => setGizmo(m)} />)}</div>
@@ -66,11 +67,13 @@ export function ViewArea() {
             <IconButton icon="eye" label={`視点（${keysOf("pie.view").map(showKey).join(" か ")}）`} onClick={(e) => openPie("view", e.clientX, e.clientY, null)} />
           </div>
           {transform ? <div className="banner transform">{transform}</div>
+            : dropped.hint ? <div className="banner">{dropped.hint}</div>
             : pointing ? <div className="banner">AIに伝える所を塗る（離れた所は次の番号になります）</div>
             : posing && !trial && !proposal ? <div className="banner">ポーズ中: ボーンを回しても、PMXは変わりません</div>
             : trial && !proposal ? <div className="banner">道具の結果を試しに表示中。まだ変わっていません</div>
             : proposal && !proposal.broken && <div className="banner">{previewing ? "AIの変更案を表示中" : "変更前を表示中"}: {proposal.label}</div>}
           <Transport />
+          {dropped.menu}
         </> : <Welcome />}
         {connection === "replaced" && <div className="banner">別のタブで開かれたため、AIとの接続はそちらに移りました。</div>}
       </main>{model && <ReferenceView scene={scene} />}</div>

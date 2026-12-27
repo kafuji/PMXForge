@@ -238,7 +238,7 @@ class Viewport {
 | `GET /api/file?path=絶対パス` | ファイルの中身 |
 | `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.emd、.csv、.vpd）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
-| `PUT /api/texture?model=絶対パス&path=PMX内のパス` | 変換で取り出した画像を、同じ配置で書く。書き換えない・外に書かないのは `copy-textures` と同じ |
+| `PUT /api/texture?model=絶対パス&path=PMX内のパス` | 変換で取り出した画像か、モデルのフォルダーの外から選ばれた画像を、PMX内のパスの位置に書く。書き換えない・外に書かないのは `copy-textures` と同じ |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
 | `POST /api/bridge` | Blenderのアドオンからの形と、つながっているという合図（書式は `app/src/bridge.ts`）。番号を付けて画面へ中継し、画面の返事を返す |
 | `GET /api/bridge?id=` | 画面が、その番号の中身を受け取る。返事が済むと消える |

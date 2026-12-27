@@ -12,6 +12,22 @@ export function relativeTo(folder: string, path: string): string | null {
   return full.toLowerCase().startsWith(start.toLowerCase()) ? full.slice(start.length).replaceAll("/", "\\") : null;
 }
 
+/**
+ * 画像を加えるフォルダー。区切り文字で終わるか、モデルと同じ場所なら空。
+ * lists は手本にするテクスチャのパスで、近いものから並べる。初めの空でない組で、いちばん多く使われている場所にする
+ */
+export function imageFolder(lists: readonly (readonly string[])[]): string {
+  for (const list of lists) {
+    // 作者の環境の絶対パスと、モデルのフォルダーの外は、手本にしない
+    const folders = list.filter((p) => p !== "" && !/^([a-z]:|[\\/])|(^|[\\/])\.\.([\\/]|$)/i.test(p)).map((p) => p.slice(0, -fileName(p).length));
+    const count = (f: string) => folders.filter((x) => x === f).length;
+    if (folders.length > 0) return folders.reduce((best, f) => (count(f) > count(best) ? f : best));
+  }
+  return "tex\\";
+}
+/** 2つめからは、名前の後ろに番号を付ける */
+export const numbered = (name: string, n: number): string => (n < 2 ? name : name.replace(/(\.[^.]*)?$/, (ext) => `_${n}${ext}`));
+
 /** エフェクトの割り当てに書くパス。モデルのフォルダーの中ならそこから、外なら絶対パス（.emd は、モデルと同じフォルダーに置くため） */
 export const effectPathFrom = (modelPath: string | null, path: string): string => (modelPath === null ? null : relativeTo(folderOf(modelPath), path)) ?? path.replaceAll("/", "\\");
 
