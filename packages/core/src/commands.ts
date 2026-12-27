@@ -6,6 +6,7 @@ import { BoneFlag, origin } from "./model.ts";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, Vec3 } from "./model.ts";
 import { compactVertices, faceRanges, remapReferences, reorderMaterials } from "./references.ts";
 import { replaceParts } from "./script.ts";
+import { sjisSize } from "./sjis.ts";
 import { collections, getCollection, infoFields, itemDefaults, itemFields, itemName, readOnlyPaths } from "./schema.ts";
 import type { Collection, Field } from "./schema.ts";
 
@@ -282,6 +283,7 @@ function changeValue(model: PmxModel, item: unknown, fields: Fields, change: Cha
     case "text":
       setOnly();
       if (typeof change.value !== "string") return fail(`「${path}」には文字列を指定してください`);
+      if (field.sjis && [...change.value].some((x) => x < " " || sjisSize(x) === 0)) return fail(`「${path}」に、MMEffect が読めない文字（Shift_JIS にない文字）は使えません: ${change.value}`);
       return [key, change.value];
     case "bool":
       setOnly();

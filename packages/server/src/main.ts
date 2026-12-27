@@ -3,7 +3,7 @@ import { access, copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/p
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, MetaError, applyCommands, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankMeta, markMaterials, metaPath, pluginInfo, queryItems, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeMeta, writePmx,
+  CommandError, EffectsError, MetaError, applyCommands, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
@@ -47,22 +47,32 @@ class UsageError extends Error {}
 const usage = (message: string): never => { throw new UsageError(message); };
 const print = (text: string) => { process.stdout.write(`${text}\n`); };
 
-/** strict でなければ、読めないメタ情報は知らせるだけにして、PMXだけを読む */
+/** モデルの隣に置く、PMXに入らない情報のファイル */
+const besides = [
+  { name: "メタ情報", path: metaPath, load: readMeta, write: writeMeta, blank: blankMeta, text: (bytes: Buffer) => bytes.toString("utf8"), bytes: (text: string) => Buffer.from(text), holds: "材質タイプと発光など" },
+  { name: "MMDエフェクトの割り当て", path: effectsPath, load: readEffects, write: writeEffects, blank: blankEffects, text: effectsToRaw, bytes: rawToEffects, holds: "エフェクトの割り当て" },
+] as const;
+/** モデルの隣のファイルの中身。なければ null */
+const besideText = (kind: (typeof besides)[number], path: string): Promise<string | null> =>
+  readFile(kind.path(path)).then(kind.text, (e) => { if (e.code === "ENOENT") return null; throw toUserError(e, kind.path(path)); });
+const isBesideError = (e: unknown): e is Error => e instanceof MetaError || e instanceof EffectsError;
+
+/** strict でなければ、隣の読めないファイルは知らせるだけにして、PMXだけを読む */
 async function loadModel(path: string, strict = false): Promise<PmxModel> {
   const bytes = await readFile(path).catch((e) => { throw toUserError(e, path); });
-  const model = markMaterials(readPmx(bytes)), meta = await loadMeta(path);
-  if (meta === null) return model;
-  try { return readMeta(model, meta); } catch (e) {
-    if (!(e instanceof MetaError)) throw e;
-    const message = `${metaPath(path)}: ${e.message}`;
-    if (strict) throw new UserError(1, "meta", message);
-    process.stderr.write(`注意: メタ情報を読めないため、材質タイプと発光などは出ません。${message}\n`);
-    return model;
+  let model = markMaterials(readPmx(bytes));
+  for (const kind of besides) {
+    const text = await besideText(kind, path);
+    if (text === null) continue;
+    try { model = kind.load(model, text); } catch (e) {
+      if (!isBesideError(e)) throw e;
+      const message = `${kind.path(path)}: ${e.message}`;
+      if (strict) throw new UserError(1, "beside", message);
+      process.stderr.write(`注意: ${kind.name}を読めないため、${kind.holds}は出ません。${message}\n`);
+    }
   }
+  return model;
 }
-/** モデルの隣のメタ情報ファイル。なければ null */
-const loadMeta = (path: string): Promise<string | null> =>
-  readFile(metaPath(path), "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw toUserError(e, metaPath(path)); });
 
 function int(value: string | undefined, name: string): number | undefined {
   if (value === undefined) return undefined;
@@ -119,22 +129,29 @@ async function run(argv: string[]): Promise<number> {
     const diff = summarizeDiff(diffModels(before, after), 200);
     const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
     const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
-    let saved = null, savedMeta = null;
+    let saved = null;
+    const savedBesides: { name: string; path: string }[] = [];
     if (out && !opt["dry-run"]) {
       const overwrite = out === source || opt.force === true;
-      const options = overwrite ? {} : { expectedMtime: 0 }, metaOut = metaPath(out);
-      // 書くものと書けることを先に確かめ、PMXだけが書き換わるのを防ぐ。前からあるメタ情報は、残すとこのモデルに当たってしまう
-      const there = await loadMeta(out), meta = writeMeta(await loadMeta(source), before, after) ?? (there === null ? null : blankMeta);
-      if (!overwrite && there !== null) throw new UserError(1, "exists", `${metaOut} はすでにあります。上書きするなら --force を付けてください`);
+      const options = overwrite ? {} : { expectedMtime: 0 };
+      // 書くものと書けることを先に確かめ、PMXだけが書き換わるのを防ぐ。前から隣にあるファイルは、残すとこのモデルに当たってしまう
+      const plans = [];
+      for (const kind of besides) {
+        const there = await besideText(kind, out), path = kind.path(out);
+        if (!overwrite && there !== null) throw new UserError(1, "exists", `${path} はすでにあります。上書きするなら --force を付けてください`);
+        let text: string | null;
+        try { text = kind.write(await besideText(kind, source), before, after) ?? (there === null ? null : kind.blank); } catch (e) { throw isBesideError(e) ? new UserError(1, "beside", `${path}: ${e.message}`) : e; }
+        if (text !== null && text !== there) plans.push({ name: kind.name, path, bytes: kind.bytes(text) });
+      }
       saved = await saveFile(out, writePmx(after), options).catch(exists(out));
-      if (meta !== null && meta !== there) savedMeta = await saveFile(metaOut, Buffer.from(meta), options).catch(exists(metaOut));
+      for (const { name, path, bytes } of plans) savedBesides.push({ name, path: (await saveFile(path, bytes, options).catch(exists(path))).path });
     }
-    show({ ...(notes.length > 0 ? { notes } : {}), diff, newIssues, saved, ...(savedMeta ? { savedMeta } : {}) }, () => [
+    show({ ...(notes.length > 0 ? { notes } : {}), diff, newIssues, saved, ...(savedBesides.length > 0 ? { savedBesides } : {}) }, () => [
       ...notes.map((n) => `${n.level === "warning" ? "注意: " : ""}${n.text}`),
       ...(diff.length === 0 ? ["変更はありません"] : diff),
       ...newIssues.map((x) => `新しい問題: ${issueLine(x)}`),
       ...(saved ? [`保存しました: ${saved.path}${saved.backup ? `（元のファイル: ${saved.backup}）` : ""}`] : ["保存していません（--dry-run）"]),
-      ...(savedMeta ? [`メタ情報を保存しました: ${savedMeta.path}`] : []),
+      ...savedBesides.map((x) => `${x.name}を保存しました: ${x.path}`),
       ...(saved && dirname(saved.path) !== dirname(source) ? ["注意: 別のフォルダーに保存したため、テクスチャも同じ配置でコピーしてください"] : []),
     ].join("\n"));
     return 0;

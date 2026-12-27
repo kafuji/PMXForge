@@ -97,7 +97,7 @@ async function start(serving: Promise<RunningServer>): Promise<void> {
     return run(...args);
   });
   handle("ready", () => { ready = true; if (waiting) page.send("open", waiting); waiting = null; });
-  const kinds = { model: ["モデル", "pmx", "vrm", "xps", "mesh", "ascii"], motion: ["モーション", "vmd"], csv: ["CSV", "csv"], image: ["画像", "png", "jpg", "jpeg", "bmp", "tga", "dds", "gif", "webp", "sph", "spa"] };
+  const kinds = { model: ["モデル", "pmx", "vrm", "xps", "mesh", "ascii"], motion: ["モーション", "vmd"], csv: ["CSV", "csv"], effect: ["エフェクト", "fx", "fxsub"], image: ["画像", "png", "jpg", "jpeg", "bmp", "tga", "dds", "gif", "webp", "sph", "spa"] };
   const filters = (kind: keyof typeof kinds) => { const [name, ...extensions] = kinds[kind]; return [{ name, extensions }]; };
   handle("choose-file", async (kind: keyof typeof kinds, near: string | null) => {
     const r = await dialog.showOpenDialog(w, { title: `${kinds[kind][0]}を開く`, defaultPath: near ?? undefined, filters: filters(kind), properties: ["openFile"] });

@@ -30,7 +30,8 @@ interface FieldBase {
   readonly help?: string;
 }
 export type Field = FieldBase & (
-  | { readonly kind: "text"; readonly multiline?: boolean }
+  /** sjis: Shift_JIS で書くファイルに入るので、それにない文字と改行を断る */
+  | { readonly kind: "text"; readonly multiline?: boolean; readonly sjis?: boolean }
   | { readonly kind: "bool" }
   | { readonly kind: "int"; readonly min: number; readonly max: number }
   | { readonly kind: "float"; readonly min?: number; readonly max?: number; readonly step?: number }
@@ -54,11 +55,16 @@ const text = (label: string, group?: string): Field => ({ kind: "text", label, g
 const vec3 = (label: string, group: string, step = 0.01, angle = false): Field => ({ kind: "vec", size: 3, label, group, step, angle });
 const ratio = (label: string, group: string): Field => ({ kind: "float", min: 0, max: 1, step: 0.01, label, group });
 
+const showChoices: readonly Choice[] = [{ value: "true", label: "表示する", group: "" }, { value: "false", label: "表示しない", group: "" }];
+const effectHelp = (what: string) => `${what}。none なら掛けない。PMXではなく、保存したときに隣の「モデル名.emd」に書き、MMEffect がモデルと一緒に読む`;
+
 export const infoFields: Fields<PmxInfo> = {
   name: text("モデル名"),
   nameEn: text("モデル名（英）"),
   comment: { kind: "text", multiline: true, label: "コメント" },
   commentEn: { kind: "text", multiline: true, label: "コメント（英）" },
+  effect: { kind: "text", sjis: true, label: "モデル全体のエフェクト", group: "MMDエフェクト", help: effectHelp("材質ごとの指定がない所に掛ける .fx のパス") },
+  effectShow: { kind: "choice", choices: showChoices, label: "エフェクトの表示", group: "MMDエフェクト", help: "MMEffect の割り当ての画面にある、モデル全体のチェック" },
 };
 
 const material: Fields<PmxMaterial> = {
@@ -101,6 +107,8 @@ const material: Fields<PmxMaterial> = {
   },
   sharedToon: { kind: "bool", label: "共有トゥーンを使う", group: "テクスチャ" },
   toon: { kind: "int", min: -1, max: 0x7fffffff, label: "トゥーン", group: "テクスチャ", help: "共有トゥーンなら 0〜9、そうでなければテクスチャ番号" },
+  effect: { kind: "text", sjis: true, label: "エフェクト", group: "MMDエフェクト", help: effectHelp("この材質に掛ける .fx のパス。空なら、モデル全体の指定に従う") },
+  effectShow: { kind: "choice", choices: showChoices, label: "エフェクトの表示", group: "MMDエフェクト", help: "MMEffect の割り当ての画面にある、この材質のチェック" },
   memo: { kind: "text", multiline: true, label: "メモ", group: "メモ" },
   indexCount: { kind: "struct", nullable: false, shape: "読み取り専用（面の頂点番号の個数）", label: "面の頂点数" },
 };
@@ -205,7 +213,7 @@ export const itemDefaults: { readonly [C in Exclude<Collection, "textures" | "mo
     name: "新規材質", nameEn: "", diffuse: [1, 1, 1, 1], specular: [0, 0, 0], specularPower: 5, ambient: [0.5, 0.5, 0.5],
     flags: 0x1e, edgeColor: [0, 0, 0, 1], edgeSize: 1, texture: -1, sphereTexture: -1, sphereMode: 0,
     sharedToon: true, toon: 0, memo: "", surface: "", surfaceStrength: 1,
-    blend: "", emission: false, emissionColor: [1, 1, 1], emissionIntensity: 1, indexCount: 0,
+    blend: "", emission: false, emissionColor: [1, 1, 1], emissionIntensity: 1, effect: "", effectShow: "", indexCount: 0,
   },
   bones: {
     name: "新規ボーン", nameEn: "", position: [0, 0, 0], parent: -1, layer: 0,
