@@ -32,6 +32,7 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
     - e. 書く内容は、PMXを書く前に用意する。片方だけが新しくなるのを防ぐため。
     - f. 3Dビューでの質感は、値を `render/src/surface.ts` の表、模様を `surface-pattern.ts`、式を `surface-shader.ts` に書く。どれも RevivR に合わせ、表にないタイプと、強さ 0 の材質は、タイプの指定がない材質（`plainSurface`）として描く。強さは、模様・縁・金属には `fillSurface` で、反射・肌・虹彩には式の側で掛ける。
     - g. 発光は、リニアの色で「材質の色 × 発光の色 × 強さ」を足す。加算の材質は、奥行きを書かず、ほかの材質と輪郭線のあとに別のメッシュ（`glow`）で重ねる。画面はsRGBなので、足し算ではなくスクリーン合成にして、リニアで足した明るさに近づける。
+    - h. MMEffect の割り当て（`<モデル>.emd`）も、同じ仕組みで `core/src/effects.ts` が読み書きする。材質の `effect` と `effectShow`、モデル全体は `info` の同じ項目。材質の番号は12のcの目印で付け替え、触らない行はバイトのまま残す。隣に置くファイルを足すときは、`app/src/editor.ts` の `besideKinds` と、`server/src/main.ts` の `besides` に加える。
 13. 材質の表示の式は `ShadingModel` で選び、1つの画面に2つの式を混ぜない。`mmd` はPMXの値だけを使い、光の色を材質の色に足し込んで 1 で止める（`shaders.ts` の `material`）。`revivr` は全材質を RevivR の式で描き、材質の色を決めてから光の明るさを掛ける（`surface-shader.ts`）。メタ情報の指定は `revivr` でだけ出す。
 14. 光（`render/src/lights.ts`）は画面だけの設定で、PMXに保存せず、起動時は標準（MMD の初めの光）に戻す。灯りの向きと距離は、モデルの中心と大きさから測る。`revivr` は4灯までの平行光と点光源、周りの光を使い、`mmd` は1つめの灯りの向き・色・明るさだけを使う。標準の光では、どちらの式も、光を変えられるようにする前と同じ絵になること。
 15. 影（`render/src/shadows.ts`）は1つのスイッチで、材質の表示でだけ描く。描く直前に、灯りから見た奥行きの画像を作り直す。範囲は今の姿勢のモデルに合わせ、4灯のときは1枚を4つに分ける。影なしでは、影を加える前と同じ絵になること。
@@ -223,7 +224,7 @@ class Viewport {
 | API | 内容 |
 | --- | --- |
 | `GET /api/file?path=絶対パス` | ファイルの中身 |
-| `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
+| `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.emd、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
 | `PUT /api/texture?model=絶対パス&path=PMX内のパス` | 変換で取り出した画像を、同じ配置で書く。書き換えない・外に書かないのは `copy-textures` と同じ |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |

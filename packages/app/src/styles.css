@@ -127,6 +127,7 @@ main { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidde
 .field { display: grid; grid-template-columns: 34% minmax(0, 1fr); align-items: center; gap: 7px; min-height: calc(25 * var(--u)); }
 .field .label { display: flex; align-items: center; justify-content: flex-end; text-align: right; gap: 2px; line-height: 1.2; color: var(--text); } .field .value { min-width: 0; display: flex; } .field .value > * { flex: 1; min-width: 0; }
 .field.wide { grid-template-columns: 1fr; padding: 2px 0; gap: 2px; } .field.wide .label { justify-content: flex-start; } .field .value > .chip { flex: none; }
+.effect { display: flex; gap: 4px; } .effect .text { flex: 1; min-width: 0; } .effect button { flex: none; padding: 0 8px; }
 .vector, .color { display: flex; gap: 1px; } .vector .number, .color .number { flex: 1; border-radius: 0; } .vector .number:first-child { border-radius: 4px 0 0 4px; } :is(.vector, .color) .number:last-child { border-radius: 0 4px 4px 0; }
 @container area (max-width: calc(440rem / 12)) { .field.kind-color { grid-template-columns: 1fr; gap: 1px; padding: 1px 0 3px; } .field.kind-color .label { justify-content: flex-start; } }
 @container area (max-width: calc(280rem / 12)) { .field { grid-template-columns: 1fr; gap: 1px; padding: 1px 0 3px; } .field .label { justify-content: flex-start; } }

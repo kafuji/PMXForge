@@ -136,7 +136,7 @@ export function toModel(source: Source): PmxModel {
   const names = new Set<string>();
   const model: PmxModel = {
     header: { version: 2, encoding: 0, additionalUvCount: 0, indexSizes: { vertex: 2, texture: 1, material: 1, bone: 2, morph: 2, rigidBody: 2 }, extraGlobals: [] },
-    info: { name: source.name, nameEn: source.name, comment: source.comment, commentEn: "" },
+    info: { name: source.name, nameEn: source.name, comment: source.comment, commentEn: "", effect: "", effectShow: "" },
     vertices, indices: mesh.indices, textures: source.textures, materials: source.materials.map((x) => ({ ...itemDefaults.materials, ...x })), bones,
     morphs: source.morphs.map(({ name, nameEn, panel, shape }): PmxMorph => {
       const base = { name: uniqueName(name, names), nameEn, panel };

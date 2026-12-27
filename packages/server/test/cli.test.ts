@@ -57,12 +57,14 @@ test("CLI: 読み取りと適用", async () => {
 test("CLI: 隣のメタ情報も読み、一緒に保存する", async () => {
   const from = join(dir, "meta.pmx"), to = join(dir, "meta2.pmx"), light = { id: "a", type: "point" };
   await writeFile(from, writePmx(makeModel()));
+  await writeFile(from.replace(/pmx$/, "emd"), "[Effect]\r\nObj[1] = fx\\hair.fx\r\n");
   await writeFile(`${from}.rvr.json`, JSON.stringify({ materials: [{ index: 1, surface: "hair" }], lights: [light] }));
   assert.equal(JSON.parse((await run(["list", from, "materials", "--fields", "surface", "--json"])).out).items[1].surface, "hair");
   const edit = JSON.stringify([{ op: "move", target: "materials", where: { names: ["髪"] }, to: 0 }, { op: "update", target: "materials", where: { names: ["肌"] }, changes: [{ path: "surface", value: "skin" }] }]);
   const r = await run(["apply", from, "--commands", "-", "-o", to], edit);
   assert.match(r.out, /材質タイプ 指定なし → 肌/);
   assert.deepEqual(JSON.parse(await readFile(`${to}.rvr.json`, "utf8")), { materials: [{ index: 0, surface: "hair" }, { name: "肌", surface: "skin" }], lights: [light] });
+  assert.equal(await readFile(to.replace(/pmx$/, "emd"), "utf8"), "[Effect]\r\nObj[0] = fx\\hair.fx\r\n");
 });
 
 test("MCP: ツール一覧と、画面を通した編集の提案", async () => {

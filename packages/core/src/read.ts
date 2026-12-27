@@ -14,7 +14,7 @@ export function readPmx(bytes: Uint8Array): PmxModel {
   const { encoding, indexSizes: size } = header;
   const text = () => readText(r, encoding);
 
-  const info = { name: text(), nameEn: text(), comment: text(), commentEn: text() };
+  const info = { name: text(), nameEn: text(), comment: text(), commentEn: text(), effect: "", effectShow: "" };
   const vertices = readVertices(r, header);
 
   const indexCount = r.count(size.vertex);
@@ -144,7 +144,7 @@ function readMaterial(r: BinaryReader, text: () => string, size: IndexSizes): Pm
     ...head,
     sharedToon,
     toon: sharedToon ? r.u8() : r.index(size.texture),
-    memo: text(), surface: "", surfaceStrength: 1, blend: "", emission: false, emissionColor: [1, 1, 1], emissionIntensity: 1,
+    memo: text(), surface: "", surfaceStrength: 1, blend: "", emission: false, emissionColor: [1, 1, 1], emissionIntensity: 1, effect: "", effectShow: "",
     indexCount: r.i32(),
   };
 }

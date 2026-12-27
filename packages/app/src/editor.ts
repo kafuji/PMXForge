@@ -1,6 +1,6 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
-  MetaError, PmxFormatError, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isEdit, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
+  blankEffects, EffectsError, effectsPath, MetaError, needsEffects, PmxFormatError, rawToEffects, readEffects, writeEffects, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isEdit, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
   bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Author, Collection, Command, DiffEntry, HistoryEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
@@ -11,15 +11,15 @@ import { canShake, physicsPresets, physicsSettings, shakeKinds, shakes } from "@
 import type { PhysicsReport, PhysicsSettings, ShakeKind } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
-  ApiError, answerAssistant, api, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
+  ApiError, answerAssistant, api, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readEffectsFile, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
 } from "./server.ts";
 import { BridgeReceiver } from "./bridge.ts";
 import type { BridgeStatus } from "./bridge.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
-import type { AgentInfo, Converted, ModelSource, ServerInfo, Skill, SkillDraft, UpdateState } from "./server.ts";
+import type { AgentInfo, Converted, MetaFile, ModelSource, ServerInfo, Skill, SkillDraft, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
-import { besideOf, fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { besideOf, effectPathFrom, fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
@@ -488,12 +488,13 @@ async function loadModel(name: string, read: () => Promise<Opened>, agreed = fal
   set({ loading: name });
   try {
     const { bytes, source, restored, notes } = await read(), opened = parse(name, bytes);
-    let metaProblem: string | null = null;
-    const { text } = await source.meta().catch((e: Error) => { metaProblem = e.message; return { text: null }; });
-    const withMeta = (model: PmxModel): PmxModel => {
-      try { return text === null ? model : readMeta(model, text); } catch (e) { metaProblem = (e as Error).message; return model; }
-    };
-    const plain = restored?.saved ? parse(name, restored.saved) : restored ? { ...opened, materials: [] } : opened, onDisk = withMeta(markMaterials(plain));
+    const problems: string[] = [];
+    const files = await Promise.all(besides.map(async ([key, kind]) => {
+      const failed = (e: unknown) => { problems.push(`${kind.name}（${kind.path(source.name)}）を読めないため、${kind.holds}は出ません。${(e as Error).message}`); return null; };
+      const text = await kind.read(source).then((x) => x.text, failed);
+      return { key, text, load: (model: PmxModel) => { try { return text === null ? model : kind.load(model, text); } catch (e) { failed(e); return model; } } };
+    }));
+    const plain = restored?.saved ? parse(name, restored.saved) : restored ? { ...opened, materials: [] } : opened, onDisk = files.reduce((m, x) => x.load(m), markMaterials(plain));
     const model = restored ? recallMaterials(onDisk, opened, restored.note) : onDisk, saved = restored && !restored.saved ? model : onDisk;
     await saving;
     await stageReady;
@@ -505,7 +506,8 @@ async function loadModel(name: string, read: () => Promise<Opened>, agreed = fal
     dropAttachments();
     current = null;
     doc = new PmxDocument(model, restored || notes ? null : model);
-    meta = { base: saved, text, file: text, saved };
+    beside = Object.fromEntries(files.map(({ key, text }) => [key, { base: saved, text, file: text }])) as typeof beside;
+    savedModel = saved;
     doc.subscribe(onDocumentChange);
     receiver.reset();
     set({
@@ -523,7 +525,7 @@ async function loadModel(name: string, read: () => Promise<Opened>, agreed = fal
     if (state.source === source) {
       if (notes) { syncMissing(source); toast(["PMXに変換して開きました。まだ保存していません", ...notes].join("\n")); } else noteMissing(source);
     }
-    if (metaProblem !== null) toast(`メタ情報ファイル（${metaPath(source.name)}）を読めないため、材質タイプと発光などは出ません。${metaProblem}`, "error");
+    if (problems.length > 0) toast(problems.join("\n"), "error");
     return true;
   } finally {
     if (id === opening) set({ loading: null });
@@ -543,40 +545,71 @@ function noteMissing(source: ModelSource): void {
   toast(`テクスチャ${state.missing.length}個が見つからないか、読めません`, "error", { label: "見る", run: () => showTextures(state.model!.textures.flatMap((path, i) => (source.missing.has(path) ? [i] : []))) });
 }
 
+/** モデルの隣に置く、PMXに入らない情報のファイル。text は中身で、ファイルがなければ null */
+interface BesideKind {
+  readonly name: string;
+  readonly path: (modelPath: string) => string;
+  /** source を開いた場所にあるものと、保存先にあるもの */
+  readonly read: (source: ModelSource) => Promise<MetaFile>;
+  readonly readAt: (modelPath: string) => Promise<MetaFile>;
+  readonly load: (model: PmxModel, text: string) => PmxModel;
+  readonly write: (text: string | null, base: PmxModel, model: PmxModel) => string | null;
+  readonly needed: (model: PmxModel) => boolean;
+  readonly blank: string;
+  readonly bytes: (text: string) => Uint8Array<ArrayBuffer>;
+  /** 読めないとき、何が出ないか。何を外せば保存できるか */
+  readonly holds: string;
+}
+const besideKinds = {
+  meta: {
+    name: "メタ情報", path: metaPath, read: (source) => source.meta(), readAt: readMetaFile, load: readMeta, write: writeMeta, needed: needsMeta,
+    blank: blankMeta, bytes: (text) => new TextEncoder().encode(text), holds: "材質タイプ、合成、発光の指定",
+  },
+  effects: {
+    name: "MMDエフェクトの割り当て", path: effectsPath, read: (source) => source.effects(), readAt: readEffectsFile, load: readEffects, write: writeEffects, needed: needsEffects,
+    blank: blankEffects, bytes: rawToEffects, holds: "エフェクトの割り当て",
+  },
+} satisfies Record<string, BesideKind>;
+const besides = Object.entries(besideKinds) as [keyof typeof besideKinds, BesideKind][];
+
 /**
- * メタ情報のもと。保存のたびに、開いたときの中身から今のモデルまでの変化をまとめて当てる。
+ * 隣のファイルのもと。保存のたびに、開いたときの中身から今のモデルまでの変化をまとめて当てる。
  * 前の保存で除いた情報も、材質を元に戻して保存すれば戻る。
  */
-interface MetaBase {
+interface BesideBase {
   /** 中身（なければ null）と、それと対になるモデル */
   readonly text: string | null;
   readonly base: PmxModel;
   /** 最後に読むか書くかした、ファイルの中身。違っていれば、ほかのアプリが書き換えている */
   readonly file: string | null;
-  /** 最後に保存したモデル */
-  readonly saved: PmxModel;
 }
-let meta: MetaBase;
+let beside: Record<keyof typeof besideKinds, BesideBase>;
+/** 最後に保存したモデル */
+let savedModel: PmxModel;
 
-/** 今のモデルに合わせたメタ情報。file は今のファイルの中身。ほかのアプリが書き換えていれば、それをもとにし直す */
-function metaFor(model: PmxModel, file: string | null): string | null {
-  if (file !== meta.file) meta = { text: file, base: meta.saved, file, saved: meta.saved };
-  try { return writeMeta(meta.text, meta.base, model); } catch (e) {
-    if (!(e instanceof MetaError)) throw e;
+/** 今のモデルに合わせた、隣のファイルの中身。file は今のファイルの中身。ほかのアプリが書き換えていれば、それをもとにし直す */
+function besideFor(key: keyof typeof besideKinds, model: PmxModel, file: string | null): string | null {
+  const kind: BesideKind = besideKinds[key];
+  if (file !== beside[key].file) beside = { ...beside, [key]: { text: file, base: savedModel, file } };
+  try { return kind.write(beside[key].text, beside[key].base, model); } catch (e) {
+    if (!isBesideError(e)) throw e;
     // 読めないファイルは壊さない。書くものがなければ、そのままでよい
-    if (!needsMeta(model)) return file;
-    throw new Error(`メタ情報ファイル（${metaPath(state.source!.name)}）を読めないため、保存しませんでした。ファイルを直すか、別の場所へ移すか、材質タイプ、合成、発光の指定をすべて外してください。${e.message}`);
+    if (!kind.needed(model)) return file;
+    throw new Error(`${kind.name}（${kind.path(state.source!.name)}）を用意できないため、保存しませんでした。直すか、ファイルを別の場所へ移すか、${kind.holds}をすべて外してください。${e.message}`);
   }
 }
-/** target の隣に書くメタ情報。PMXより先に用意し、PMXだけが書き換わるのを防ぐ。 */
-async function planMeta(source: ModelSource, target: string, model: PmxModel, refuse: boolean): Promise<{ text: string | null; write: boolean; mtime: string }> {
-  const now = await source.meta(), next = metaFor(model, now.text);
-  const there = target === source.path ? now : await readMetaFile(target);
-  if (refuse && target !== source.path && there.text !== null) throw new Error(`${fileName(metaPath(target))} がすでにあります。別の名前で保存してください`);
+const isBesideError = (e: unknown): e is Error => e instanceof MetaError || e instanceof EffectsError;
+
+interface BesidePlan { readonly key: keyof typeof besideKinds; readonly kind: BesideKind; readonly text: string | null; readonly write: boolean; readonly mtime: string }
+/** target の隣に書くもの。PMXより先に用意し、PMXだけが書き換わるのを防ぐ。 */
+const planBesides = (source: ModelSource, target: string, model: PmxModel, refuse: boolean): Promise<BesidePlan[]> => Promise.all(besides.map(async ([key, kind]) => {
+  const now = await kind.read(source), next = besideFor(key, model, now.text);
+  const there = target === source.path ? now : await kind.readAt(target);
+  if (refuse && target !== source.path && there.text !== null) throw new Error(`${fileName(kind.path(target))} がすでにあります。別の名前で保存してください`);
   // 前からあるファイルは、残すとこのモデルに当たってしまう
-  const text = next ?? (there.text === null ? null : blankMeta);
-  return { text, write: text !== there.text, mtime: there.mtime };
-}
+  const text = next ?? (there.text === null ? null : kind.blank);
+  return { key, kind, text, write: text !== there.text, mtime: there.mtime };
+}));
 
 let saving: Promise<unknown> = Promise.resolve();
 /**
@@ -609,10 +642,10 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
   if (same && target !== null && !now.dirty) { toast("変更はありません"); return target; }
   if (target === null) {
     if (serverAvailable) { setDialog("saveAs"); return null; }
-    const next = metaFor(model, (await source.meta()).text);
+    const next = await Promise.all(besides.map(async ([key, kind]) => ({ kind, text: besideFor(key, model, (await kind.read(source)).text) })));
     download(source.name, writePmx(model));
-    if (next !== null) download(metaPath(source.name), next);
-    meta = { ...meta, saved: model };
+    for (const { kind, text } of next) if (text !== null) download(kind.path(source.name), kind.bytes(text));
+    savedModel = model;
     now.markSaved(model);
     if (source.converted?.images.size) toast("PMXだけを保存しました。画像も保存するには、アプリで開いてください", "error");
     return source.name;
@@ -622,7 +655,7 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
     const clashes = await clashingImages(target, converted.images);
     if (clashes.length > 0) throw new Error(`同じ名前の別の画像（${clashes[0]}${clashes.length > 1 ? ` など${clashes.length}個` : ""}）がすでにあるため、保存しませんでした。別のフォルダーに保存してください`);
   }
-  const plan = await planMeta(source, target, model, existing === "refuse"), bytes = writePmx(model);
+  const plans = await planBesides(source, target, model, existing === "refuse"), bytes = writePmx(model);
   let mtime: string;
   try {
     mtime = await writeFile(target, bytes, same ? source.mtime : existing === "overwrite" ? null : "0", !same || !source.backedUp);
@@ -634,30 +667,36 @@ async function saveNow(path: string | undefined, existing: "ask" | "overwrite" |
     mtime = await writeFile(target, bytes, null, true);
   }
   if (same) Object.assign(source, { mtime, backedUp: true });
-  try {
-    if (plan.write) await writeFile(metaPath(target), new TextEncoder().encode(plan.text!), plan.mtime, !same || !source.metaBackedUp);
-  } catch (e) {
-    // 元に戻しても、ファイルのPMXとは違うので、必ず保存し直せるようにする
-    if (same) now.markSaved(null);
-    throw new Error(`PMXは保存しましたが、メタ情報（${fileName(metaPath(target))}）を保存できませんでした。${(e as Error).message}`);
+  const backedUp = new Set(same ? source.besideBackedUp : []), wrote = plans.filter((x) => x.write);
+  for (const { key, kind, text, mtime } of wrote) {
+    const path = kind.path(target);
+    try { await writeFile(path, kind.bytes(text!), mtime, !backedUp.has(path)); } catch (e) {
+      // 元に戻しても、ファイルのPMXとは違うので、必ず保存し直せるようにする
+      if (same) now.markSaved(null);
+      throw new Error(`PMXは保存しましたが、${kind.name}（${fileName(path)}）を保存できませんでした。${(e as Error).message}`);
+    }
+    backedUp.add(path);
+    if (same) { beside = { ...beside, [key]: { ...beside[key], file: text } }; source.besideBackedUp?.add(path); }
   }
-  meta = { ...meta, file: plan.text, saved: model };
-  if (same && plan.write) source.metaBackedUp = true;
+  beside = Object.fromEntries(plans.map(({ key, text }) => [key, { ...beside[key], file: text }])) as typeof beside;
+  savedModel = model;
   let copied = "";
   if (!same) {
     // 写さなければ、テクスチャは開いたときの場所から読み続けるので、今の表示は変わらない
     if (source.base && existing !== "refuse") copied = await offerTextures(source.base, target, model.textures);
     const files = converted ? fileSource(target, mtime) : source;
     if (converted) { copied = await placeImages(converted, target, model.textures); converted.settle(files); }
-    const next: ModelSource = { ...source, base: files.base, watch: files.watch, converted: undefined, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), metaBackedUp: plan.write };
+    const next: ModelSource = { ...source, base: files.base, watch: files.watch, converted: undefined, path: target, name: fileName(target), mtime, backedUp: true, meta: () => readMetaFile(target), effects: () => readEffectsFile(target), besideBackedUp: backedUp };
     set({ source: next, dialog: null });
     syncWatch();
     if (state.clip) setClip(state.clip);
     document.title = `${next.name} - ${appName}`;
     remember(target);
   }
+  const near = [model.info, ...model.materials].some(({ effect }) => effect !== "" && effect !== "none" && !/^([a-z]:|[\\/])/i.test(effect));
+  if (!same && source.path && near && folderOf(source.path) !== folderOf(target)) copied += "。エフェクト（.fx）のファイルはコピーしていません。モデルと同じ配置でコピーしてください";
   now.markSaved(model);
-  toast(`保存しました${plan.write ? `。メタ情報は ${fileName(metaPath(target))} に書きました` : ""}${copied}`);
+  toast(`保存しました${wrote.map(({ kind }) => `。${kind.name}は ${fileName(kind.path(target))} に書きました`).join("")}${copied}`);
   return target;
 }
 /** 変換したモデルの画像を、保存先に置く。なければ絵が出ないので、尋ねずに置く。結果を文にして返す。 */
@@ -691,7 +730,7 @@ const queueSlot = (run: () => Promise<unknown>) => { slotWork = slotWork.then(ru
 /** 保存していない編集があれば、手が止まったときに控えを取る。手が止まらなくても、1分に1度は取る。なくなれば、控えを消す。 */
 function syncRecovery(): void {
   // 隠す・選ぶだけなら、控えの中身は変わらない
-  if (doc!.dirty && slotFor?.model === doc!.model && slotFor.saved === meta.saved) return;
+  if (doc!.dirty && slotFor?.model === doc!.model && slotFor.saved === savedModel) return;
   clearTimeout(slotTimer);
   slotFor = null;
   if (!doc!.dirty) {
@@ -702,13 +741,13 @@ function syncRecovery(): void {
   }
   const path = state.source?.path;
   if (!serverAvailable || !path) return;
-  slotFor = { model: doc!.model, saved: meta.saved };
+  slotFor = { model: doc!.model, saved: savedModel };
   waitingSince ||= Date.now();
   slotTimer = setTimeout(() => {
     waitingSince = 0;
     kept = true;
     const { model } = doc!;
-    queueSlot(() => recovery.write(path, writePmx(model), noteMaterials(meta.saved, model)));
+    queueSlot(() => recovery.write(path, writePmx(model), noteMaterials(savedModel, model)));
   }, Math.max(0, Math.min(15_000, waitingSince + 60_000 - Date.now())));
 }
 /** 前回の控えが残っていれば、復元するかを尋ねる。復元したら、元のファイルの場所を返す。 */
@@ -1437,6 +1476,14 @@ export async function chooseTexture(index: number, file?: string): Promise<void>
   const relative = relativeTo(folderOf(base.path), path);
   if (relative === null) throw new Error("モデルと同じフォルダーか、その中のフォルダーにある画像を選んでください");
   edit([{ op: "renameTexture", index, path: relative }], "テクスチャのパス");
+}
+
+/** 割り当てる .fx を選ぶ。割り当てに書くパスを返す。やめたら null */
+export async function chooseEffect(): Promise<string | null> {
+  const path = await desktop!.chooseFile("effect", stored<string | null>("effect-path", state.source?.path ?? null));
+  if (!path) return null;
+  store("effect-path", path);
+  return effectPathFrom(state.source?.path ?? null, path);
 }
 
 // ---- AIの提案 ----

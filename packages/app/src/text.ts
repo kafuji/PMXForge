@@ -12,6 +12,9 @@ export function relativeTo(folder: string, path: string): string | null {
   return full.toLowerCase().startsWith(start.toLowerCase()) ? full.slice(start.length).replaceAll("/", "\\") : null;
 }
 
+/** エフェクトの割り当てに書くパス。モデルのフォルダーの中ならそこから、外なら絶対パス（.emd は、モデルと同じフォルダーに置くため） */
+export const effectPathFrom = (modelPath: string | null, path: string): string => (modelPath === null ? null : relativeTo(folderOf(modelPath), path)) ?? path.replaceAll("/", "\\");
+
 /** 一覧に出すときの名前。同じ名前のファイルがあれば、フォルダーの名前を添える */
 export function fileLabels(paths: readonly string[]): string[] {
   const names = paths.map(fileName);
