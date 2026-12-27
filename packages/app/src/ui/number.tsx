@@ -1,5 +1,5 @@
 /** 数値の欄。表計算のセルのように、ドラッグで複数の欄を選び、まとめて入力できる。 */
-import { tidyFloat } from "@pmxforge/core";
+import { calculate, numberText, tidyDegrees, tidyFloat } from "@pmxforge/core";
 import type { Change } from "@pmxforge/core";
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
@@ -8,17 +8,11 @@ import { editTogether } from "../editor.ts";
 import { keyName } from "../keys.ts";
 
 export type NumberAction = { action: NonNullable<Change["action"]>; value: number };
-export const resolve = (current: number, c: NumberAction) => (c.action === "set" ? c.value : c.action === "add" ? current + c.value : current * c.value);
+export const resolve = (current: number, c: NumberAction, angle = false) => calculate(c.action, current, c.value, angle);
 
 const degrees = 180 / Math.PI;
-export const showNumber = (v: number, angle = false) => String(angle ? Number((v * degrees).toFixed(3)) : Math.abs(v) < 1e-6 ? 0 : tidyFloat(v));
-
-/** 選んでいない欄に出す、短くした値。全部の桁は、選ぶと出る */
-function brief(v: number, angle = false): string {
-  if (angle) return `${Number((v * degrees).toFixed(1))}°`;
-  const size = Math.abs(v);
-  return size < 1e-6 ? "0" : String(Number(size < 0.01 ? v.toPrecision(2) : v.toFixed(3)));
-}
+/** 丸めずに見せる。0.9999 を 1 と見せない */
+export const showNumber = (v: number, angle = false) => numberText(angle ? tidyDegrees(v) : tidyFloat(v));
 
 /** 「0.5」は置き換え、「*1.2」「/2」「+=0.1」「-=0.1」は今の値を元にした変更。 */
 export function parseNumber(text: string, angle = false): NumberAction | null {
@@ -107,8 +101,8 @@ function nudge(direction: number): void {
   change(range!.ids, (id) => {
     const p = cells.get(id)!, delta = direction * (p.angle ? 1 / degrees : p.step ?? 0.01);
     if (p.value === null) return { action: "add", value: delta };
-    const next = Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, p.value + delta));
-    return { action: "set", value: p.integer ? Math.round(next) : Number(next.toPrecision(6)) };
+    const next = Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, calculate("add", p.value, delta, p.angle)));
+    return { action: "set", value: p.integer ? Math.round(next) : p.angle ? next : tidyFloat(next) };
   }, true);
 }
 
@@ -171,7 +165,7 @@ export function NumberInput(p: NumberInputProps) {
     <span className={`number ${picked ? "picked" : ""} ${active ? "editing" : ""} ${picked?.bad ? "bad" : ""}`} data-cell={id} title={shown} onPointerDown={press}
       onMouseDown={(e) => { if (!inText.current) e.preventDefault(); }}>
       {p.prefix && <span className={`axis axis-${p.prefix.toLowerCase()}`}>{p.prefix}</span>}
-      <input ref={input} aria-label={p.label} value={picked ? picked.text ?? shown : p.value === null ? "" : brief(p.value, p.angle)} placeholder={p.value === null ? "混在" : ""} spellCheck={false} autoComplete="off"
+      <input ref={input} aria-label={p.label} value={picked ? picked.text ?? shown : p.value === null ? "" : `${shown}${p.angle ? "°" : ""}`} placeholder={p.value === null ? "混在" : ""} spellCheck={false} autoComplete="off"
         onFocus={() => { if (range?.active !== id) select([id], id); }}
         onChange={(e) => { if (range) setRange({ ...range, text: e.target.value, bad: false }); }}
         onBlur={(e) => {

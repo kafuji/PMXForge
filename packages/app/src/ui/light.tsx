@@ -83,7 +83,7 @@ const Row = (p: { label: string; help?: string; children: ReactNode }) => <div c
 interface ValueProps { label: string; value: number; min?: number; max: number; step?: number; onChange: (v: number) => void }
 /** 数値の欄では、つまみの範囲より大きい値も入れられる */
 function Value({ label, value, min = 0, max, step = 0.1, onChange }: ValueProps) {
-  return <NumberInput label={label} value={Math.round(value * 100) / 100} min={min} max={max} step={step} onEnd={() => {}} onChange={(c) => { const next = resolve(value, c); if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, next))); }} />;
+  return <NumberInput label={label} value={value} min={min} max={max} step={step} onEnd={() => {}} onChange={(c) => { const next = resolve(value, c); if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, next))); }} />;
 }
 function Slider(p: ValueProps) {
   return <span className="slider"><input type="range" aria-label={p.label} min={p.min ?? 0} max={p.max} step={0.05} value={p.value} onChange={(e) => p.onChange(Number(e.target.value))} /><Value {...p} max={100} /></span>;
