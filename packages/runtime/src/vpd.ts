@@ -27,11 +27,13 @@ export function readVpd(bytes: Uint8Array): Vpd {
 
 export function writeVpd({ modelName, bones, morphs }: Vpd): Uint8Array {
   const list = (v: readonly number[]) => v.map((x) => x.toFixed(6)).join(",");
-  return encodeSjis([
+  // 書けない文字は ? にする
+  const text = [
     "Vocaloid Pose Data file", "", `${modelName.replace(/[;\r\n]/g, "") || "model"}.osm;\t\t// 親ファイル名`, `${bones.length};\t\t\t\t// 総ポーズボーン数`, "",
     ...bones.flatMap((b, i) => [`Bone${i}{${b.name}`, `  ${list(b.translation)};\t\t\t\t// trans x,y,z`, `  ${list(b.rotation)};\t\t// Quaternion x,y,z,w`, "}", ""]),
     ...morphs.flatMap((m, i) => [`Morph${i}{${m.name}`, `  ${list([m.weight])};\t\t\t\t// weight`, "}", ""]),
-  ].join("\r\n"));
+  ].join("\r\n");
+  return Uint8Array.from(encodeSjis([...text].map((c) => (sjisSize(c) ? c : "?")).join(""))!);
 }
 
 /** 名前で、モデルのボーンとモーフに当てる。missing は、モデルになかったものの名前 */

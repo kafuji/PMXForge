@@ -20,7 +20,7 @@ export function makeModel(options: { version?: 2 | 2.1; encoding?: 0 | 1 } = {})
       version, encoding: options.encoding ?? 0, additionalUvCount: 1, extraGlobals: [],
       indexSizes: { vertex: 1, texture: 1, material: 1, bone: 1, morph: 1, rigidBody: 1 },
     },
-    info: { name: "テスト𠮷", nameEn: "test", comment: "一行目\r\n二行目", commentEn: "" },
+    info: { name: "テスト𠮷", nameEn: "test", comment: "一行目\r\n二行目", commentEn: "", effect: "", effectShow: "" },
     vertices: {
       count: n, positions: seq(n * 3), normals: seq(n * 3), uvs: seq(n * 2), additionalUvs: seq(n * 4),
       weightTypes: Uint8Array.from(types), boneIndices, boneWeights,

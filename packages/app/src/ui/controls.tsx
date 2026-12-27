@@ -2,11 +2,12 @@
 import { collectionLabels, getCollection, itemName } from "@pmxforge/core";
 import type { Choice, Collection, PmxModel } from "@pmxforge/core";
 import { bodyModeColors, groupColors } from "@pmxforge/render";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
-import { rowHeightFor, useEditor } from "../editor.ts";
+import { attempt, chooseEffect, rowHeightFor, useEditor } from "../editor.ts";
 import { dropPosition } from "../rows.ts";
+import { desktop } from "../server.ts";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
 
@@ -18,11 +19,11 @@ export function IconButton(p: { icon: IconName; label: string; onClick: (e: Reac
   );
 }
 
-export function TextInput(p: { value: string | null; label: string; multiline?: boolean; onCommit: (v: string) => void }) {
+export function TextInput(p: { value: string | null; label: string; multiline?: boolean; placeholder?: string; list?: string; onCommit: (v: string) => void }) {
   const [text, setText] = useState<string | null>(null);
   const cancelled = useRef(false);
   const props = {
-    "aria-label": p.label, value: text ?? p.value ?? "", placeholder: p.value === null ? "混在" : "", spellCheck: false,
+    "aria-label": p.label, value: text ?? p.value ?? "", placeholder: p.value === null ? "混在" : p.placeholder ?? "", spellCheck: false,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(e.target.value),
     onBlur: () => {
       if (text !== null && text !== p.value && !cancelled.current) p.onCommit(p.multiline ? text.replace(/\r?\n/g, "\r\n") : text);
@@ -35,7 +36,19 @@ export function TextInput(p: { value: string | null; label: string; multiline?: 
       if (e.key === "Enter" && !p.multiline) e.currentTarget.blur();
     },
   };
-  return p.multiline ? <textarea className="text" rows={4} {...props} /> : <input className="text" {...props} />;
+  return p.multiline ? <textarea className="text" rows={4} {...props} /> : <input className="text" list={p.list} {...props} />;
+}
+
+/** MMDエフェクトの .fx のパス。今のモデルで使っているものから選ぶか、書くか、ファイルを選ぶ */
+export function EffectInput(p: { model: PmxModel; value: string | null; label: string; placeholder: string; onCommit: (v: string) => void }) {
+  const id = useId(), used = [...new Set([p.model.info, ...p.model.materials].map((x) => x.effect))].filter((x) => x !== "" && x !== "none");
+  return (
+    <span className="effect">
+      <TextInput label={p.label} value={p.value} placeholder={p.placeholder} list={id} onCommit={(v) => p.onCommit(v.trim().replace(/^"|"$/g, ""))} />
+      <datalist id={id}>{used.map((x) => <option key={x} value={x} />)}<option value="none">エフェクトを掛けない</option></datalist>
+      {desktop && <button type="button" title="エフェクトのファイル（.fx）を選びます" onClick={() => attempt(async () => { const path = await chooseEffect(); if (path !== null) p.onCommit(path); })}>参照…</button>}
+    </span>
+  );
 }
 
 const hex = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0");

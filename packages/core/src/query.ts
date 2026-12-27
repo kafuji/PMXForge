@@ -34,7 +34,7 @@ type FieldMap = Readonly<Record<string, Field>>;
 
 export const defaultQueryFields: Readonly<Record<Collection, readonly string[]>> = {
   textures: ["path", "usedBy"],
-  materials: ["name", "diffuse", "flags", "edgeSize", "texture", "surface", "surfaceStrength", "blend", "emission", "indexCount"],
+  materials: ["name", "diffuse", "flags", "edgeSize", "texture", "surface", "surfaceStrength", "blend", "emission", "effect", "indexCount"],
   bones: ["name", "parent", "position", "layer", "flags"],
   morphs: ["name", "panel", "type", "offsets"],
   displayFrames: ["name", "special", "items"],
@@ -212,7 +212,7 @@ function describeField(key: string, f: Field): string {
 
 const scriptHelp = `# run_script の model（写し。すべて書き換えられる）
 - header: { version: 2 | 2.1, encoding: 0 UTF-16 | 1 UTF-8, additionalUvCount: 0〜4 }。indexSizes と extraGlobals は変えられない
-- info: { name, nameEn, comment, commentEn }
+- info: { name, nameEn, comment, commentEn, effect, effectShow }
 - vertices: 頂点ごとの値を、項目別に1本の型付き配列で持つ。i 番目の頂点は:
   - positions [i*3 〜 +2]、normals [i*3 〜 +2]、uvs [i*2 〜 +1]、additionalUvs [i*4*additionalUvCount 〜]、edgeScales [i]
   - weightTypes [i]: 0 BDEF1, 1 BDEF2, 2 BDEF4, 3 SDEF, 4 QDEF（2.1）

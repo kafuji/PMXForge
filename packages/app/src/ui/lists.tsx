@@ -66,7 +66,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
             <span className="index">{i}</span>
             {kinds ? <BoneMark kind={kinds[i]} bone={item as PmxBone} /> : <Mark target={target} item={item} />}
             <span className="name" title={name}>{name || "（名前なし）"}</span>
-            {target === "materials" && <><LightTag {...item as PmxMaterial} /><SurfaceTag {...item as PmxMaterial} /></>}
+            {target === "materials" && <><LightTag {...item as PmxMaterial} /><SurfaceTag {...item as PmxMaterial} /><EffectTag {...item as PmxMaterial} /></>}
             {canHide(target) && hidden && <button type="button" className="eye" title={hidden.has(i) ? "表示する" : "隠す（Altで、これだけ表示）"} aria-label="表示の切り替え" onClick={(e) => {
               e.stopPropagation();
               if (e.altKey) { setHidden(target, hidden.size === items.length - 1 && !hidden.has(i) ? [] : [...items.keys()].filter((x) => x !== i)); return; }
@@ -116,6 +116,11 @@ function SurfaceTag({ surface, surfaceStrength }: PmxMaterial) {
   if (surface === "") return null;
   const label = surfaceChoices.find((x) => x.value === surface)?.label ?? surface;
   return <span className={`tag ${surfaceStrength === 0 ? "off" : ""}`} title={`材質タイプ: ${label}（強さ ${showNumber(surfaceStrength)}${surfaceStrength === 0 ? "、効かせない" : ""}）`}><span>{label}</span></span>;
+}
+
+function EffectTag({ effect, effectShow }: PmxMaterial) {
+  if (effect === "" && effectShow === "") return null;
+  return <span className={`tag ${effect === "none" || effectShow === "false" ? "off" : ""}`} title={`MMDエフェクト: ${effect === "" ? "モデル全体に従う" : effect === "none" ? "掛けない" : effect}${effectShow === "false" ? "（表示しない）" : ""}`}>FX</span>;
 }
 
 function Mark({ target, item }: { target: EditTarget; item: unknown }) {

@@ -14,7 +14,7 @@ import { keyName } from "../keys.ts";
 import { infoPages } from "../layout.ts";
 import { desktop } from "../server.ts";
 import { AreaHeader, Tabs } from "./areas.tsx";
-import { fold, IconButton, SearchBox, TextInput, useRows, VirtualList } from "./controls.tsx";
+import { ChoiceSelect, EffectInput, fold, IconButton, SearchBox, TextInput, useRows, VirtualList } from "./controls.tsx";
 import { Section } from "./section.tsx";
 
 export function InfoArea({ id, page }: { id: string; page: InfoPage }) {
@@ -114,17 +114,25 @@ function TextureDetail({ model, index }: { model: PmxModel; index: number }) {
 
 // ---- モデル情報 ----
 
+const names = ["name", "nameEn", "comment", "commentEn"] as const;
+
 function ModelPage({ model }: { model: PmxModel }) {
   const rows: [string, number][] = [["頂点", model.vertices.count], ["面", model.indices.length / 3], ...collections.map((c): [string, number] => [collectionLabels[c], model[c].length])];
+  const put = (path: "effect" | "effectShow") => (value: unknown) => attempt(() => edit([{ op: "updateInfo", changes: [{ path, value }] }], infoFields[path].label));
   return (
     <div className="list-panel scroll">
       <Section title="名前とコメント">
-        {Object.entries(infoFields).map(([path, field]) => (
+        {names.map((path) => [path, infoFields[path]] as const).map(([path, field]) => (
           <div key={path} className="field wide"><span className="label">{field.label}</span><div className="value">
-            <TextInput label={field.label} multiline={field.kind === "text" && field.multiline} value={model.info[path as keyof typeof model.info]}
+            <TextInput label={field.label} multiline={field.kind === "text" && field.multiline} value={model.info[path]}
               onCommit={(value) => attempt(() => edit([{ op: "updateInfo", changes: [{ path, value }] }], field.label))} />
           </div></div>
         ))}
+      </Section>
+      <Section title="MMDエフェクト">
+        <div className="field wide" title={infoFields.effect.help}><span className="label">{infoFields.effect.label}</span><div className="value"><EffectInput model={model} label={infoFields.effect.label} value={model.info.effect} placeholder="指定なし" onCommit={put("effect")} /></div></div>
+        <div className="field" title={infoFields.effectShow.help}><span className="label">{infoFields.effectShow.label}</span><div className="value"><ChoiceSelect label={infoFields.effectShow.label} value={model.info.effectShow} choices={infoFields.effectShow.kind === "choice" ? infoFields.effectShow.choices : []} onChange={put("effectShow")} /></div></div>
+        <p className="note">材質ごとの指定は、材質の「MMDエフェクト」で変えます。</p>
       </Section>
       <Section title="内訳">
         <dl className="counts">{rows.map(([l, n]) => <div key={l}><dt>{l}</dt><dd>{n.toLocaleString()}</dd></div>)}</dl>
