@@ -237,7 +237,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   server.registerTool("test_physics", {
     description: "現在のモデルの物理を画面とは別に計算し、安定性・収まるまでの秒数・可動範囲の超過・めり込みを数値で返す。剛体とジョイントは目立つ上位10件。剛体やジョイントを変えた前後で比べる。",
     inputSchema: {
-      seconds: z.number().min(0.1).max(120).optional().describe("計算する秒数。既定 5で、前半の4割で体を揺らし、残りは静止させる。shake が名前なら省く（動きを1回行い、3秒静止させる）"),
+      seconds: z.number().min(0.1).max(120).optional().describe("計算する秒数。既定 5で、前半の4割で体を揺らし、残りは静止させる。shake が名前なら省く（動きを1回行い、5秒静止させる）"),
       shake: z.union([z.enum(shakeNames), z.object({ axis: z.union([z.enum(["x", "y", "z"]), z.array(z.number()).length(3)]), amplitude: z.number(), frequency: z.number() })]).nullable().optional()
         .describe(`揺らし方。部位に合う名前（${shakeNames.map((name) => `${name}: ${shakeHelp[name]}`).join("、")}）か、全身を揺らす向きと幅（振れ幅はPMX単位、frequency は1秒の往復回数）。null は揺らさない。既定は body`),
       preset: z.enum(["mmd", "revivr"]).optional().describe("計算のしかた。省略すると、ユーザーが環境設定で選んだもの（結果の physics に入る）"),

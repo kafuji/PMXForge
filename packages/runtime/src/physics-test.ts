@@ -19,7 +19,7 @@ export interface PhysicsShake {
   frequency: number;
 }
 export interface PhysicsTestOptions {
-  /** 秒数。既定は5。部位ごとの shake では、動かし終えてから3秒静止するまで。motion があるときはモーションを再生する秒数で、既定は全体（最大60秒） */
+  /** 秒数。既定は5。部位ごとの shake では、動かし終えてから5秒静止するまで。motion があるときはモーションを再生する秒数で、既定は全体（最大60秒） */
   seconds?: number;
   /** 再生するモーション。終わったら最後の姿勢のまま2秒静止させる */
   motion?: VmdMotion;
@@ -101,7 +101,7 @@ function simulate(world: ReturnType<PhysicsEngine["createWorld"]>, model: PmxMod
   const { rigidBodies, joints } = model, h = world.timeStep;
   const runtime = new ModelRuntime(model), player = options.motion ? new MotionPlayer(options.motion, model) : null;
   const shaker = typeof options.shake === "string" && options.shake !== "body" ? new Shaker(options.shake) : null, whole = typeof options.shake === "object" ? options.shake : null;
-  const usual = player ? Math.min(60, player.durationSeconds) : shaker ? shaker.seconds + 3 : 5;
+  const usual = player ? Math.min(60, player.durationSeconds) : shaker ? shaker.seconds + 5 : 5;
   const wanted = Math.min(600, Math.max(0.1, finite(options.seconds ?? usual, 5)));
   const restStart = player ? Math.min(wanted, Math.max(0.1, player.durationSeconds)) : shaker ? Math.min(wanted, shaker.seconds) : wanted * 0.4;
   const seconds = player ? restStart + 2 : wanted;
