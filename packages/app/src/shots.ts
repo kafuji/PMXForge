@@ -2,8 +2,8 @@
 import { anglesToQuaternion, isUnder } from "@pmxforge/core";
 import type { PmxModel, Vec3 } from "@pmxforge/core";
 import type { Region, ScreenshotOptions } from "@pmxforge/render";
-import { freeIks, keepScales, restPose, standardPose, standardPoseIds, standardPoses, withBones } from "@pmxforge/runtime";
-import type { BonePose, Pose, StandardPoseId } from "@pmxforge/runtime";
+import { freeIks, keepScales, morphCases, poseCases, restPose, runPoseTest, standardPose, standardPoseIds, standardPoses, withBones } from "@pmxforge/runtime";
+import type { BonePose, Pose, PoseReport, StandardPoseId } from "@pmxforge/runtime";
 import { changePose, displayedModel, getState, needModel, resetMorphs, setMorphWeight, showSheet, stage } from "./editor.ts";
 
 /** pose がなければ画面の姿勢、morphs がなければ画面の表情のまま撮る */
@@ -47,6 +47,14 @@ function read(model: PmxModel, { label, preset, bones, morphs }: ShotRequest, k:
   }
   const name = label ?? ([preset && preset !== "rest" ? standardPoses[preset].label : "", ...(morphs ?? []).map((m) => m.name)].filter(Boolean).join("＋") || `${k + 1}`);
   return { name, ...(preset !== undefined || bones ? { pose } : {}), ...(morphs ? { morphs: morphs.map((m) => [indexOf(model.morphs, m.name, "モーフ"), m.weight ?? 1] as const) } : {}) };
+}
+
+/** AIのポーズの点検。何も書かなければ、定番のポーズと、形を変えるすべての表情を試す */
+export async function testPoses(only: "poses" | "faces" | undefined, shots: readonly ShotRequest[] | undefined): Promise<PoseReport> {
+  const model = displayedModel() ?? needModel();
+  const cases = shots?.length ? shots.map((x, k) => read(model, x, k)) : [...(only === "faces" ? [] : poseCases(model)), ...(only === "poses" ? [] : morphCases(model))];
+  if (cases.length === 0) throw new Error("試せる姿がありません。標準のボーンか、形を変えるモーフが要ります。shots で、曲げるボーンを指定することもできます");
+  return runPoseTest(model, cases, () => new Promise((done) => { setTimeout(done); }));
 }
 
 /** 頼まれたとおりに撮る。複数なら、名前を付けて1枚に並べる */

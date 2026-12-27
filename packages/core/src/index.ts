@@ -26,6 +26,8 @@ export { anglesToQuaternion, csvGroups, decodeCsv, parseCsv, pickCsv, planCsv, q
 export type { CsvContent, CsvFields, CsvPlan, CsvTarget } from "./csv.ts";
 export { checkSelection, cloneModel, defaultParams, fillParams, freshSidePairs, missingSelection, needsReference, openDraft, pluginApi, pluginInfo, readPlugin, readPluginInfo, runTool } from "./plugin.ts";
 export type { Param, ParamValue, ParamValues, Plugin, PluginInfo, Tool, ToolContext, ToolInfo, ToolNote, ToolRun, ToolSelection } from "./plugin.ts";
+export { Groups, NearFaces, readMesh, readNumbers, writeNumbers } from "./mesh.ts";
+export type { Mesh, Near } from "./mesh.ts";
 export { setWeights, splitWeight, weightsOf } from "./weights.ts";
 export { boneAxes } from "./axes.ts";
 export { encodeSjis, sjisSize } from "./sjis.ts";

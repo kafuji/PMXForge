@@ -266,6 +266,7 @@ class Viewport {
 | `select` | `{ target, indices }` → 画面の選択を変える |
 | `screenshot` | `{ view?, width?, height?, shadingModel?, lighting?, shadows?, of?, sheet?, shots?, focus?, settle? }`（`lighting` は光の名前か `all`、`shots` は撮りたいポーズと表情の並び）→ `{ mimeType, base64, note? }` |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
+| `poseTest` | `{ only?, shots? }` → PoseReport。`shots` の書き方は `screenshot` と同じ |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
 | `attachments` | `{}` → `{ images: [{ mimeType, base64 }] }`。利用者が依頼に添えた画面の画像 |
 | `texture` | `{ index, maxSize? }` → `{ path, width, height, mimeType, base64 }` |
@@ -309,7 +310,7 @@ class Viewport {
 1. 形と動かし方は `core/src/plugin.ts`、標準の道具は `core/src/builtin/`。書く人向けの説明は [plugins.md](plugins.md)。公開した形なので、前からあるプラグインが動かなくなる変えかたをしない。やむを得ないときだけ `pluginApi` を上げる。
 2. 道具は、写しを書き換えて説明を残すだけ。画面、試し表示、履歴、AIへの公開は、道具の説明（`ToolInfo`）から作る。標準の道具だけの特別な画面は作らない。
 3. 標準の道具はその場で動かし、加えたプラグインは必ずAIのスクリプトと同じ囲いで動かす。結果はどちらも `replaceWith` で1つのコマンドになる。CLI には囲いがないので、加えたプラグインを断る。
-4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えだけ。頂点の位置を変える操作は、ポーズの「今の形をモデルに反映」だけ（オーナーの決定）。
+4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えと、番号で指定した所や継ぎ目だけを周りに合わせる `mend-weights` だけで、手で塗る機能は作らない。頂点の位置を変える操作は、ポーズの「今の形をモデルに反映」だけ（オーナーの決定）。
 
 ### ポーズ
 
@@ -325,6 +326,12 @@ class Viewport {
 8. 反映は `applyPosed` で、モデルの編集とポーズを初めに戻すことを、1つの履歴にする。
 9. 画面と違う姿で撮るときは `Stage.aside` を通す。ポーズ、表情、物理を一時だけ替えて描き、必ず元に戻す。画面の揺れも止まらない。中で待つと、途中の姿が画面に出るので、描くところまでを一度に済ませる。
 10. 定番のポーズは `runtime/src/standard-poses.ts` に置く。腕の下がり具合がモデルごとに違うので、角度ではなく向きで決める。足すときは、AIに見せる名前（`server/src/physics.ts` の `poseHelp`）にも足す。足し忘れると型の検査で分かる。
+11. ポーズの点検（`runtime/src/pose-test.ts` の `runPoseTest`）は、次の4つを測る。長さの目安は、モデルの高さに対する割合にする。面のつながりと近い面の探し方は `core/src/mesh.ts`。
+    - a. split: 初期の姿勢で同じ位置にある頂点が離れる。
+    - b. stretch: 辺が大きく伸びる。伸びた辺を切って離れる小さな集まりは、取り残された側（`stray`）とみなす。
+    - c. thin: 親子のウェイトが混ざった頂点が、骨の線に近づく。
+    - d. through: 初めに重なっていた別々の面の、表と裏が入れ替わる。初めに向かい合っていた面とだけ比べるので、離れた所から来るめり込みは分からない。
+12. 物理で揺れる部分は、体と一緒に曲がるだけの姿では重なりを正しく測れないので、through と stretch から除く。つぶして隠してある部品（使うときだけ広げるもの）も除く。
 
 ### お手本モデル
 

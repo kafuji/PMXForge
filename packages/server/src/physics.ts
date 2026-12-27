@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { severityLabels } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
-import type { PhysicsReport, PhysicsSettings, ShakeKind, StandardPoseId } from "@pmxforge/runtime";
+import type { PhysicsReport, PhysicsSettings, PoseReport, ShakeKind, StandardPoseId } from "@pmxforge/runtime";
 import { UserError, toUserError } from "./errors.ts";
 
 /** runtime を読み込まずに使えるよう、名前だけをここにも置く */
@@ -18,7 +18,7 @@ export const shakeHelp: Readonly<Record<ShakeKind, string>> = {
 export const shakeNames = Object.keys(shakeHelp) as [ShakeKind, ...ShakeKind[]];
 /** 定番のポーズ。shakeHelp と同じ理由で、名前だけを置く */
 export const poseHelp: Readonly<Record<StandardPoseId, string>> = {
-  "arms-up": "腕を上げる", "arms-side": "腕を横に広げる", "arms-forward": "腕を前に出す", "arms-down": "腕を下ろす", elbows: "ひじを曲げる", grip: "手を握る", twist: "体をひねる", bend: "前にかがむ",
+  "arms-up": "腕を上げる", "arms-side": "腕を横に広げる", "arms-forward": "腕を前に出す", "arms-down": "腕を下ろす", elbows: "ひじを曲げる", wrists: "手首をひねる", grip: "手を握る", twist: "体をひねる", bend: "前にかがむ",
   arch: "後ろにそらす", lean: "横に倒す", look: "振り向く", "leg-up": "片足を上げる", stride: "大きく踏み出す", "legs-apart": "足を開く", crouch: "しゃがむ",
 };
 export const poseNames = Object.keys(poseHelp) as [StandardPoseId, ...StandardPoseId[]];
@@ -56,6 +56,19 @@ export function compactReport(report: PhysicsReport, limit = 10) {
     bodyCount: report.bodies.length, jointCount: report.joints.length,
     bodies: [...report.bodies].sort((a, b) => b.residualSpeed - a.residualSpeed || b.maxDisplacement - a.maxDisplacement).slice(0, limit),
     joints: joints.slice(0, limit), problems: report.problems.slice(0, 30), problemCount: report.problems.length,
+  };
+}
+
+/** 種類ごとに悪い順のまま、限りまで。番号が長くなりすぎるものは切る */
+export function compactPoses(report: PoseReport, limit: number) {
+  const { findings, cases, ...rest } = report, longest = 6000, counts: Partial<Record<string, number>> = {}, kinds = [...new Set(findings.map((x) => x.kind))];
+  for (const { kind } of findings) counts[kind] = (counts[kind] ?? 0) + 1;
+  // どれか1種類が多くても、ほかの種類が隠れないようにする
+  const rank = new Map(kinds.flatMap((kind) => findings.filter((x) => x.kind === kind).map((x, i) => [x, i] as const)));
+  const shown = new Set([...findings].sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, limit));
+  return {
+    ...rest, tested: cases.length, counts,
+    findings: findings.filter((x) => shown.has(x)).map((x) => (x.vertices.length > longest ? { ...x, vertices: `${x.vertices.slice(0, x.vertices.lastIndexOf(",", longest))}`, cut: "番号が多いので途中まで。直してから測り直すと、残りが出る" } : x)),
   };
 }
 

@@ -17,6 +17,8 @@ export type { BonePose, Pose, PosePart } from "./pose.ts";
 export { freeIks, standardPose, standardPoseIds, standardPoses } from "./standard-poses.ts";
 export type { StandardPoseId } from "./standard-poses.ts";
 export { bakePose } from "./bake.ts";
+export { morphCases, poseCases, runPoseTest } from "./pose-test.ts";
+export type { PoseCase, PoseFinding, PoseReport } from "./pose-test.ts";
 export { shapeModel } from "./shape.ts";
 export type { BoneScale, Scales, Shaped } from "./shape.ts";
 export { poseFromVpd, readVpd, vpdFromPose, writeVpd } from "./vpd.ts";

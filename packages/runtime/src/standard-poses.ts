@@ -6,7 +6,7 @@ import { blockingIks, ikGroup, restPose, withBones } from "./pose.ts";
 import type { Pose } from "./pose.ts";
 
 export const standardPoseIds = [
-  "arms-up", "arms-side", "arms-forward", "arms-down", "elbows", "grip", "twist", "bend", "arch", "lean", "look", "leg-up", "stride", "legs-apart", "crouch",
+  "arms-up", "arms-side", "arms-forward", "arms-down", "elbows", "wrists", "grip", "twist", "bend", "arch", "lean", "look", "leg-up", "stride", "legs-apart", "crouch",
 ] as const;
 export type StandardPoseId = (typeof standardPoseIds)[number];
 interface StandardPose {
@@ -28,6 +28,7 @@ export const standardPoses: Readonly<Record<StandardPoseId, StandardPose>> = {
   "arms-forward": { label: "腕を前に出す", help: "肩の前と背中", needs: ["左腕", "左ひじ"], make: (b) => arms(b, (o) => [0.12 * o, 0, -1]) },
   "arms-down": { label: "腕を下ろす", help: "肩の上とわき。袖や髪、スカートとの重なり", needs: ["左腕", "左ひじ"], make: (b) => arms(b, (o) => [0.18 * o, -1, 0]) },
   elbows: { label: "ひじを曲げる", help: "ひじのつぶれと、手首のひねり", needs: ["左ひじ", "左手首"], make: (b) => both((s, o) => { b.fold(`${s}ひじ`, `${s}手首`, front, 110); b.turn(`${s}手首`, 0, 0, -25 * o); }) },
+  wrists: { label: "手首をひねる", help: "前腕のねじれ", needs: ["左ひじ", "左手首"], make: (b) => both((s, o) => b.spin([`${s}手捩`, `${s}手首`], `${s}ひじ`, `${s}手首`, 80 * o)) },
   grip: { label: "手を握る", help: "指の関節", needs: ["左人指１", "左中指１"], make: (b) => both((s) => {
     for (const finger of ["人指", "中指", "薬指", "小指"]) {
       const [first, second, third] = ["１", "２", "３"].map((n) => `${s}${finger}${n}`);
@@ -85,6 +86,11 @@ class Body {
   curl(name: string, from: string, next: string, degrees: number): void {
     const along = this.#along(from, next);
     if (along) this.#roll(name, along, down, degrees * Math.PI / 180);
+  }
+  /** from から next への軸のまわりに回す。names は、あるものを初めから探して使う */
+  spin(names: readonly string[], from: string, next: string, degrees: number): void {
+    const axis = this.#along(from, next), name = names.find((n) => this.#bones.has(n)), half = degrees * Math.PI / 360;
+    if (axis && name) this.#add(name, [...axis.map((v) => v * Math.sin(half)), Math.cos(half)]);
   }
   /** 足の長さに対する割合だけ、腰を落とす */
   sink(name: string, share: number): void {
