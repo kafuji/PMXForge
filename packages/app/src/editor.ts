@@ -17,7 +17,7 @@ import { BridgeReceiver } from "./bridge.ts";
 import type { BridgeStatus } from "./bridge.ts";
 import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
-import type { AgentInfo, Converted, MetaFile, ModelSource, ServerInfo, Skill, UpdateState } from "./server.ts";
+import type { AgentInfo, Converted, MetaFile, ModelSource, ServerInfo, Skill, SkillDraft, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
 import { besideOf, effectPathFrom, fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
@@ -168,6 +168,8 @@ export interface EditorState {
   readonly skills: readonly SkillEntry[];
   /** 中身を見せているスキルの名前 */
   readonly shownSkill: string | null;
+  /** AIが書いた、保存する前のスキル。open は、中身を見せて直せるようにしているあいだ */
+  readonly skillDraft: (SkillDraft & { readonly open: boolean }) | null;
   readonly tool: OpenTool | null;
   readonly trial: Trial | null;
   readonly proposal: Proposal | null;
@@ -176,6 +178,8 @@ export interface EditorState {
   readonly chat: readonly ChatMessage[];
   /** AIへの依頼の書きかけ */
   readonly draft: string;
+  /** 今の会話で、最後に終わった依頼。edited は、それでモデルが変わったか。null なら、続けられる会話がない */
+  readonly finished: { readonly edited: boolean } | null;
   /** 3Dビューで、AIに伝える所を指しているあいだ */
   readonly pointing: boolean;
   /** 次の依頼に添える、指した所 */
@@ -244,8 +248,8 @@ let state: EditorState = {
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {}, pose: restPose, posing: false,
-  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, tool: null, trial: null,
-  proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
+  plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, skillDraft: null, tool: null, trial: null,
+  proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", finished: null, pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
   clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
@@ -864,6 +868,7 @@ function showSelection(): void {
 export const setPlugins = (plugins: readonly PluginEntry[]) => set({ plugins });
 export const setSkills = (skills: readonly SkillEntry[]) => set({ skills });
 export const showSkill = (shownSkill: string | null) => set({ shownSkill });
+export const setSkillDraft = (changes: Partial<NonNullable<EditorState["skillDraft"]>> | null) => set({ skillDraft: changes && state.skillDraft && { ...state.skillDraft, ...changes } });
 export function openTool(tool: OpenTool | null): void { commitInput(); set({ tool }); if (!tool) setTrial(null); }
 export function setTrial(trial: Trial | null): void {
   if (trial === state.trial) return;
@@ -993,6 +998,14 @@ export function changePose(pose: Pose, label: string): void {
   endPose();
   dragPose(pose, label, true);
   endPose();
+}
+/** ポーズの形を書き込んだモデルに替え、ポーズを初めに戻す。1回の「元に戻す」で、両方が戻る */
+export function applyPosed(next: PmxModel, label: string): void {
+  endPose();
+  const { pose } = state;
+  apply([bridgeCommand(state.model!, next)], label);
+  showPose(restPose, true);
+  doc!.note(label, { before: { pose }, after: { pose: restPose } }, true);
 }
 /** ポーズを付け始める・終える。終えても、付けたポーズは残る */
 export function setPosing(posing: boolean): void {
@@ -1588,6 +1601,7 @@ export function settleProposal(status: "applied" | "rejected", comment?: string)
       set({ proposal: p });
       throw e;
     }
+    edited = true;
   } else syncStage();
   addChat({ from: "event", text: `${status === "applied" ? "承認" : "却下"}: ${p.label}` });
   decide(p.id, { status, comment: comment || undefined });
@@ -1702,6 +1716,8 @@ function viewContext(): unknown {
 interface Request { readonly id: string; readonly text: string; readonly selection: unknown; readonly view: unknown; readonly marks: readonly NumberedMark[]; readonly shots: readonly Blob[] }
 /** AIがいま取り組んでいる依頼。スクリプトや画像の道具が、ここから読む */
 let current: Request | null = null;
+/** その依頼で、AIの変更がモデルに入ったか */
+let edited = false;
 const working = (): Request | null => (state.aiBusy !== null ? current : null);
 /** AIに見せる、指した所と画像。依頼の途中ならその依頼のもの、そうでなければ画面で用意しているもの */
 const attached = () => { const now = working(); return { marks: now?.marks ?? state.marks, shots: now?.shots ?? state.shots.map((s) => s.blob) }; };
@@ -1732,6 +1748,7 @@ export function setAgent(id: string): void {
   store("ai-agent", id);
   set({ agent: id });
   assistantSession = undefined;
+  set({ finished: null });
   if (state.chat.length > 0) addChat({ from: "event", text: `${agentOf(state)?.label ?? ""} に切り替えました。前のやり取りは引き継ぎません` });
 }
 export function answerPermission(allow: boolean): void {
@@ -1742,10 +1759,14 @@ export function answerPermission(allow: boolean): void {
   attempt(async () => { await answerAssistant(permission.id, allow); });
 }
 
-/** 外部のAIが待ち受けていれば渡し、いなければ選んだエージェントを動かす。 */
-/** shown は、会話の欄に出す文。スキルの本文のように長いものを、出さずに送るときに使う */
-export async function askAi(text: string, shown = text): Promise<void> {
-  const { summary, selection } = selectionContext(), { without, marks, shots, looking, model } = state;
+/**
+ * 外部のAIが待ち受けていれば渡し、いなければ選んだエージェントを動かす。
+ * shown は、会話の欄に出す文。スキルの本文のように長いものを、出さずに送るときに使う。
+ * alone なら、選択、視点、指した所、画像を添えず、次の依頼のために残す。
+ */
+export async function askAi(text: string, shown = text, alone = false): Promise<void> {
+  const { summary, selection } = selectionContext(), { looking, model } = state;
+  const { without, marks, shots } = alone ? { without: { selection: true, view: true }, marks: [], shots: [] } : state;
   const request: Request = {
     id: String(++serial), text, selection: without.selection ? undefined : selection, view: without.view ? undefined : viewContext(), marks, shots: shots.map((s) => s.blob),
   };
@@ -1753,9 +1774,12 @@ export async function askAi(text: string, shown = text): Promise<void> {
     from: "user", text: shown, images: shots.map((s) => s.url),
     context: [without.selection ? "" : summary, without.view ? "" : looking, ...marks.map((m) => `${markSign(m.number)} ${describeMark(model!, m.mark).label}`)].filter(Boolean).join("、"),
   });
-  // 画像のURLは、会話の欄で使い続ける
-  set({ shots: [] });
-  dropAttachments();
+  if (!alone) {
+    // 画像のURLは、会話の欄で使い続ける
+    set({ shots: [] });
+    dropAttachments();
+  }
+  edited = false;
   if (requestWaiter) {
     set({ aiBusy: "作業中" });
     current = request;
@@ -1780,9 +1804,11 @@ export async function askAi(text: string, shown = text): Promise<void> {
       if (e.type === "text") addChat({ from: "ai", text: e.text });
       if (e.type === "tool") set({ aiBusy: toolLabels[e.name] ?? "作業中" });
       if (e.type === "ask") set({ permission: { id: e.id, title: e.title, detail: e.detail }, aiBusy: "許可を待っています" });
+      if (e.type === "done") set({ finished: e.ok ? { edited } : state.finished && { edited: false } });
       if (e.type === "done" && !e.ok) addChat({ from: "event", text: `失敗しました: ${e.error}` });
     });
   } catch (e) {
+    set({ finished: state.finished && { edited: false } });
     addChat({ from: "event", text: abort.signal.aborted ? "中止しました" : (e as Error).message });
   } finally {
     if (assistantAbort === abort) { assistantAbort = null; set({ aiBusy: null, permission: null }); }
@@ -1795,7 +1821,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1898,9 +1924,14 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       });
       return { request: request && forOutside(request) };
     }
+    case "draftSkill":
+      if (state.skillDraft?.open) throw new Error("人間が前の下書きを直しているところです。終わるまで待ってください");
+      set({ skillDraft: { name: p.name, title: p.title, description: p.description, body: p.body, open: false } });
+      showEditor("ai");
+      return {};
     case "replyRequest":
       addChat({ from: "ai", text: String(p.text) });
-      if (p.done !== false) set({ aiBusy: null });
+      if (p.done !== false) { set({ aiBusy: null, finished: { edited } }); edited = false; }
       return {};
     default: throw new Error(`使えない依頼です: ${method}`);
   }
@@ -1976,6 +2007,7 @@ export function propose(p: NewProposal): { status: "applied" | "pending"; propos
   };
   if (state.autoApply) {
     apply(commands, p.label, undefined, "ai");
+    edited = true;
     addChat({ from: "event", text: `適用: ${p.label}` });
     decide(proposal.id, { status: "applied" });
     return { status: "applied", proposalId: proposal.id, diff: summarizeDiff(diff) };

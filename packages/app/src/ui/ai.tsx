@@ -1,10 +1,10 @@
 import { cliName } from "@pmxforge/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { command, runCommand, withKey } from "../commands.ts";
-import { agentOf, answerPermission, askAi, attempt, describeSelection, findAi, leaveOut, removeMark, removeShot, setAgent, setAutoApply, setDraft, setPreviewing, settleProposal, stopAi, toast, useEditor } from "../editor.ts";
+import { agentOf, answerPermission, askAi, attempt, describeSelection, findAi, leaveOut, removeMark, removeShot, setAgent, setAutoApply, setDraft, setPreviewing, setSkillDraft, settleProposal, stopAi, toast, useEditor } from "../editor.ts";
 import { describeMark, markSign } from "../focus.ts";
 import type { AgentInfo } from "../server.ts";
-import { sendSkill } from "../skills.ts";
+import { askSkillDraft, sendSkill } from "../skills.ts";
 import { AreaHeader } from "./areas.tsx";
 import { IconButton, Popover } from "./controls.tsx";
 
@@ -16,9 +16,10 @@ export function AiPanel() {
   const model = useEditor((s) => s.model), pointing = useEditor((s) => s.pointing);
   const text = useEditor((s) => s.draft), outside = useEditor((s) => s.outsideAi);
   const skills = useSkills(), agent = useEditor(agentOf), permission = useEditor((s) => s.permission);
+  const finished = useEditor((s) => s.finished), drafted = useEditor((s) => s.skillDraft !== null);
   const missing = connection !== "none" && agent && !agent.found && !outside;
   const log = useRef<HTMLDivElement>(null);
-  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [chat, proposal, busy, permission]);
+  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [chat, proposal, busy, permission, drafted]);
   const send = () => {
     if (text.trim() === "" || busy || !model) return;
     attempt(() => askAi(text.trim()));
@@ -48,8 +49,10 @@ export function AiPanel() {
           <div className="buttons"><button type="button" onClick={() => answerPermission(true)}>今回だけ許可</button><button type="button" className="primary" onClick={() => answerPermission(false)}>断る</button></div>
         </section>}
         {busy && !proposal && <div className="busy"><span className="pulse" />{busy}<button type="button" className="link" onClick={stopAi}>中止</button></div>}
+        {!busy && finished?.edited && !drafted && <button type="button" className="link keep" title="うまくいった手順を、AIが手順書（スキル）にまとめます。中身を見て、直してから保存できます" disabled={!model} onClick={() => attempt(askSkillDraft)}>この仕事をスキルにして、また使えるようにする…</button>}
       </div>
       {proposal && <ProposalCard />}
+      <DraftCard />
       <div className="compose">
         {model && <Attached />}
         <textarea rows={3} placeholder={model ? "AIに頼む" : "先にモデルを開いてください"} disabled={!model} value={text} onChange={(e) => setDraft(e.target.value)}
@@ -78,12 +81,14 @@ function SkillButtons({ brief = false, onDone }: { brief?: boolean; onDone?: () 
 }
 function SkillMenu() {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null), close = () => setAnchor(null), noted = useEditor((s) => s.draft.trim() !== "");
+  const talked = useEditor((s) => s.finished !== null), ready = useEditor((s) => s.model !== null && s.aiBusy === null);
   return (
     <>
       <IconButton icon="spark" label="よくある仕事を、手順書（スキル）を付けて頼む" text="スキル" active={anchor !== null} onClick={(e) => setAnchor(anchor ? null : e.currentTarget as HTMLElement)} />
       {anchor && <Popover anchor={anchor} onClose={close} width={320}><div className="skill-menu">
         <p className="note">押すと、すぐに頼みます。{noted ? "入力欄に書いた文も、補足として送ります。" : "先に入力欄に書いておくと、補足として一緒に送ります。"}</p>
         <SkillButtons onDone={close} />
+        {talked && <button type="button" className="link" disabled={!ready} onClick={() => { close(); attempt(askSkillDraft); }}>この会話の仕事をスキルにする…</button>}
         <button type="button" className="link" onClick={() => { close(); runCommand(command("app.skills")); }}>スキルを見る・加える…</button>
       </div></Popover>}
     </>
@@ -124,6 +129,19 @@ function ProposalCard() {
       <input className="text" placeholder="却下するときの理由（任意）" value={comment} onChange={(e) => setComment(e.target.value)} />
       <div className="buttons"><button type="button" onClick={() => settleProposal("rejected", comment)}>却下</button>
         <button type="button" className="primary" disabled={p.broken !== null} onClick={() => attempt(() => settleProposal("applied", comment))}>承認</button></div>
+    </section>
+  );
+}
+
+/** AIが書いた、スキルの下書き */
+function DraftCard() {
+  const draft = useEditor((s) => s.skillDraft);
+  return draft && (
+    <section className="proposal" aria-label="スキルの下書き">
+      <h3>スキルの下書き「{draft.title}」</h3>
+      <p>{draft.description}</p>
+      <div className="buttons"><button type="button" onClick={() => setSkillDraft(null)}>捨てる</button>
+        <button type="button" className="primary" onClick={() => setSkillDraft({ open: true })}>中身を見て保存…</button></div>
     </section>
   );
 }

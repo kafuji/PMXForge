@@ -19,7 +19,8 @@ import { mcpCommand } from "./self.ts";
 import { env } from "./session.ts";
 import { addPlugin, listPlugins, maxPlugin, removePlugin } from "./plugins.ts";
 import { changeSettings, readSettings } from "./settings.ts";
-import { addSkill, listSkills, maxSkill, removeSkill } from "./skills.ts";
+import { addSkill, draftText, listSkills, maxSkill, removeSkill } from "./skills.ts";
+import type { SkillDraft } from "./skills.ts";
 import { watchTextures } from "./watch.ts";
 
 /** 続けて2つ起動しても片方だけが動くように、決まった番号から試す。使えなければ空いている番号にする。 */
@@ -192,8 +193,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       case "DELETE /api/plugins": await removePlugin(q.get("name")); return sendJson(res, 200, { ok: true });
       case "GET /api/skills": return sendJson(res, 200, await listSkills());
       case "POST /api/skills": {
-        const { text, overwrite } = await readJson(req, maxSkill * 6 + 4096);
-        return sendJson(res, 200, await addSkill(text, overwrite === true));
+        const { text, draft, overwrite }: { text?: unknown; draft?: SkillDraft; overwrite?: unknown } = await readJson(req, maxSkill * 6 + 4096);
+        return sendJson(res, 200, await addSkill(draft ? draftText(draft) : text, overwrite === true));
       }
       case "DELETE /api/skills": await removeSkill(q.get("name")); return sendJson(res, 200, { ok: true });
       case "GET /api/list": return sendJson(res, 200, await listDirectory(q.get("dir")));

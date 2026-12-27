@@ -1,10 +1,10 @@
 /** スキル（AIへの手順書）の追加、オンとオフ、中身の確認。一覧は環境設定の中に出す。 */
 import { repository } from "@pmxforge/core";
 import { useEffect, useRef } from "react";
-import { attempt, showSkill, toast, useEditor } from "../editor.ts";
+import { attempt, setSkillDraft, showSkill, toast, useEditor } from "../editor.ts";
 import type { SkillEntry } from "../editor.ts";
 import { desktop, serverAvailable } from "../server.ts";
-import { enableSkill, installSkill, loadSkills, setSkillOn, skillFolder, uninstallSkill } from "../skills.ts";
+import { enableSkill, installSkill, loadSkills, saveSkillDraft, setSkillOn, skillFolder, uninstallSkill } from "../skills.ts";
 import { IconButton, Toggle, useFocusReturn } from "./controls.tsx";
 
 export function SkillPane() {
@@ -65,6 +65,32 @@ function Body({ skill }: { skill: SkillEntry }) {
       <footer>{skill.on ? <button type="button" className="primary" onClick={close}>閉じる</button> : <>
         <button type="button" onClick={close}>有効にしない</button><button type="button" className="primary" onClick={() => attempt(() => enableSkill(skill))}>有効にする</button>
       </>}</footer>
+    </dialog>
+  );
+}
+
+/** AIが書いた下書き。中身を見て、直してから保存する。閉じても、直した文は「AI」の欄に残る。 */
+export function SkillDraftDialog() {
+  return useEditor((s) => s.skillDraft?.open) ? <DraftBody /> : null;
+}
+function DraftBody() {
+  const box = useRef<HTMLDialogElement>(null), draft = useEditor((s) => s.skillDraft)!, close = () => setSkillDraft({ open: false });
+  const same = useEditor((s) => s.skills.find((x) => !x.standard && x.name === draft.name));
+  useFocusReturn(box);
+  useEffect(() => { box.current!.showModal(); }, []);
+  const empty = [draft.name, draft.title, draft.description, draft.body].some((x) => x.trim() === "");
+  return (
+    <dialog ref={box} className="csv-dialog skill-dialog draft" aria-labelledby="draft-title" onClose={close} onKeyDown={(e) => e.stopPropagation()}>
+      <header><h2 id="draft-title">スキルとして保存</h2><IconButton icon="close" label="閉じる（下書きは残ります）" onClick={close} /></header>
+      <div className="body">
+        <label><span>名前</span><input className="text" maxLength={60} value={draft.title} onChange={(e) => setSkillDraft({ title: e.target.value })} /></label>
+        <label><span>説明</span><textarea className="text" rows={2} maxLength={1024} value={draft.description} onChange={(e) => setSkillDraft({ description: e.target.value })} /></label>
+        <label><span>フォルダー名</span><input className="text" maxLength={64} spellCheck={false} title="半角の英小文字、数字、- だけを使えます" value={draft.name} onChange={(e) => setSkillDraft({ name: e.target.value })} /></label>
+        {same && <p className="warning">前からあるスキル「{same.title}」を置き換えます。両方を残すには、フォルダー名を変えてください。</p>}
+        <textarea className="text" aria-label="手順" spellCheck={false} value={draft.body} onChange={(e) => setSkillDraft({ body: e.target.value })} />
+        <p className="note">この文が、次からのAIへの指示になります。覚えのない指示や、ほかのモデルに合わない決めつけがないか、確かめてください。</p>
+      </div>
+      <footer><button type="button" onClick={close}>あとで</button><button type="button" className="primary" disabled={empty} onClick={() => attempt(saveSkillDraft)}>{same ? "置き換える" : "保存"}</button></footer>
     </dialog>
   );
 }
