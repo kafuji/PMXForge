@@ -264,7 +264,7 @@ class Viewport {
 | `undo` | `{}` → 直前がAIの編集のときだけ戻す |
 | `validate` | `{}` → Issue[] |
 | `select` | `{ target, indices }` → 画面の選択を変える |
-| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting?, shadows? }`（`lighting` は光の名前か `all`）→ `{ mimeType, base64 }` |
+| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting?, shadows?, of?, sheet?, shots?, focus?, settle? }`（`lighting` は光の名前か `all`、`shots` は撮りたいポーズと表情の並び）→ `{ mimeType, base64, note? }` |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
 | `attachments` | `{}` → `{ images: [{ mimeType, base64 }] }`。利用者が依頼に添えた画面の画像 |
@@ -323,6 +323,8 @@ class Viewport {
    - b. IK のボーンは、届く先の動いた分だけ一緒に動かす。
 7. `bakePose` の結果は、ポーズなしで表示したときに、反映する前と同じに見えること。頂点の動かし方は、シェーダー（`render/src/shaders.ts` の `skin`）と `bake.ts` の2か所にあるので、必ず一緒に直す。動いていないボーンだけの頂点と項目は、値を1ビットも変えない。
 8. 反映は `applyPosed` で、モデルの編集とポーズを初めに戻すことを、1つの履歴にする。
+9. 画面と違う姿で撮るときは `Stage.aside` を通す。ポーズ、表情、物理を一時だけ替えて描き、必ず元に戻す。画面の揺れも止まらない。中で待つと、途中の姿が画面に出るので、描くところまでを一度に済ませる。
+10. 定番のポーズは `runtime/src/standard-poses.ts` に置く。腕の下がり具合がモデルごとに違うので、角度ではなく向きで決める。足すときは、AIに見せる名前（`server/src/physics.ts` の `poseHelp`）にも足す。足し忘れると型の検査で分かる。
 
 ### お手本モデル
 

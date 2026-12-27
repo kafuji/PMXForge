@@ -63,6 +63,11 @@ export function applyPose(runtime: ModelRuntime, { bones, ikOff }: Pose): void {
   for (const [i, { translation, rotation }] of bones) if (i * 4 < r.length) { t.set(translation, i * 3); r.set(rotation, i * 4); }
   for (const i of ikOff) if (i < ikEnabled.length) ikEnabled[i] = 0;
 }
+/** 初期姿勢から pose へ向かう途中。share が1で pose になる */
+export const partway = (pose: Pose, share: number): Pose => withBones(pose, [...pose.bones].map(([i, { translation, rotation: [x, y, z, w], ...rest }]) => {
+  const half = Math.acos(Math.min(1, Math.abs(w))), k = (half > 1e-6 ? Math.sin(half * share) / Math.sin(half) : share) * (w < 0 ? -1 : 1);
+  return [i, { ...rest, translation: translation.map((v) => v * share) as unknown as Vec3, rotation: [x * k, y * k, z * k, Math.cos(half * share)] }];
+}));
 /** 今の姿勢を取り出す。モーションの1コマをポーズにするときに使う */
 export function readPose({ model, poseTranslations: t, poseRotations: r, ikEnabled, scales }: ModelRuntime): Pose {
   const bones = model.bones.map((_, i) => [i, { ...restBone, ...scales.get(i), translation: [t[i * 3], t[i * 3 + 1], t[i * 3 + 2]], rotation: [r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]] }] as [number, BonePose]);

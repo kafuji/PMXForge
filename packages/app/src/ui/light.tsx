@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { command, runCommand } from "../commands.ts";
 import {
-  addLight, attachLightSheet, attempt, closeLightSheet, compareLights, editLight, isStandardLight, removeLight, removeSavedLight, resetLight, saveLight, saveLightSheet, setLightIndex, setLighting, setLightOpen, setLightSpin, setShading, setShadows,
+  addLight, attempt, compareLights, editLight, isStandardLight, removeLight, removeSavedLight, resetLight, saveLight, setLightIndex, setLighting, setLightOpen, setLightSpin, setShading, setShadows,
   setShadingModel, stage, useEditor,
 } from "../editor.ts";
 import { ColorInput, FloatingWindow, IconButton, Select, Toggle, toHex } from "./controls.tsx";
@@ -123,19 +123,5 @@ function LightBall({ lights, index }: { lights: readonly Light[]; index: number 
         return <g key={i} className={`${i === index ? "current" : ""} ${l.on ? "" : "off"}`} transform={`translate(${x} ${y})`}><circle r={7.5} fill={toHex(l.color)} /><text>{i + 1}</text></g>;
       })}
     </svg>
-  );
-}
-
-export function LightSheetWindow() {
-  const sheet = useEditor((s) => s.lightSheet), name = useEditor((s) => s.lightName);
-  return sheet && (
-    <FloatingWindow title={`光の比較（${sheet.shadingModel === "mmd" ? "MMD" : "RevivR"}）`} className="light-sheet" focus=".body" onClose={closeLightSheet}>
-      <div className="body" tabIndex={-1}>
-        <p className="note">画像を押すと、その光を3Dビューに当てます。{sheet.shadingModel === "mmd" && "複数の灯りの光は、RevivR の表示でだけ比べられます。"}</p>
-        <div className="sheet">{sheet.shots.map((x) => <button key={x.name} type="button" className={name === x.name ? "active" : ""} aria-pressed={name === x.name} onClick={() => setLighting(x.lighting, x.name)}><img src={x.url} alt="" /><span>{x.name}</span></button>)}</div>
-      </div>
-      <footer><button type="button" onClick={() => attempt(compareLights)}>今の視点で撮り直す</button><span className="spacer" />
-        <button type="button" onClick={() => attempt(attachLightSheet)}>AIへの依頼に添える</button><button type="button" onClick={saveLightSheet}>画像を保存</button></footer>
-    </FloatingWindow>
   );
 }

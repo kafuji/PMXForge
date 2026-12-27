@@ -120,6 +120,21 @@ export class ModelRuntime {
     physics?.reset();
   }
 
+  /** 姿勢と物理を一時だけ替えて run を動かし、元に戻す。画面の姿勢も揺れも変えずに、別の姿を撮るのに使う */
+  aside<T>(physics: PhysicsWorld | null, run: () => T): T {
+    const own = this.#physics, { visible, scales } = this, inputs = [this.poseTranslations, this.poseRotations, this.morphWeights, this.ikEnabled], kept = inputs.map((x) => x.slice());
+    this.#physics = physics;
+    physics?.updateModel(this.shaped);
+    physics?.reset();
+    try { return run(); } finally {
+      inputs.forEach((x, i) => { x.set(kept[i]); });
+      this.visible = visible;
+      this.scales = scales;
+      this.#physics = own;
+      this.evaluate(0);
+    }
+  }
+
   /** 姿勢を計算する。deltaSeconds = 0 なら物理は進めず、今の揺れのまま表示する */
   evaluate(deltaSeconds: number): void {
     if (this.scales !== this.#shapedBy) this.#reshape(this.#model);
