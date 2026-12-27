@@ -19,7 +19,7 @@ import { readKeymap } from "./keymap.ts";
 import type { Keymap } from "./keymap.ts";
 import type { AgentInfo, Converted, MetaFile, ModelSource, ServerInfo, Skill, SkillDraft, UpdateState } from "./server.ts";
 import { allText, oneOf, store, stored } from "./settings.ts";
-import { besideOf, effectPathFrom, fileName, folderOf, relativeTo, requestToFix } from "./text.ts";
+import { besideOf, effectPathFrom, fileName, folderOf, requestToFix } from "./text.ts";
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
@@ -838,6 +838,16 @@ export function mirroredItems({ model, selection: s, mirror } = state): number[]
   const { target } = s, pairs = sidePairs(model, target), chosen = new Set(s.indices);
   return s.indices.filter((i) => pairs[i] >= 0 && (!chosen.has(pairs[i]) || leadsPair(model, target, i, pairs[i]))).map((i) => pairs[i]);
 }
+/** 画像を落とす先の材質を、選んだときと同じように目立たせる。null で元に戻す */
+export function showDropTarget(material: number | null): void {
+  if (material === null || !shown || !state.model) { showSelection(); return; }
+  stage.viewport.setSelection({ target: "materials", indices: followItems(state.model, shown, "materials", [material]) });
+}
+/** 3Dビューの、その位置に見えている材質。なければ null */
+export const materialAt = (x: number, y: number): number | null => {
+  const hit = stage.viewport.pickSurface(x, y);
+  return hit === null ? null : fromView("materials", [hit])[0] ?? null;
+};
 function showSelection(): void {
   const { model, selection, trial, gizmo, gizmoSpace } = state, apart = shown !== null && model !== null && shown !== model;
   // 変更案を見せているあいだは、つかんで動かせないようにする。動かしても、案のほうは変わらないため
@@ -1386,7 +1396,7 @@ export const setBlenderOpen = (blenderOpen: boolean) => set({ blenderOpen });
 export const setCsvDialog = (csvDialog: EditorState["csvDialog"]) => set({ csvDialog });
 export function setAutoApply(autoApply: boolean): void { store("auto-apply", autoApply); set({ autoApply }); }
 /** テクスチャを読み直す。paths を省くと、すべて。 */
-async function refreshTextures(paths?: readonly string[]): Promise<void> {
+export async function refreshTextures(paths?: readonly string[]): Promise<void> {
   const { source } = state;
   set({ textureRevision: state.textureRevision + 1 });
   await stage.viewport.reloadTextures(paths);
@@ -1466,17 +1476,6 @@ function onUpdate(update: UpdateState): void {
   }
 }
 export const setAbout = (about: boolean) => set({ about });
-
-/** 今のテクスチャを、選んだ画像に替える。 */
-export async function chooseTexture(index: number, file?: string): Promise<void> {
-  const base = state.source?.base;
-  if (!base || !desktop) return;
-  const path = file ?? await desktop.chooseFile("image", folderOf(base.path));
-  if (!path) return;
-  const relative = relativeTo(folderOf(base.path), path);
-  if (relative === null) throw new Error("モデルと同じフォルダーか、その中のフォルダーにある画像を選んでください");
-  edit([{ op: "renameTexture", index, path: relative }], "テクスチャのパス");
-}
 
 /** 割り当てる .fx を選ぶ。割り当てに書くパスを返す。やめたら null */
 export async function chooseEffect(): Promise<string | null> {

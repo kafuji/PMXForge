@@ -186,6 +186,10 @@ export interface ModelSource extends TextureSource {
   /** テクスチャを探す、モデルの場所。テクスチャを写さずに別の場所へ保存したら、path と違う */
   readonly base: { path: string } | null;
   readonly missing: Set<string>;
+  /** テクスチャのファイルの中身。なければ null */
+  readonly read: (texture: string) => Promise<Uint8Array | null>;
+  /** モデルの隣に、テクスチャのファイルを加える。同じ名前のファイルは書き換えない。ファイルがまだない開き方なら、画面の中だけに持つ */
+  readonly add: (texture: string, bytes: Uint8Array<ArrayBuffer>) => Promise<void>;
   /** 隣のメタ情報ファイルを、今の中身で読む */
   readonly meta: () => Promise<MetaFile>;
   /** 隣の、MMDエフェクトの割り当てファイルを、今の中身で読む */
@@ -202,7 +206,7 @@ export interface ModelSource extends TextureSource {
 export function fileSource(path: string, mtime: string | null): ModelSource {
   const missing = new Set<string>(), base = { path };
   return {
-    path, mtime, missing, base, meta: () => readMetaFile(path), effects: () => readEffectsFile(path), besideBackedUp: new Set(), name: path.split(/[\\/]/).at(-1)!,
+    path, mtime, missing, base, read: (texture) => imageAt(base.path, texture), add: (texture, bytes) => putImage(base.path, texture, bytes), meta: () => readMetaFile(path), effects: () => readEffectsFile(path), besideBackedUp: new Set(), name: path.split(/[\\/]/).at(-1)!,
     async load(texture) {
       try {
         const res = await api(`texture?model=${encodeURIComponent(base.path)}&path=${encodeURIComponent(texture)}`);
@@ -227,6 +231,8 @@ export function convertedSource(name: string, original: ModelSource, files: read
     async meta() { return { text: null, mtime: "0" }; },
     async effects() { return { text: null, mtime: "0" }; },
     converted: { from: original.path, images, settle: (to) => { saved = to; } },
+    async read(texture) { return (saved ? null : images.get(texture)) ?? (saved ?? original).read(texture); },
+    async add(texture, bytes) { if (saved) await saved.add(texture, bytes); else images.set(texture, bytes); },
     async load(texture) {
       const own = saved ? undefined : images.get(texture), image = await (own ? decodeImage(own.slice().buffer, texture).catch(() => null) : (saved ?? original).load(texture));
       if (image) missing.delete(texture); else missing.add(texture);
@@ -234,16 +240,20 @@ export function convertedSource(name: string, original: ModelSource, files: read
     },
   };
 }
-/** 保存先にある、同じ名前の画像。なければ null */
-const imageAt = async (target: string, path: string): Promise<Uint8Array | null> => {
+/** モデルの隣にある、その名前の画像。なければ null */
+export const imageAt = async (target: string, path: string): Promise<Uint8Array | null> => {
   const res = await api(`texture?model=${encodeURIComponent(target)}&path=${encodeURIComponent(path)}`).catch(missingAsNull);
   return res && new Uint8Array(await res.arrayBuffer());
 };
+const putImage = async (target: string, path: string, body: Uint8Array<ArrayBuffer>): Promise<void> => {
+  await api(`texture?model=${encodeURIComponent(target)}&path=${encodeURIComponent(path)}`, { method: "PUT", body });
+};
+export const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 /** 保存先に、同じ名前で中身の違う画像があれば、その名前。上書きもせず、違う画像のまま使いもしないため、先に確かめる */
 export async function clashingImages(target: string, images: Converted["images"]): Promise<string[]> {
   const found = await Promise.all([...images].map(async ([path, bytes]) => {
     const there = await imageAt(target, path);
-    return !there || (there.length === bytes.length && there.every((v, i) => v === bytes[i])) ? [] : [path];
+    return !there || sameBytes(there, bytes) ? [] : [path];
   }));
   return found.flat();
 }
@@ -252,13 +262,14 @@ export async function writeImages(target: string, images: Converted["images"]): 
   let written = 0;
   for (const [path, body] of images) {
     if (await imageAt(target, path)) continue;
-    await api(`texture?model=${encodeURIComponent(target)}&path=${encodeURIComponent(path)}`, { method: "PUT", body });
+    await putImage(target, path, body);
     written++;
   }
   return written;
 }
 
-const normal = (p: string) => p.replaceAll("\\", "/").replace(/^\.\//, "").normalize("NFC").toLowerCase();
+/** 同じファイルを指すパスかを比べるための形 */
+export const normal = (p: string) => p.replaceAll("\\", "/").replace(/^\.\//, "").normalize("NFC").toLowerCase();
 
 /** フォルダーごとドロップされたファイル群。 */
 export function droppedSource(modelPath: string, files: ReadonlyMap<string, File>): ModelSource {
@@ -270,6 +281,8 @@ export function droppedSource(modelPath: string, files: ReadonlyMap<string, File
     async meta() { return { text: await byPath.get(normal(metaPath(modelPath)))?.text() ?? null, mtime: "0" }; },
     async effects() { const file = byPath.get(normal(effectsPath(modelPath))); return { text: file ? effectsToRaw(new Uint8Array(await file.arrayBuffer())) : null, mtime: "0" }; },
     name: modelPath.split("/").at(-1)!,
+    async read(texture) { const file = byPath.get(normal(base + texture)); return file ? new Uint8Array(await file.arrayBuffer()) : null; },
+    async add(texture, bytes) { byPath.set(normal(base + texture), new File([bytes], texture)); },
     async load(texture) {
       const file = byPath.get(normal(base + texture.replaceAll("\\", "/")));
       const image = file ? await decodeImage(await file.arrayBuffer(), texture) : null;
@@ -284,6 +297,15 @@ export const chooseFolder = (): Promise<Map<string, File>> => new Promise((done)
   input.type = "file";
   input.webkitdirectory = true;
   input.onchange = () => done(new Map([...input.files ?? []].map((f) => [f.webkitRelativePath || f.name, f])));
+  input.click();
+});
+/** ブラウザだけで開くときの、画像選び。やめたら null */
+export const chooseImageFile = (accept: string): Promise<File | null> => new Promise((done) => {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = accept;
+  input.onchange = () => done(input.files?.[0] ?? null);
+  input.oncancel = () => done(null);
   input.click();
 });
 export async function collectDropped(items: DataTransferItemList): Promise<Map<string, File>> {

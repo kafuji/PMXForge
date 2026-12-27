@@ -2,7 +2,7 @@ import { collectionLabels, collections } from "@pmxforge/core";
 import { useEffect, useState } from "react";
 import { command, commandForKey, keysOf, runCommand, toolCommand, withKey } from "../commands.ts";
 import {
-  attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, setPointing, stage, undo, useEditor, setBlenderOpen,
+  attempt, closeToast, getHistory, getState, openDropped, openDroppedPath, openPath, recentFiles, redo, save, setPointing, stage, toast, undo, useEditor, setBlenderOpen,
 } from "../editor.ts";
 import { readCsv } from "../csv.ts";
 import { installPlugin, usableTools } from "../plugins.ts";
@@ -10,12 +10,14 @@ import { collectDropped, desktop } from "../server.ts";
 import { isTypingKey, keyName, showKey } from "../keys.ts";
 import { installSkill } from "../skills.ts";
 import { fileLabels } from "../text.ts";
+import { isImage } from "../textures.ts";
 import { About } from "./about.tsx";
 import { Areas } from "./areas.tsx";
 import { BlenderDialog, describeBlender } from "./blender.tsx";
 import { IconButton } from "./controls.tsx";
 import { CsvDialog } from "./csv.tsx";
 import { FileDialog } from "./dialogs.tsx";
+import { draggingImages } from "./image-drop.tsx";
 import { ReferenceWindow } from "./reference.tsx";
 import { LightSheetWindow, LightWindow } from "./light.tsx";
 import { MenuBar } from "./menus.tsx";
@@ -34,15 +36,19 @@ export function App() {
   useEditor((s) => s.plugins);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useShortcuts();
-  const [dropping, setDropping] = useState(false);
+  // image: 画像を、落とせる欄か3Dビューに落とそうとしている。open: ほかのファイルを開こうとしている
+  const [dropping, setDropping] = useState<"open" | "image" | null>(null);
   return (
-    <div className="app" onDragOver={(e) => { e.preventDefault(); if (!dropping && e.dataTransfer.types.includes("Files")) setDropping(true); }}
-      onDragLeave={(e) => { if (!e.relatedTarget) setDropping(false); }} onDropCapture={() => setDropping(false)} onDrop={(e) => {
+    <div className={`app ${dropping === "image" ? "dropping-image" : ""}`} onDragOver={(e) => {
+      e.preventDefault();
+      if (e.dataTransfer.types.includes("Files")) setDropping(getState().model && (draggingImages(e.dataTransfer) || (e.target as Element).closest(".image-drop")) ? "image" : "open");
+    }} onDragLeave={(e) => { if (!e.relatedTarget) setDropping(null); }} onDropCapture={() => setDropping(null)} onDrop={(e) => {
       e.preventDefault();
       const items = e.dataTransfer.items, [file] = e.dataTransfer.files;
       if (file && /\.csv$/i.test(file.name)) { attempt(async () => readCsv(new Uint8Array(await file.arrayBuffer()))); return; }
       if (file && /\.js$/i.test(file.name)) { attempt(async () => installPlugin(file.name, await file.text())); return; }
       if (file && /\.md$/i.test(file.name) && e.dataTransfer.files.length === 1) { attempt(async () => installSkill(await file.text())); return; }
+      if (file && getState().model && isImage(file.name)) { toast("画像は、3Dビューのモデルか、材質の「テクスチャ」の欄に落としてください", "error"); return; }
       if ((e.target as Element).closest(".reference-view")) {
         if (desktop && file) { const path = desktop.pathOf(file); attempt(() => openReferenceAt(path)); } else attempt(async () => openDroppedReference(await collectDropped(items)));
         return;
@@ -67,7 +73,7 @@ export function App() {
       <LightSheetWindow />
       <About />
       <Toast />
-      {dropping && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VRM、XPS、VMD、モデルのフォルダー、CSV、プラグイン、スキル</small></p></div>}
+      {dropping === "open" && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VRM、XPS、VMD、モデルのフォルダー、CSV、プラグイン、スキル</small>{getState().model && <small>画像は、3Dビューのモデルか、テクスチャの欄へ</small>}</p></div>}
     </div>
   );
 }
