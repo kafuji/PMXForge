@@ -143,6 +143,7 @@ async function checkContent(temp: string, target: string): Promise<void> {
   const refuse = (what: string, why = "") => { throw new UserError(400, "bad-content", `${what}の内容ではないため保存しませんでした${why}`); };
   if (type === ".pmx") try { readPmx(bytes); } catch (e) { refuse("PMX", `（${(e as Error).message}）`); }
   else if (type === ".csv") { if (!/^\s*;?Pmx/.test(bytes.toString("utf8", 0, 1024))) refuse("PMX Editor の CSV"); }
+  else if (type === ".vpd") { if (!bytes.toString("latin1", 0, 64).startsWith("Vocaloid Pose Data file")) refuse("ポーズ（VPD）"); }
   else try { JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")); } catch { refuse("JSON"); }
 }
 

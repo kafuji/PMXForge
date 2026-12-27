@@ -7,7 +7,7 @@ import { clipRange, OrbitCamera } from "../src/camera.ts";
 import { decodeDds, decodeTga } from "../src/decode.ts";
 import { Extent } from "../src/extent.ts";
 import { edgeLength } from "../src/model-view.ts";
-import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
+import { applyWorldDelta, boneAxes, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
 import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
@@ -297,4 +297,17 @@ test("壊れた光の設定は読まない", () => {
   const light = newLight();
   for (const lights of [[], [{ ...light, yaw: null }], [{ ...light, color: [1, 2, 0] }], Array(5).fill(light), [null]]) assert.equal(readLighting({ ...standardLighting, lights }), null);
   assert.equal(readLighting(null), null);
+});
+
+test("ポーズのローカル軸: 書かれた軸、なければ腕は先の向き、ほかはモデル全体と同じ", () => {
+  const bone = { name: "", parent: -1, position: [0, 0, 0], flags: 0, tailBone: -1, tailOffset: null, fixedAxis: null, localAxis: null };
+  const model = { bones: [
+    { ...bone, name: "右腕", tailOffset: [-2, -2, 0] }, { ...bone, name: "頭", tailOffset: [0, 1, 0] },
+    { ...bone, name: "左腕", flags: 0x800, localAxis: { x: [0, 1, 0], z: [0, 0, -1] } }, { ...bone, name: "左腕捩", flags: 0x400, fixedAxis: [0, 0, 1] },
+  ] } as unknown as PmxModel;
+  const axis = (i: number, k: number) => { const m = boneAxes(model, i); assert.ok(Math.abs(m.determinant() - 1) < 1e-6); return new Vector3().setFromMatrixColumn(m, k).toArray(); };
+  near(axis(0, 0), [-Math.SQRT1_2, -Math.SQRT1_2, 0]); near(axis(0, 2), [0, 0, 1]);
+  near(axis(1, 0), [1, 0, 0]);
+  near(axis(2, 0), [0, 1, 0]); near(axis(2, 2), [0, 0, -1]);
+  near(axis(3, 0), [0, 0, 1]);
 });

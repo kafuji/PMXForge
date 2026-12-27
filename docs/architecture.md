@@ -126,6 +126,15 @@ class MotionPlayer { constructor(motion: VmdMotion, model: PmxModel); readonly d
 const shakes: Record<"body" | "long-hair" | "short-hair" | "bust" | "skirt" | "twirl", { label: string; help: string; seconds: number }>;
 function canShake(model: PmxModel, kind: ShakeKind): boolean; // 使うボーンがあるか
 /** 今の姿勢の上に重ねる。姿勢を書き換える前とモデルを差し替える前に lift で外す */
+// ポーズ。Pose は動かしたボーンだけを番号で持つ、変えない値。計算は pose.ts、VPDは vpd.ts
+interface Pose { readonly bones: ReadonlyMap<number, { translation: Vec3; rotation: Vec4 }>; readonly ikOff: ReadonlySet<number> }
+function applyPose(runtime: ModelRuntime, pose: Pose): void;  // モーフの強さには触らない
+function readPose(runtime: ModelRuntime): Pose;
+function holdBones(runtime: ModelRuntime, pose: Pose, indices: readonly number[]): { turn(world: Vec4): Pose; move(world: Vec3): Pose };
+function setIk(runtime: ModelRuntime, pose: Pose, iks: readonly number[], on: boolean): Pose;  // 見た目が飛ばないように値を移す。runtime の姿勢を書き換える
+function readVpd(bytes: Uint8Array): Vpd;
+function writeVpd(vpd: Vpd): Uint8Array;
+
 class Shaker { constructor(kind: ShakeKind); readonly seconds: number; apply(runtime: ModelRuntime, seconds: number): void; lift(runtime: ModelRuntime): void; }
 
 /** 画面なしの物理テスト。AIが調整結果を数値で確かめるのに使う。 */
@@ -165,6 +174,7 @@ class Viewport {
   /** 入れている間は、左ボタンで選ばずに、円形ブラシでAIに伝える所を塗る。どの印に足すかは app/src/focus.ts の paint が決める */
   onBrush: ((stroke: BrushStroke) => void) | null;
   setMarks(marks: readonly { number: number; mark: Mark }[]): void;
+  setPosing(on: boolean): void;  // ボーンの取っ手が、初期位置ではなくポーズを動かす。onGizmo の pose に、画面で見た向きの動きが入る
   setGizmo(mode: "none" | "translate" | "rotate" | "scale" | "all", space: "local" | "world"): void;
   /** G・R・S の変形を始める。できなければ理由を返す。始めたら終わるまで、キーは key に渡す */
   beginTransform(kind: "translate" | "rotate" | "scale"): string | null;
@@ -223,7 +233,7 @@ class Viewport {
 | API | 内容 |
 | --- | --- |
 | `GET /api/file?path=絶対パス` | ファイルの中身 |
-| `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.csv）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
+| `PUT /api/file?path=絶対パス` | 保存（.pmx、.pmx.rvr.json、.csv、.vpd）。一時ファイルに書き、読み直して確かめてから置き換える。上書き前の内容は `<名前>.bak` に1世代残す（`&backup=0` なら残さない）。`x-expected-mtime` が違えば409 |
 | `GET /api/texture?model=絶対パス&path=PMX内のパス` | 大文字小文字と区切り文字の違いを吸収して返す |
 | `PUT /api/texture?model=絶対パス&path=PMX内のパス` | 変換で取り出した画像を、同じ配置で書く。書き換えない・外に書かないのは `copy-textures` と同じ |
 | `POST /api/copy-textures` | `{ from, to, textures }`（保存前と後のモデルの場所、PMX内のパス）→ `{ copied, existing, missing, failed }`。同じ配置で写す。あるファイルは書き換えず、モデルのフォルダーの外には書かない |
@@ -294,6 +304,14 @@ class Viewport {
 2. 道具は、写しを書き換えて説明を残すだけ。画面、試し表示、履歴、AIへの公開は、道具の説明（`ToolInfo`）から作る。標準の道具だけの特別な画面は作らない。
 3. 標準の道具はその場で動かし、加えたプラグインは必ずAIのスクリプトと同じ囲いで動かす。結果はどちらも `replaceWith` で1つのコマンドになる。CLI には囲いがないので、加えたプラグインを断る。
 4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えだけ。
+
+### ポーズ
+
+1. ポーズは画面だけの状態で、`PmxModel` にも保存の対象にも入れない。`EditorState.pose` が今のポーズ、`posing` がポーズを付けている最中か。最中でなくても、ポーズは当たったままにする。
+2. 当てるのは `Stage` だけ。モーションを当てているあいだはモーションが、外しているあいだはポーズが姿勢を決める。両方は重ねない。「揺らす」と物理は、どちらの上にも重なる。
+3. ポーズの変更は `changePose`（1回で決まるもの）か、`dragPose` と `endPose`（続けて変えるもの）を通す。`undoScope` に関わらず履歴に入れる。入れないと、ポーズを戻すつもりの操作で、モデルの編集が戻ってしまう。
+4. ボーンの番号は、編集しているモデルのもの。編集で番号がずれたら `followPose` で付け替える。変更案や道具の結果を見せているあいだは、そのモデルの番号に直して `Stage` に渡す。
+5. 取っ手がポーズ用になるのは、ボーンの一覧を見ているあいだだけ。ほかの対象では、曲げた形のままふだんの編集ができる。
 
 ### お手本モデル
 
