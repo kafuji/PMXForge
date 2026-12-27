@@ -1,12 +1,10 @@
 /** 表示・姿勢・物理・モーションをまとめて動かす。React からは独立している。 */
 import type { PmxModel } from "@pmxforge/core";
-import { loadPhysicsEngine, ModelRuntime, MotionPlayer, readVmd, runPhysicsTest } from "@pmxforge/runtime";
-import type { PhysicsEngine, PhysicsReport, PhysicsSettings, PhysicsTestOptions, PhysicsWorld, VmdMotion } from "@pmxforge/runtime";
+import { loadPhysicsEngine, ModelRuntime, MotionPlayer, readVmd, runPhysicsTest, Shaker } from "@pmxforge/runtime";
+import type { PhysicsEngine, PhysicsReport, PhysicsSettings, PhysicsTestOptions, PhysicsWorld, ShakeKind, VmdMotion } from "@pmxforge/runtime";
 import { Viewport } from "@pmxforge/render";
 import type { TextureSource } from "@pmxforge/render";
 import wasmUrl from "ammojs-typed/ammo.wasm.wasm?url";
-
-const shakeSeconds = 2.4;
 
 export class Stage {
   readonly viewport: Viewport;
@@ -27,7 +25,9 @@ export class Stage {
   private resume = false;
   /** 利用者が決めたモーフの強さ（名前ごと）。モーションが動かした分は含まない */
   private readonly weights = new Map<string, number>();
-  private shaking = 0;
+  /** 揺らしている間の動きと、始めてからの秒数 */
+  private shaker: Shaker | null = null;
+  private shakeTime = 0;
   private wanted = false;
 
   constructor(container: HTMLElement) {
@@ -41,7 +41,7 @@ export class Stage {
   async load(model: PmxModel, textures: TextureSource): Promise<void> {
     this.disposeWorld();
     this.runtime = new ModelRuntime(model);
-    this.shaking = 0;
+    this.shaker = null;
     this.time = 0;
     this.playing = this.resume = false;
     this.weights.clear();
@@ -62,6 +62,8 @@ export class Stage {
   show(model: PmxModel): void {
     const before = this.runtime?.model;
     if (!this.runtime || !before || before === model) return;
+    // ボーンの番号が変わることがあるので、次のフレームで重ね直す
+    this.shaker?.lift(this.runtime);
     this.runtime.updateModel(model);
     this.viewport.modelChanged(before, model);
     this.viewport.invalidate();
@@ -80,7 +82,6 @@ export class Stage {
     this.wanted = on;
     if (!on) {
       this.disposeWorld();
-      this.shaking = 0;
       this.restPose();
       return;
     }
@@ -97,13 +98,20 @@ export class Stage {
     this.viewport.invalidate();
   }
   resetPhysics(): void {
+    if (this.shaker) { this.stopShake(); this.runtime?.evaluate(0); }
     this.world?.reset();
     this.viewport.invalidate();
   }
-  /** 体を左右上下に揺らして、髪や服の動きを確かめる。 */
-  shake(): void {
-    this.shaking = shakeSeconds;
+  /** 体を動かして、髪や服の動きを確かめる。モーションを当てていれば、その上に重ねる。 */
+  shake(kind: ShakeKind): void {
+    this.stopShake();
+    this.shaker = new Shaker(kind);
+    this.shakeTime = 0;
     this.viewport.invalidate();
+  }
+  private stopShake(): void {
+    if (this.runtime) this.shaker?.lift(this.runtime);
+    this.shaker = null;
   }
   async test(model: PmxModel, options: PhysicsTestOptions): Promise<PhysicsReport> {
     return runPhysicsTest(await this.loadEngine(), model, { physics: this.settings, ...options });
@@ -143,6 +151,7 @@ export class Stage {
     if (on) this.play(this.resume);
   }
   seek(seconds: number): void {
+    this.stopShake();
     this.time = seconds;
     this.motionOn = true;
     this.world?.reset();
@@ -171,6 +180,7 @@ export class Stage {
 
   private restPose(): void {
     if (!this.runtime) return;
+    this.stopShake();
     this.runtime.resetPose();
     this.runtime.model.morphs.forEach(({ name }, i) => { this.runtime!.morphWeights[i] = this.weights.get(name) ?? 0; });
     this.pose();
@@ -193,16 +203,14 @@ export class Stage {
       }
       this.onTime?.();
     }
+    this.shaker?.lift(runtime);
     if (this.playing) this.player?.apply(runtime, this.time);
-    if (this.shaking > 0) {
-      this.shaking = Math.max(0, this.shaking - dt);
-      const t = shakeSeconds - this.shaking, fade = Math.min(1, this.shaking / 0.4, t / 0.2);
-      const x = Math.sin(t * Math.PI * 2 * 1.4) * 2.5 * fade, y = Math.sin(t * Math.PI * 2 * 2.1) * 0.8 * fade;
-      runtime.model.bones.forEach((b, i) => {
-        if (b.parent < 0) { runtime.poseTranslations[i * 3] = x; runtime.poseTranslations[i * 3 + 1] = y; }
-      });
+    const moving = this.world !== null || this.playing || this.shaker !== null;
+    if (this.shaker) {
+      this.shakeTime += dt;
+      this.shaker.apply(runtime, this.shakeTime);
+      if (this.shakeTime >= this.shaker.seconds) this.shaker = null;
     }
-    const moving = this.world !== null || this.playing || this.shaking > 0;
     if (moving) runtime.evaluate(this.world ? dt : 0);
     return moving;
   }

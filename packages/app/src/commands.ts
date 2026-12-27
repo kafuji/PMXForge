@@ -2,9 +2,10 @@
 import { builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemName, jointsBetween, mirrorToOpposite, repository } from "@pmxforge/core";
 import type { Collection, Command as Edit } from "@pmxforge/core";
 import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKind, ViewName } from "@pmxforge/render";
+import { shakeKinds, shakes } from "@pmxforge/runtime";
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setBlenderOpen, setCsvDialog, setDialog, setGizmo,
-  setHidden, setMirror, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
+  setHidden, setMirror, setShakeKind, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
   compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
@@ -231,6 +232,9 @@ export const commands: readonly Command[] = [
     if (motion) setPlaying(!playing); else setPhysics(!physics);
   } },
   { id: "physics.shake", label: "体を揺らして確かめる", icon: "shake", keys: ["shift+ "], enabled: has, run: shake },
+  ...shakeKinds.map((kind): Command => ({
+    id: `shake.${kind}`, label: `揺らす: ${shakes[kind].label}`, icon: "shake", enabled: has, checked: () => getState().shakeKind === kind, run: () => { setShakeKind(kind); shake(); },
+  })),
   { id: "physics.reset", label: "物理を初期位置に戻す", icon: "reset", enabled: () => getState().physics, run: resetPhysics },
   { id: "physics.test", label: "物理テストをする", icon: "check", enabled: has, run: () => { showPage("check"); setTimeout(() => attempt(testPhysics), 30); } },
   { id: "physics.settings", label: "物理の計算のしかた", icon: "properties", run: () => setPreferences("physics") },
@@ -334,7 +338,7 @@ type Pie = { readonly title: string; readonly items: Partial<Record<Slot, PieIte
 const at = (id: string, label: string): PieItem => ({ id, label });
 
 export function pieMenu(name: PieName): Pie {
-  const { tab: now, selection, view: shown, physics, motion, motionOn, playing, gizmoSpace, mirror, shading: face, shadingModel: formula } = getState();
+  const { tab: now, selection, view: shown, physics, motion, motionOn, playing, gizmoSpace, mirror, shading: face, shadingModel: formula, shakeKind } = getState();
   switch (name) {
     case "view": return { title: "ビュー", items: {
       8: at("view.top", "トップ（上）"), 2: at("view.bottom", "ボトム（下）"), 4: at("view.left", "レフト（左）"), 6: at("view.right", "ライト（右）"),
@@ -358,7 +362,7 @@ export function pieMenu(name: PieName): Pie {
       7: at("tool.none", "選択だけ"), 9: at("select.box", "範囲選択"), 1: at("tool.mirror", mirror ? "ミラー編集をやめる" : "ミラー編集"), 3: at("tool.space", gizmoSpace === "local" ? "グローバル軸にする" : "ローカル軸にする"),
     } };
     case "physics": return { title: "物理とモーション", items: {
-      8: at("physics.toggle", physics ? "物理を止める" : "物理を動かす"), 4: at("physics.shake", "揺らす"), 6: at("physics.reset", "初期位置に戻す"), 2: at("physics.test", "物理テスト"),
+      8: at("physics.toggle", physics ? "物理を止める" : "物理を動かす"), 4: at("physics.shake", `揺らす（${shakes[shakeKind].label}）`), 6: at("physics.reset", "初期位置に戻す"), 2: at("physics.test", "物理テスト"),
       7: at("motion.open", "モーションを開く"), ...(motion ? { 9: at("physics.play", playing ? "モーションを一時停止" : "モーションを再生"), 3: at("motion.clear", "モーションを閉じる"), 1: at("motion.toggle", motionOn ? "レストポーズに戻す" : "モーションを当てる") } : {}),
     } };
     case "action": {

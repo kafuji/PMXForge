@@ -28,4 +28,5 @@ export type { Param, ParamValue, ParamValues, Plugin, PluginInfo, Tool, ToolCont
 export { setWeights, splitWeight, weightsOf } from "./weights.ts";
 export { canConvert, convertModel, convertedName } from "./convert/index.ts";
 export type { Converted } from "./convert/index.ts";
+export { boneMap, isUnder } from "./builtin/skeleton.ts";
 export { builtinPlugin, jointsBetween, physicsForBones, tailOf } from "./builtin/index.ts";
