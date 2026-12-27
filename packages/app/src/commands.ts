@@ -11,6 +11,7 @@ import {
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
 import { copyItems, importCsv, paste } from "./csv.ts";
+import { facesOf, openSheet } from "./shots.ts";
 import { bake, chosenBones, clearChosen, flip, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
 import type { Keymap } from "./keymap.ts";
 import { isEditorShown } from "./layout.ts";
@@ -253,6 +254,8 @@ export const commands: readonly Command[] = [
   { id: "pose.bake", label: "ポーズ: 今の形をモデルに反映", icon: "check", enabled: posed, run: () => attempt(bake) },
   { id: "pose.reset", label: "ポーズ: すべて戻す", icon: "reset", enabled: posed, run: resetPose },
   { id: "pose.flip", label: "ポーズ: 左右を入れ替える", icon: "mirror", enabled: posed, run: flip },
+  { id: "pose.sheet", label: "ポーズ: 定番のポーズを並べて見る…", icon: "camera", enabled: has, run: () => attempt(() => openSheet("poses")) },
+  { id: "morph.sheet", label: "表情を並べて見る…", icon: "camera", enabled: () => { const { model } = getState(); return model !== null && facesOf(model) > 0; }, run: () => attempt(() => openSheet("faces")) },
   { id: "pose.fromMotion", label: "ポーズ: モーションの今のコマを使う", icon: "music", enabled: () => getState().motion !== null && getState().motionOn, run: () => attempt(takeMotionPose) },
   { id: "pose.open", label: "ポーズ（VPD）を開く…", icon: "open", enabled: has, run: () => attempt(openPose) },
   { id: "pose.save", label: "ポーズ（VPD）を保存…", icon: "save", enabled: posed, run: () => attempt(savePose) },

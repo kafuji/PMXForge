@@ -23,6 +23,7 @@ import { besideOf, effectPathFrom, fileName, folderOf, requestToFix } from "./te
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
+import { shootRequest, tile } from "./shots.ts";
 import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
@@ -128,7 +129,7 @@ export interface EditorState {
   /** 調整する灯り。0 から */
   readonly lightIndex: number;
   readonly lightSpin: boolean;
-  readonly lightSheet: LightSheet | null;
+  readonly sheet: Sheet | null;
   readonly gizmo: GizmoMode;
   readonly gizmoSpace: GizmoSpace;
   /** ミラー編集。名前で左右の組になるものへ、同じ編集を反転して加える */
@@ -223,8 +224,18 @@ export interface EditorState {
   readonly clip: ClipRange | null;
 }
 
-/** 今の視点のまま、すべての光で描いた画像 */
-export interface LightSheet { readonly shots: readonly (LightPreset & { readonly url: string })[]; readonly image: Blob; readonly shadingModel: ShadingModel }
+/** 何通りかの姿を撮って並べた画像。押すと、それを3Dビューに当てる */
+export interface Sheet {
+  readonly kind: "lights" | "poses" | "faces";
+  readonly title: string;
+  readonly note: string;
+  /** 撮り直すボタンの名前 */
+  readonly again: string;
+  readonly shots: readonly { readonly name: string; readonly url: string; readonly choose: () => void }[];
+  readonly image: Blob;
+  readonly chosen: string | null;
+  readonly retake: () => Promise<void>;
+}
 /** 知らせに付けるボタン */
 export interface ToastAction { readonly label: string; readonly run: () => void }
 export type PreferencesTab = "display" | "view" | "edit" | "physics" | "keys" | "plugins" | "skills";
@@ -245,7 +256,7 @@ let state: EditorState = {
   model: null, source: null, dirty: false, revision: 0, steps: 0, undoScope: stored<UndoScope>("undo-scope", "edits", oneOf<UndoScope>("edits", "hide", "select")), tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
   shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
-  shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
+  shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, sheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {}, pose: restPose, posing: false,
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, skillDraft: null, tool: null, trial: null,
@@ -1322,40 +1333,38 @@ type SheetView = { readonly width: number; readonly height: number; readonly vie
 /** すべての光で描き、名前を付けて1枚に並べる。MMD では1灯しか効かないので、複数の灯りの光は除く */
 async function shootLights({ width, height, view, shadingModel = state.shadingModel, shadows }: SheetView): Promise<{ shots: { light: LightPreset; blob: Blob }[]; image: Blob }> {
   const lights = allLights().filter((x) => shadingModel === "revivr" || x.lighting.lights.length === 1), scale = 440 / Math.max(width, height);
-  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale)), caption = 30;
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
   // 描くのは、続けて一度に済ませる。物理やモーションが動いていても、すべて同じ姿勢になる
   const blobs = await Promise.all(lights.map(({ lighting }) => stage.viewport.screenshot({ width: w, height: h, view, shadingModel, shadows, lighting })));
-  const columns = Math.ceil(Math.sqrt(lights.length * h / w)), rows = Math.ceil(lights.length / columns), fit = Math.min(1, 2000 / Math.max(columns * w, rows * (h + caption)));
-  const canvas = new OffscreenCanvas(Math.round(columns * w * fit), Math.round(rows * (h + caption) * fit)), context = canvas.getContext("2d")!;
-  context.fillStyle = "#1c1c1e";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.scale(fit, fit);
-  context.font = "600 17px system-ui, sans-serif";
-  context.textBaseline = "middle";
-  context.fillStyle = "#fff";
-  for (const [i, blob] of blobs.entries()) {
-    const x = i % columns * w, y = Math.floor(i / columns) * (h + caption), bitmap = await createImageBitmap(blob);
-    context.drawImage(bitmap, x, y + caption);
-    bitmap.close();
-    context.fillText(lights[i].name, x + 10, y + caption / 2, w - 20);
-  }
-  return { shots: lights.map((light, i) => ({ light, blob: blobs[i] })), image: await canvas.convertToBlob({ type: "image/png" }) };
+  return { shots: lights.map((light, i) => ({ light, blob: blobs[i] })), image: await tile(lights.map((x) => x.name), blobs, w, h) };
 }
 /** 今の視点のまま、すべての光での見え方を並べて見せる */
 export async function compareLights(): Promise<void> {
   const { source, shadingModel } = state, { clientWidth: width, clientHeight: height } = stage.viewport.canvas;
   const { shots, image } = await shootLights({ width, height, shadingModel });
   if (state.source !== source) return;
-  closeLightSheet();
-  set({ lightSheet: { shots: shots.map(({ light, blob }) => ({ ...light, url: URL.createObjectURL(blob) })), image, shadingModel } });
+  showSheet({
+    kind: "lights", title: `光の比較（${shadingModel === "mmd" ? "MMD" : "RevivR"}）`, again: "今の視点で撮り直す", image, retake: compareLights,
+    note: `画像を押すと、その光を3Dビューに当てます。${shadingModel === "mmd" ? "複数の灯りの光は、RevivR の表示でだけ比べられます。" : ""}`,
+    shots: shots.map(({ light, blob }) => ({ name: light.name, blob, choose: () => setLighting(light.lighting, light.name) })),
+  });
 }
-export function closeLightSheet(): void {
-  for (const { url } of state.lightSheet?.shots ?? []) URL.revokeObjectURL(url);
-  set({ lightSheet: null });
+export function showSheet({ shots, ...sheet }: Omit<Sheet, "shots" | "chosen"> & { readonly shots: readonly (Omit<Sheet["shots"][number], "url"> & { readonly blob: Blob })[] }): void {
+  closeSheet();
+  set({ sheet: { ...sheet, chosen: null, shots: shots.map(({ blob, ...shot }) => ({ ...shot, url: URL.createObjectURL(blob) })) } });
 }
-export const saveLightSheet = (): void => download(`${state.source?.name.replace(/\.pmx$/i, "") ?? "model"}-光の比較.png`, state.lightSheet!.image);
-export function attachLightSheet(): void {
-  addShot(state.lightSheet!.image);
+export function chooseShot(name: string): void {
+  const { sheet } = state;
+  sheet?.shots.find((x) => x.name === name)?.choose();
+  if (sheet && state.sheet === sheet) set({ sheet: { ...sheet, chosen: name } });
+}
+export function closeSheet(): void {
+  for (const { url } of state.sheet?.shots ?? []) URL.revokeObjectURL(url);
+  set({ sheet: null });
+}
+export const saveSheet = (): void => download(`${state.source?.name.replace(/\.pmx$/i, "") ?? "model"}-${state.sheet!.kind === "lights" ? "光の比較" : state.sheet!.title}.png`, state.sheet!.image);
+export function attachSheet(): void {
+  addShot(state.sheet!.image);
   showEditor("ai");
 }
 
@@ -1899,10 +1908,17 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "screenshot": {
       needModel();
       if (p.lighting === "all" && p.of !== undefined && p.of !== "model") throw new Error("すべての光を並べられるのは、of が model のときだけです");
+      if (p.lighting === "all" && (p.shots || p.sheet || p.focus)) throw new Error("すべての光を並べるときは、shots、sheet、focus を使えません");
       if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows })).image);
+      if ((p.shots || p.sheet || p.focus) && p.of !== undefined && p.of !== "model") throw new Error("shots、sheet、focus が使えるのは、of が model のときだけです");
+      if (p.settle && !p.shots && !p.sheet) throw new Error("settle は、shots か sheet と一緒に使ってください");
       const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
       if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
       const options = { width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting };
+      if (p.shots || p.sheet || p.focus) {
+        const { image, note } = await shootRequest(p.shots, p.sheet, { ...options, focus: p.focus, settle: p.settle });
+        return { ...await toBase64(image), note };
+      }
       if (p.of === undefined || p.of === "model") return toBase64(await stage.viewport.screenshot(options));
       needReference();
       return toBase64(p.of === "reference" ? await needBeside().screenshot(options) : await shootWithReference(stage.viewport, needBeside(), options));

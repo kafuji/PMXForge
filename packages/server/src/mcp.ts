@@ -9,7 +9,7 @@ import type { DiffEntry, Issue } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
 import { checkReadable } from "./files.ts";
 import { openEditor, waitForEditor } from "./launch.ts";
-import { compactReport, shakeHelp, shakeNames } from "./physics.ts";
+import { compactReport, poseHelp, poseNames, shakeHelp, shakeNames } from "./physics.ts";
 import { callEditor, env } from "./session.ts";
 import { draftText, usableSkills } from "./skills.ts";
 
@@ -20,7 +20,7 @@ const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見�
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
 3. 変更する。標準ボーンの点検、準標準ボーンの追加、揺れもの（髪やスカートの剛体とジョイント）、モーフの左右分割、表示枠の整理のような決まった作業は、まず list_tools で道具を探し、run_tool で使う。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
 4. get_state に reference があれば、人間が参考用のお手本モデルを横に開いている。「お手本に近づけて」と言われたら、query_items の of: "reference" で値を、compare_reference で腕の角度と骨の長さの差を読み、編集中のモデルだけを変える。同じ種類の値を写すだけなら、道具 standard/copy-materials、copy-bodies、copy-joints を使う。体つきも名前も違うことが多いので、位置は写さず、剛体の大きさは長さの比に合わせて考える。
-5. 見た目の変更は screenshot、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
+5. 見た目の変更は screenshot（ウェイトなら sheet: "poses"、モーフなら sheet: "faces"）、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
 6. reply_to_user で、何をどう変えたかを短く伝える。
 
 変換後の後始末、揺れの診断、配布前の点検のような、よくある仕事をまとめて頼まれたら、list_skills で手順書（スキル）を探し、合うものがあれば read_skill で読んで従う。依頼の文に手順書が入っていれば、それに従う。うまくいった仕事をスキルにするよう頼まれたら、draft_skill で下書きを渡す。頼まれていないのに作らない。
@@ -241,8 +241,21 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   });
 
   server.registerTool("screenshot", {
-    description: "現在のモデルの表示を画像で返す。見た目の変更を確かめるのに使う。view を省くと人間が見ている向き、shadingModel、lighting、shadows を省くと人間が見ている式、光、影で描く。材質タイプ・発光・合成は revivr でだけ見た目に出る。",
+    description: "現在のモデルの表示を画像で返す。見た目の変更を確かめるのに使う。view を省くと人間が見ている向き、shadingModel、lighting、shadows を省くと人間が見ている式、光、影で描く。材質タイプ・発光・合成は revivr でだけ見た目に出る。shots か sheet で、人間の画面を変えずに、曲げた姿や表情で撮れる。ウェイト、モーフ、服の形を直したら、これで動かしたときの形を確かめる。",
     inputSchema: {
+      sheet: z.enum(["poses", "faces"]).optional().describe("まとめて並べた1枚。poses は定番のポーズ、faces はすべての表情（頭のアップ）。まずこれで全体を見て、気になる所を shots と focus で大きく撮る"),
+      shots: z.array(z.object({
+        label: z.string().optional().describe("画像に添える名前"),
+        preset: z.enum(["rest", ...poseNames]).optional().describe(`定番のポーズ。${poseNames.map((name) => `${name}: ${poseHelp[name]}`).join("、")}。rest は初期の姿勢。bones を書くと、その上に重ねる`),
+        bones: z.array(z.object({
+          name: z.string().describe("ボーンの名前（正確に）"),
+          rotate: z.array(z.number()).length(3).optional().describe("X・Y・Z の回転。ここだけは度。軸はモデル全体の向きで、+X は頭と胴なら後ろへ反り、足なら前へ上がる（ひざは -X で曲がる）。+Y は頭と胴ならモデルの右を向き、左腕なら前へ、右腕なら後ろへ動く。+Z は左腕なら上がり、右腕なら下がる"),
+          move: z.array(z.number()).length(3).optional().describe("移動（PMXの単位）。IK で動く足は、足ＩＫ をこれで動かす"),
+        })).optional().describe("曲げるボーン。足やひざを直接回すと、その IK は自動で切れる"),
+        morphs: z.array(z.object({ name: z.string(), weight: z.number().default(1) })).optional().describe("出す表情。書くと、ここにないモーフは0になる"),
+      })).min(1).max(36).optional().describe("撮りたい姿。1つならその1枚、2つ以上なら、同じ大きさで並べて名前を付けた1枚を返す。ポーズを省くと人間が見ている姿勢、morphs を省くと人間が見ている表情"),
+      focus: z.array(z.string()).optional().describe("大きく写すボーンの名前。そのボーンが動かす部分（揺れものは除く）が収まる。例: 頭、左手首、左腕、左ひざ"),
+      settle: z.number().min(0).max(5).optional().describe("撮る前に、髪や服の物理を動かして落ち着かせる秒数。省くと、揺れものは体と一緒に曲がるだけ。スカートや髪と体の重なりを見るときは 1.5 くらい"),
       of: z.enum(["model", "reference", "both"]).optional().describe("reference はお手本モデル、both は左に編集中のモデル、右にお手本モデルを並べた1枚。省くと編集中のモデル"),
       view: z.enum(["front", "back", "left", "right", "top", "bottom", "three-quarter"]).optional(),
       width: z.number().int().min(64).max(2048).default(768), height: z.number().int().min(64).max(2048).default(768),
@@ -253,7 +266,7 @@ export function createMcpServer({ panel = false } = {}): McpServer {
     annotations: { readOnlyHint: true },
   }, async (args, extra) => {
     const r = await callEditor("screenshot", args, extra.signal);
-    return { content: [{ type: "image", data: String(r.base64).replace(/^data:[^,]*,/, ""), mimeType: r.mimeType }] };
+    return { content: [{ type: "image", data: String(r.base64).replace(/^data:[^,]*,/, ""), mimeType: r.mimeType }, ...(r.note ? text(r.note).content : [])] };
   });
 
   server.registerTool("test_physics", {

@@ -19,7 +19,7 @@ import { sceneTheme } from "./theme.ts";
 import type { Rgb, ThemeName } from "./theme.ts";
 import type { Projector } from "./transform.ts";
 import type {
-  BrushStroke, ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Look, Mark, MarkItems, Overlay, PickResult, PickTarget, RuntimeView, ScreenshotOptions, Shading, ShadingModel, TextureSource, TransformKind,
+  BrushStroke, ClipRange, DepthInfo, GizmoChange, GizmoMode, GizmoSpace, GizmoTarget, Look, Mark, MarkItems, Overlay, PickResult, PickTarget, Region, RuntimeView, ScreenshotOptions, Shading, ShadingModel, TextureSource, TransformKind,
   ViewAxes, ViewName, ViewState,
 } from "./types.ts";
 
@@ -648,7 +648,7 @@ export class Viewport {
     const height = clamp(options.height, this.height);
     const view = options.view ?? null;
     if (view !== null && !isViewName(view)) throw new Error(`不明な視点: ${view}`);
-    const camera = this.orbit.snapshot(width / height, view, view ? (options.paired ? this.pairBounds() : this.modelBounds()) : new THREE.Box3());
+    const camera = this.orbit.snapshot(width / height, view, view ? (options.frame ? toThree(new THREE.Box3(new THREE.Vector3(...options.frame.min), new THREE.Vector3(...options.frame.max))) : options.paired ? this.pairBounds() : this.modelBounds()) : new THREE.Box3());
     const transparent = options.background === "transparent";
     const overlays = options.overlays ?? false;
 
@@ -895,6 +895,11 @@ export class Viewport {
     return { data };
   }
 
+  /** 今の姿勢での、見えている面の範囲（PMX座標）。bones を渡せば、おもにそのボーンに付いた頂点だけ。なければ null */
+  extentOf(bones: ReadonlySet<number> | null): Region | null {
+    const box = this.model.bounds(null, new THREE.Box3(), bones);
+    return box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() };
+  }
   private modelBounds(): THREE.Box3 {
     return toThree(this.model.bounds(null, new THREE.Box3()));
   }

@@ -106,11 +106,16 @@ export interface GizmoChange {
   pose?: { readonly rotation?: Vec4; readonly translation?: Vec3; /** ボーンごとのローカル軸に掛ける倍率 */ readonly scale?: Vec3 };
 }
 
+/** 箱の形の範囲（PMX座標） */
+export interface Region { readonly min: Vec3; readonly max: Vec3 }
+
 export interface ScreenshotOptions {
   width?: number;
   height?: number;
   /** ViewName のどれか。省略時は今のカメラ */
   view?: string;
+  /** view を決めたとき、モデル全体の代わりに収める範囲（PMX座標） */
+  frame?: Region;
   /** view を決めたとき、隣のモデルと同じ範囲を収め、大きさをそろえて撮る */
   paired?: boolean;
   /** 補助表示と確認用の見え方を、画面のとおりに入れる。省略時は本来の材質だけ */

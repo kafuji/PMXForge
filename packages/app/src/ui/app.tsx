@@ -19,7 +19,8 @@ import { CsvDialog } from "./csv.tsx";
 import { FileDialog } from "./dialogs.tsx";
 import { draggingImages } from "./image-drop.tsx";
 import { ReferenceWindow } from "./reference.tsx";
-import { LightSheetWindow, LightWindow } from "./light.tsx";
+import { LightWindow } from "./light.tsx";
+import { SheetWindow } from "./sheet.tsx";
 import { MenuBar } from "./menus.tsx";
 import { PoseWindow } from "./pose.tsx";
 import type { MenuItem } from "./menus.tsx";
@@ -72,7 +73,7 @@ export function App() {
       <LightWindow />
       <PoseWindow />
       <ReferenceWindow />
-      <LightSheetWindow />
+      <SheetWindow />
       <About />
       <Toast />
       {dropping === "open" && <div className="drop-overlay"><p>ここに落として開く<small>PMX、VRM、XPS、VMD、VPD、モデルのフォルダー、CSV、プラグイン、スキル</small>{getState().model && <small>画像は、3Dビューのモデルか、テクスチャの欄へ</small>}</p></div>}
