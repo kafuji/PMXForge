@@ -2,9 +2,9 @@
 import { BoneFlag, followItems, sidePairs } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
 import type { GizmoChange } from "@pmxforge/render";
-import { blockingIks, clearBones, flipPose, holdBones, ikGroup, isRest, mirrorBone, poseFromVpd, readPose, readVpd, restBone, restPose, setIk, vpdFromPose, withBones, writeVpd } from "@pmxforge/runtime";
-import type { BonePose, Pose } from "@pmxforge/runtime";
-import { cancelPose, changePose, describeSelection, download, dragPose, endPose, getState, mirroredItems, needModel, setDialog, setMorphWeight, stage, toast } from "./editor.ts";
+import { bakePose, blockingIks, clearBones, flipPose, holdBones, ikGroup, isRest, keepScales, mirrorBone, poseFromVpd, readPose, readVpd, restBone, restPose, setIk, vpdFromPose, withBones, writeVpd } from "@pmxforge/runtime";
+import type { BonePose, Pose, PosePart } from "@pmxforge/runtime";
+import { applyPosed, cancelPose, changePose, describeSelection, download, dragPose, endPose, getState, mirroredItems, needModel, setDialog, setMorphWeight, stage, toast, undo } from "./editor.ts";
 import { desktop, serverAvailable, writeFile } from "./server.ts";
 
 /** 追加や並べ替えで番号がずれても、同じボーンのポーズのままにする */
@@ -34,7 +34,7 @@ export function onPoseGizmo({ phase, indices, pose: by }: GizmoChange): void {
   const model = getState().model!;
   if (phase === "start") { endPose(); held = stage.study((runtime) => holdBones(runtime, getState().pose, indices)); return; }
   if (phase === "cancel") cancelPose();
-  else if (held) dragPose(mirrored(model, by!.rotation ? held.turn(by!.rotation) : held.move(by!.translation!)), labelFor("ポーズ"));
+  else if (held) dragPose(mirrored(model, by!.rotation ? held.turn(by!.rotation) : by!.scale ? held.scale(by!.scale) : held.move(by!.translation!)), labelFor(by!.scale ? "大きさ" : "ポーズ"));
   if (phase === "end") endPose();
   if (phase !== "move") held = null;
 }
@@ -44,14 +44,14 @@ export function setChosen(change: Partial<BonePose>, live: boolean): void {
   dragPose(mirrored(model!, withBones(pose, chosenBones().map((i) => [i, { ...pose.bones.get(i) ?? restBone, ...change }]))), labelFor("ポーズ"));
   if (!live) endPose();
 }
-export function clearChosen(part: "translation" | "rotation" | "both"): void {
+export function clearChosen(part: PosePart): void {
   const { model, pose } = getState();
-  changePose(mirrored(model!, clearBones(pose, chosenBones(), part)), labelFor(part === "both" ? "ポーズを戻す" : part === "rotation" ? "回転を戻す" : "移動を戻す"));
+  changePose(mirrored(model!, clearBones(pose, chosenBones(), part)), labelFor({ rotation: "回転を戻す", translation: "移動を戻す", scale: "大きさを戻す" }[part]));
 }
 export const resetPose = (): void => changePose(restPose, "すべてのポーズを戻す");
 export const flip = (): void => changePose(flipPose(needModel(), getState().pose), "ポーズの左右を入れ替え");
 /** モーションの、今のコマの姿勢 */
-export const takeMotionPose = (): void => { changePose(stage.study(readPose), "モーションの姿勢をポーズにする"); toast("今のコマの姿勢を、ポーズにしました"); };
+export const takeMotionPose = (): void => { changePose(keepScales(getState().pose, stage.study(readPose)), "モーションの姿勢をポーズにする"); toast("今のコマの姿勢を、ポーズにしました"); };
 
 export const ikBones = ({ bones }: PmxModel): number[] => bones.flatMap((b, i) => (b.ik && bones[b.ik.target] ? [i] : []));
 export function switchIk(iks: readonly number[], on: boolean): void {
@@ -66,13 +66,22 @@ export function obstacles(model: PmxModel, pose: Pose, indices: readonly number[
   return { iks: [...new Set(indices.flatMap((i) => (model.bones[i].flags & BoneFlag.Ik ? [] : blockingIks(model, pose, i))))], physics: indices.filter((i) => driven.has(i)) };
 }
 
+/** 今見えている形を、モデルの初期の形にする */
+export function bake(): void {
+  const { pose, morphWeights } = getState(), model = needModel(), next = bakePose(model, pose), label = "今の形をモデルに反映";
+  if (next === model) { toast("ポーズで形が変わっていないため、モデルはそのままです"); return; }
+  applyPosed(next, label);
+  const faces = Object.values(morphWeights).some((w) => w !== 0);
+  toast(`今の形をモデルに反映しました${faces ? "\n表情は反映していません" : ""}`, "info", { label: "元に戻す", run: undo });
+}
+
 // ---- VPD ----
 
 export function loadPose(bytes: Uint8Array, name: string): void {
   const model = needModel(), vpd = readVpd(bytes), { pose, morphs, missing } = poseFromVpd(model, vpd);
   if (missing.length === vpd.bones.length + vpd.morphs.length) throw new Error(`「${name}」の中に、このモデルのボーンがありません`);
   setDialog(null);
-  changePose(pose, `ポーズ「${name}」を開く`);
+  changePose(keepScales(getState().pose, pose), `ポーズ「${name}」を開く`);
   for (const [i, weight] of morphs) setMorphWeight(i, model.morphs[i].name, weight);
   toast(`ポーズ「${name}」を付けました${missing.length > 0 ? `\nこのモデルにないもの: ${missing.slice(0, 8).join("、")}${missing.length > 8 ? ` ほか${missing.length - 8}個` : ""}` : ""}`);
 }
@@ -93,5 +102,6 @@ export async function savePose(): Promise<void> {
     if (!path) return;
     await writeFile(path, bytes, null, false);
   } else download(name.split(/[\\/]/).at(-1)!, bytes);
-  toast(`ポーズを保存しました${lost.length > 0 ? `\nVPDで使えない文字があり、入れられなかったもの: ${lost.join("、")}` : ""}`, lost.length > 0 ? "error" : "info");
+  const sized = [...pose.bones.values()].some(({ scale }) => scale.some((v) => v !== 1));
+  toast(`ポーズを保存しました${sized ? "\nボーンの大きさは、VPDには入りません" : ""}${lost.length > 0 ? `\nVPDで使えない文字があり、入れられなかったもの: ${lost.join("、")}` : ""}`, lost.length > 0 ? "error" : "info");
 }

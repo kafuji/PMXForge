@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { surfaceChoices } from "@pmxforge/core";
+import { boneAxes, surfaceChoices } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
 import { Box3, Matrix4, Ray, Vector2, Vector3 } from "three";
 import { clipRange, OrbitCamera } from "../src/camera.ts";
 import { decodeDds, decodeTga } from "../src/decode.ts";
 import { Extent } from "../src/extent.ts";
 import { edgeLength } from "../src/model-view.ts";
-import { applyWorldDelta, boneAxes, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
+import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
 import { sceneTheme, themes } from "../src/theme.ts";
 import { nearSegment } from "../src/marks.ts";
 import { hitShape } from "../src/overlays.ts";
@@ -305,7 +305,7 @@ test("ポーズのローカル軸: 書かれた軸、なければ腕は先の向
     { ...bone, name: "右腕", tailOffset: [-2, -2, 0] }, { ...bone, name: "頭", tailOffset: [0, 1, 0] },
     { ...bone, name: "左腕", flags: 0x800, localAxis: { x: [0, 1, 0], z: [0, 0, -1] } }, { ...bone, name: "左腕捩", flags: 0x400, fixedAxis: [0, 0, 1] },
   ] } as unknown as PmxModel;
-  const axis = (i: number, k: number) => { const m = boneAxes(model, i); assert.ok(Math.abs(m.determinant() - 1) < 1e-6); return new Vector3().setFromMatrixColumn(m, k).toArray(); };
+  const axis = (i: number, k: number) => { const m = new Matrix4().makeBasis(...boneAxes(model, i).map((v) => new Vector3(...v)) as [Vector3, Vector3, Vector3]); assert.ok(Math.abs(m.determinant() - 1) < 1e-6); return new Vector3().setFromMatrixColumn(m, k).toArray(); };
   near(axis(0, 0), [-Math.SQRT1_2, -Math.SQRT1_2, 0]); near(axis(0, 2), [0, 0, 1]);
   near(axis(1, 0), [1, 0, 0]);
   near(axis(2, 0), [0, 1, 0]); near(axis(2, 2), [0, 0, -1]);

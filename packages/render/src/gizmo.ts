@@ -1,15 +1,15 @@
 import * as THREE from "three";
-import { BoneFlag } from "@pmxforge/core";
+import { BoneFlag, boneAxes } from "@pmxforge/core";
 import type { Vec3, Vec4 } from "@pmxforge/core";
-import { applyWorldDelta, boneAxes, poseMatrix, scaleSize } from "./gizmo-math.ts";
+import { applyWorldDelta, poseMatrix, scaleSize } from "./gizmo-math.ts";
 import type { RestItem } from "./gizmo-math.ts";
-import { boneHead, bodyMatrix, jointCarry } from "./overlays.ts";
+import { boneHead, bodyMatrix, jointMatrix } from "./overlays.ts";
 import type { Preview } from "./overlays.ts";
 import { Transform } from "./transform.ts";
 import type { AxisIndex, Constraint, Projector } from "./transform.ts";
 import type { GizmoChange, GizmoItem, GizmoMode, GizmoSpace, GizmoTarget, RuntimeView, TransformKind } from "./types.ts";
 
-interface Held extends RestItem { readonly index: number; readonly size: Vec3 | null; readonly shape: number }
+interface Held extends RestItem { readonly index: number; readonly size: Vec3 | null; readonly shape: number; /** 表示中の大きさの、size に対する比 */ readonly shown?: Vec3 }
 type Axes = readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3];
 
 interface Handle {
@@ -283,8 +283,8 @@ export class Gizmo {
     const world = new THREE.Quaternion();
     this.root.position.copy(center);
     this.moveGroup.quaternion.copy(this.space === "local" ? local : world);
-    // 剛体の大きさは剛体自身の軸でしか決められない
-    this.scaleGroup.quaternion.copy(this.space === "local" || items.length === 1 ? local : world);
+    // 剛体とポーズのボーンの大きさは、それ自身の軸でしか決められない
+    this.scaleGroup.quaternion.copy(this.space === "local" || items.length === 1 || this.posesBones ? local : world);
     this.localAxes = basis(local);
     this.moveAxes = basis(this.moveGroup.quaternion);
     this.scaleAxes = basis(this.scaleGroup.quaternion);
@@ -296,7 +296,7 @@ export class Gizmo {
     const { selection } = this;
     if (!selection || this.count === 0) return "ボーン・剛体・ジョイントを選んでください";
     if (this.posesBones) {
-      if (kind === "scale") return "ポーズでは、大きさは変えられません";
+      if (kind === "scale") return null;
       const flag = kind === "rotate" ? BoneFlag.Rotatable : BoneFlag.Movable, bones = this.runtime?.model.bones;
       return selection.indices.some((i) => (bones?.[i]?.flags ?? 0) & flag) ? null : `選んだボーンは${kind === "rotate" ? "回転" : "移動"}できません（ボーンの「${kind === "rotate" ? "回転" : "移動"}」がオフです）`;
     }
@@ -374,7 +374,8 @@ export class Gizmo {
 
   private restart(kind: TransformKind, constraint: Constraint | null, swapped: boolean): void {
     const { start } = this.transform!.options;
-    this.swapped = swapped;
+    // ポーズの大きさは、いつもボーン自身の軸で変える
+    this.swapped = swapped &&= !(kind === "scale" && this.posesBones);
     const world = basis(new THREE.Quaternion());
     // 同じ軸をもう一度押すと、全体の軸と自身の軸が入れ替わる
     const axes = swapped ? (this.space === "local" ? world : this.localAxes) : kind === "scale" && constraint ? this.scaleAxes : this.moveAxes;
@@ -435,7 +436,7 @@ export class Gizmo {
     return selection.indices.filter((i) => list[i]).map((index) => {
       const carry = new THREE.Matrix4();
       if (this.posesBones) {
-        carry.fromArray(runtime.boneWorldMatrices, index * 16).multiply(boneAxes(runtime.model, index));
+        carry.fromArray(runtime.boneWorldMatrices, index * 16).multiply(new THREE.Matrix4().makeBasis(...boneAxes(runtime.model, index).map((v) => new THREE.Vector3(...v)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]));
         return { index, carry, position: [0, 0, 0], rotation: [0, 0, 0], size: null, shape: 0 };
       }
       if (selection.target === "bones") {
@@ -450,10 +451,11 @@ export class Gizmo {
       if (selection.target === "rigidBodies") {
         const body = runtime.model.rigidBodies[index];
         bodyMatrix(runtime, index, carry).multiply(poseMatrix(body.position, body.rotation).invert());
-        return { index, carry, position: body.position, rotation: body.rotation, size: body.size, shape: body.shape };
+        const shown = runtime.shaped.rigidBodies[index].size.map((v, i) => (body.size[i] ? v / body.size[i] : 1)) as unknown as Vec3;
+        return { index, carry, position: body.position, rotation: body.rotation, size: body.size, shape: body.shape, shown };
       }
       const joint = runtime.model.joints[index];
-      jointCarry(runtime, index, carry);
+      jointMatrix(runtime, index, carry).multiply(poseMatrix(joint.position, joint.rotation).invert());
       return { index, carry, position: joint.position, rotation: joint.rotation, size: null, shape: 0 };
     });
   }
@@ -468,7 +470,7 @@ export class Gizmo {
     const items = phase === "cancel" || poses ? [] : held.filter((item) => !this.followers.has(item.index)).map((item): GizmoItem => {
       if (kind === "scale" && item.size) {
         const size = scaleSize(item.shape, item.size, factor);
-        previews.set(item.index, { matrix: displayOf(item), size });
+        previews.set(item.index, { matrix: displayOf(item), size: size.map((v, i) => v * item.shown![i]) as unknown as Vec3 });
         return { index: item.index, size };
       }
       const { position, rotation, display } = applyWorldDelta(item, delta);
@@ -488,7 +490,7 @@ export class Gizmo {
       });
     }
     this.onStatus?.(`${text}${this.swapped ? (this.space === "local" ? "（グローバル）" : "（ローカル）") : ""}${this.typed ? `  入力: ${this.typed}` : ""}`);
-    this.onChange?.({ phase, target: selection.target, indices: held.map((i) => i.index), items, ...(poses ? { pose: kind === "rotate" ? { rotation: new THREE.Quaternion().setFromRotationMatrix(delta).toArray() as Vec4 } : { translation: new THREE.Vector3().setFromMatrixPosition(delta).toArray() as Vec3 } } : {}) });
+    this.onChange?.({ phase, target: selection.target, indices: held.map((i) => i.index), items, ...(poses ? { pose: kind === "scale" ? { scale: factor } : kind === "rotate" ? { rotation: new THREE.Quaternion().setFromRotationMatrix(delta).toArray() as Vec4 } : { translation: new THREE.Vector3().setFromMatrixPosition(delta).toArray() as Vec3 } } : {}) });
     this.invalidate();
   }
 

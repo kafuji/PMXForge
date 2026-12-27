@@ -7,7 +7,7 @@ import type { BonePose, Pose } from "./pose.ts";
 
 export interface Vpd {
   readonly modelName: string;
-  readonly bones: readonly (BonePose & { readonly name: string })[];
+  readonly bones: readonly (Pick<BonePose, "translation" | "rotation"> & { readonly name: string })[];
   readonly morphs: readonly { readonly name: string; readonly weight: number }[];
 }
 
@@ -48,7 +48,7 @@ export function poseFromVpd(model: PmxModel, { bones, morphs }: Vpd): { pose: Po
 /** lost は、Shift_JISで書けない文字があり、VPDに入れられない名前 */
 export function vpdFromPose(model: PmxModel, pose: Pose, weights: Readonly<Record<string, number>>): { vpd: Vpd; lost: string[] } {
   const fits = ({ name }: { name: string }) => [...name].every((c) => sjisSize(c) > 0);
-  const bones = [...pose.bones].sort(([a], [b]) => a - b).map(([i, b]) => ({ ...b, name: model.bones[i].name }));
+  const bones = [...pose.bones].sort(([a], [b]) => a - b).map(([i, { translation, rotation }]) => ({ translation, rotation, name: model.bones[i].name }));
   const morphs = model.morphs.flatMap(({ name }) => (weights[name] ? [{ name, weight: weights[name] }] : []));
   return { vpd: { modelName: model.info.name, bones: bones.filter(fits), morphs: morphs.filter(fits) }, lost: [...bones, ...morphs].filter((x) => !fits(x)).map((x) => x.name) };
 }

@@ -128,11 +128,13 @@ const shakes: Record<"body" | "long-hair" | "short-hair" | "bust" | "skirt" | "t
 function canShake(model: PmxModel, kind: ShakeKind): boolean; // 使うボーンがあるか
 /** 今の姿勢の上に重ねる。姿勢を書き換える前とモデルを差し替える前に lift で外す */
 // ポーズ。Pose は動かしたボーンだけを番号で持つ、変えない値。計算は pose.ts、VPDは vpd.ts
-interface Pose { readonly bones: ReadonlyMap<number, { translation: Vec3; rotation: Vec4 }>; readonly ikOff: ReadonlySet<number> }
+interface Pose { readonly bones: ReadonlyMap<number, { translation: Vec3; rotation: Vec4; scale: Vec3; alone: boolean }>; readonly ikOff: ReadonlySet<number> }
 function applyPose(runtime: ModelRuntime, pose: Pose): void;  // モーフの強さには触らない
 function readPose(runtime: ModelRuntime): Pose;
-function holdBones(runtime: ModelRuntime, pose: Pose, indices: readonly number[]): { turn(world: Vec4): Pose; move(world: Vec3): Pose };
+function holdBones(runtime: ModelRuntime, pose: Pose, indices: readonly number[]): { turn(world: Vec4): Pose; move(world: Vec3): Pose; scale(factor: Vec3): Pose };
 function setIk(runtime: ModelRuntime, pose: Pose, iks: readonly number[], on: boolean): Pose;  // 見た目が飛ばないように値を移す。runtime の姿勢を書き換える
+function shapeModel(model: PmxModel, scales: Scales): Shaped;  // 大きさを当てた初期の形（ボーン・剛体・ジョイントだけ）。shape.ts
+function bakePose(model: PmxModel, pose: Pose): PmxModel;      // 見えている形を、モデルの初期の形にする。bake.ts
 function readVpd(bytes: Uint8Array): Vpd;
 function writeVpd(vpd: Vpd): Uint8Array;
 
@@ -307,7 +309,7 @@ class Viewport {
 1. 形と動かし方は `core/src/plugin.ts`、標準の道具は `core/src/builtin/`。書く人向けの説明は [plugins.md](plugins.md)。公開した形なので、前からあるプラグインが動かなくなる変えかたをしない。やむを得ないときだけ `pluginApi` を上げる。
 2. 道具は、写しを書き換えて説明を残すだけ。画面、試し表示、履歴、AIへの公開は、道具の説明（`ToolInfo`）から作る。標準の道具だけの特別な画面は作らない。
 3. 標準の道具はその場で動かし、加えたプラグインは必ずAIのスクリプトと同じ囲いで動かす。結果はどちらも `replaceWith` で1つのコマンドになる。CLI には囲いがないので、加えたプラグインを断る。
-4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えだけ。
+4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えだけ。頂点の位置を変える操作は、ポーズの「今の形をモデルに反映」だけ（オーナーの決定）。
 
 ### ポーズ
 
@@ -316,6 +318,11 @@ class Viewport {
 3. ポーズの変更は `changePose`（1回で決まるもの）か、`dragPose` と `endPose`（続けて変えるもの）を通す。`undoScope` に関わらず履歴に入れる。入れないと、ポーズを戻すつもりの操作で、モデルの編集が戻ってしまう。
 4. ボーンの番号は、編集しているモデルのもの。編集で番号がずれたら `followPose` で付け替える。変更案や道具の結果を見せているあいだは、そのモデルの番号に直して `Stage` に渡す。
 5. 取っ手がポーズ用になるのは、ボーンの一覧を見ているあいだだけ。ほかの対象では、曲げた形のままふだんの編集ができる。
+6. ボーンの大きさは、姿勢の行列に掛けない。初期の形のほうを `shapeModel` で変え、その上で姿勢を当てる。だから曲げてもゆがまず、`boneWorldMatrices` は回転と移動だけのままで、IK、付与、物理は大きさを知らなくてよい。変えたあとのボーン・剛体・ジョイントは `ModelRuntime.shaped` にあり、補助表示はこちらを見る。
+   - a. 倍率はボーンのローカル軸（`core` の `boneAxes`）に掛け、子に伝わる。付与で回るボーン（足Dなど）は、付与の元の大きさも受け取る。頂点が付いているのは、そちらのことが多いため。
+   - b. IK のボーンは、届く先の動いた分だけ一緒に動かす。
+7. `bakePose` の結果は、ポーズなしで表示したときに、反映する前と同じに見えること。頂点の動かし方は、シェーダー（`render/src/shaders.ts` の `skin`）と `bake.ts` の2か所にあるので、必ず一緒に直す。動いていないボーンだけの頂点と項目は、値を1ビットも変えない。
+8. 反映は `applyPosed` で、モデルの編集とポーズを初めに戻すことを、1つの履歴にする。
 
 ### お手本モデル
 

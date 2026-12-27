@@ -29,6 +29,7 @@ interface MaterialSet {
 }
 
 const boneTextureWidth = 1024;
+const turn = new THREE.Quaternion(), turning = new THREE.Matrix4(), four = [0, 0, 0, 0];
 const highlightHold = 0.6;
 const highlightFade = 0.35;
 
@@ -648,6 +649,8 @@ export class ModelView {
     }
     const data = texture.image.data as Float32Array;
     data.set(runtime.skinMatrices, 16);
+    // 行列の使わない4つの成分に、大きさを除いた回転を入れる（shaders.ts の boneMatrix）
+    for (let i = 1; i <= count; i++) turn.setFromRotationMatrix(turning.fromArray(runtime.boneWorldMatrices, i * 16 - 16)).toArray(four).forEach((v, k) => { data[i * 16 + k * 4 + 3] = v; });
     texture.needsUpdate = true;
   }
 

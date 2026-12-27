@@ -8,6 +8,8 @@ export interface DepthInfo extends ClipRange { readonly bits: number; readonly s
 
 export interface RuntimeView {
   readonly model: import("@pmxforge/core").PmxModel;
+  /** ポーズでボーンの大きさを変えていれば、変えたあとのボーン・剛体・ジョイント。変えていなければ model と同じ */
+  readonly shaped: import("@pmxforge/core").PmxModel;
   readonly boneWorldMatrices: Float32Array;
   readonly skinMatrices: Float32Array;
   readonly morphedPositions: Float32Array;
@@ -101,7 +103,7 @@ export interface GizmoChange {
   indices: readonly number[];
   items: GizmoItem[];
   /** ポーズを付けているときの、始めてからの動き（PMX座標、画面で見た向き）。items は空になる */
-  pose?: { readonly rotation?: Vec4; readonly translation?: Vec3 };
+  pose?: { readonly rotation?: Vec4; readonly translation?: Vec3; /** ボーンごとのローカル軸に掛ける倍率 */ readonly scale?: Vec3 };
 }
 
 export interface ScreenshotOptions {

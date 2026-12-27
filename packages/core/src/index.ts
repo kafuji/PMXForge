@@ -27,6 +27,7 @@ export type { CsvContent, CsvFields, CsvPlan, CsvTarget } from "./csv.ts";
 export { checkSelection, cloneModel, defaultParams, fillParams, freshSidePairs, missingSelection, needsReference, openDraft, pluginApi, pluginInfo, readPlugin, readPluginInfo, runTool } from "./plugin.ts";
 export type { Param, ParamValue, ParamValues, Plugin, PluginInfo, Tool, ToolContext, ToolInfo, ToolNote, ToolRun, ToolSelection } from "./plugin.ts";
 export { setWeights, splitWeight, weightsOf } from "./weights.ts";
+export { boneAxes } from "./axes.ts";
 export { encodeSjis, sjisSize } from "./sjis.ts";
 export { canConvert, convertModel, convertedName } from "./convert/index.ts";
 export type { Converted } from "./convert/index.ts";

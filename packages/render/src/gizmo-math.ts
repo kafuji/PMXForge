@@ -1,6 +1,5 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
-import { BoneFlag } from "@pmxforge/core";
-import type { PmxModel, Vec3 } from "@pmxforge/core";
+import type { Vec3 } from "@pmxforge/core";
 
 /** PMXの回転は Y → X → Z の順に親側から掛ける（R = Ry Rx Rz） */
 const order = "YXZ";
@@ -54,21 +53,4 @@ export function scaleSize(shape: number, size: Vec3, factor: Vec3): Vec3 {
   if (shape === 0) return [size[0] * strongest(x, y, z), size[1], size[2]];
   if (shape === 2) return [size[0] * strongest(x, z), size[1] * y, size[2]];
   return [size[0] * x, size[1] * y, size[2] * z];
-}
-
-/** MMDが、腕の向きに沿って回すボーン。ローカル軸が書かれていなくても、X軸を先へ向ける */
-const armBone = /^[左右](?:肩|腕|ひじ|手首|[親人中薬小]指.*)$/;
-/** ボーンのローカル軸の向き。決まっていなければ、モデル全体と同じ */
-export function boneAxes({ bones }: PmxModel, index: number, out = new Matrix4()): Matrix4 {
-  const { flags, localAxis, fixedAxis, name, tailBone, tailOffset, position } = bones[index], tail = bones[tailBone ?? -1]?.position;
-  const x = new Vector3(), z = new Vector3(0, 0, 1);
-  if (flags & BoneFlag.FixedAxis && fixedAxis) x.set(...fixedAxis);
-  else if (flags & BoneFlag.LocalAxis && localAxis) { x.set(...localAxis.x); z.set(...localAxis.z); }
-  else if (armBone.test(name)) x.set(...(tail ?? tailOffset ?? [0, 0, 0])).sub(tail ? new Vector3(...position) : new Vector3());
-  if (x.lengthSq() < 1e-10) return out.identity();
-  x.normalize();
-  const y = new Vector3().crossVectors(z, x);
-  // 軸が前後を向いていて、もう1つの軸が決まらないとき
-  if (y.lengthSq() < 1e-6) y.crossVectors(new Vector3(0, 1, 0), x);
-  return out.makeBasis(x, y.normalize(), z.crossVectors(x, y));
 }

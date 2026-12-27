@@ -11,7 +11,7 @@ import {
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
 import { copyItems, importCsv, paste } from "./csv.ts";
-import { chosenBones, clearChosen, flip, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
+import { bake, chosenBones, clearChosen, flip, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
 import type { Keymap } from "./keymap.ts";
 import { isEditorShown } from "./layout.ts";
 import type { Editor } from "./layout.ts";
@@ -249,6 +249,8 @@ export const commands: readonly Command[] = [
   { id: "pose.toggle", label: "ポーズを付ける・終える", icon: "pose", keys: ["shift+p", "ctrl+tab"], enabled: has, checked: () => getState().posing, run: () => setPosing(!getState().posing) },
   { id: "pose.clearRotation", label: "ポーズ: 選んだボーンの回転を戻す", icon: "rotate", keys: ["alt+r"], enabled: posesChosen, run: () => clearChosen("rotation") },
   { id: "pose.clearTranslation", label: "ポーズ: 選んだボーンの移動を戻す", icon: "move", keys: ["alt+g"], enabled: posesChosen, run: () => clearChosen("translation") },
+  { id: "pose.clearScale", label: "ポーズ: 選んだボーンの大きさを戻す", icon: "scale", keys: ["alt+s"], enabled: posesChosen, run: () => clearChosen("scale") },
+  { id: "pose.bake", label: "ポーズ: 今の形をモデルに反映", icon: "check", enabled: posed, run: () => attempt(bake) },
   { id: "pose.reset", label: "ポーズ: すべて戻す", icon: "reset", enabled: posed, run: resetPose },
   { id: "pose.flip", label: "ポーズ: 左右を入れ替える", icon: "mirror", enabled: posed, run: flip },
   { id: "pose.fromMotion", label: "ポーズ: モーションの今のコマを使う", icon: "music", enabled: () => getState().motion !== null && getState().motionOn, run: () => attempt(takeMotionPose) },

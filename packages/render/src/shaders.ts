@@ -27,32 +27,22 @@ in vec3 sdefC;
 in vec3 sdefR0;
 in vec3 sdefR1;
 
-mat4 boneMatrix(uint index) {
+/** ボーンの行列と、大きさを除いた回転 q。q は、行列の使わない4つの成分に入っている（model-view.ts の syncBones） */
+mat4 boneMatrix(uint index, out vec4 q) {
   int at = int(index) * 4;
   ivec2 p = ivec2(at & 1023, at >> 10);
-  return mat4(texelFetch(bones, p, 0), texelFetch(bones, p + ivec2(1, 0), 0),
+  mat4 m = mat4(texelFetch(bones, p, 0), texelFetch(bones, p + ivec2(1, 0), 0),
     texelFetch(bones, p + ivec2(2, 0), 0), texelFetch(bones, p + ivec2(3, 0), 0));
+  q = vec4(m[0].w, m[1].w, m[2].w, m[3].w);
+  m[0].w = m[1].w = m[2].w = 0.0;
+  m[3].w = 1.0;
+  return m;
 }
+/** 法線の行列。回転だけなら元と同じで、軸ごとの倍率が違っても面に垂直なままにする */
+mat3 normalMatrix(mat4 m) { return mat3(cross(m[1].xyz, m[2].xyz), cross(m[2].xyz, m[0].xyz), cross(m[0].xyz, m[1].xyz)); }
 
-vec4 toQuat(mat4 m) {
-  float t = m[0][0] + m[1][1] + m[2][2];
-  vec4 q;
-  if (t > 0.0) {
-    float s = sqrt(t + 1.0) * 2.0;
-    q = vec4((m[1][2] - m[2][1]) / s, (m[2][0] - m[0][2]) / s, (m[0][1] - m[1][0]) / s, 0.25 * s);
-  } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
-    float s = sqrt(max(1e-8, 1.0 + m[0][0] - m[1][1] - m[2][2])) * 2.0;
-    q = vec4(0.25 * s, (m[1][0] + m[0][1]) / s, (m[2][0] + m[0][2]) / s, (m[1][2] - m[2][1]) / s);
-  } else if (m[1][1] > m[2][2]) {
-    float s = sqrt(max(1e-8, 1.0 + m[1][1] - m[0][0] - m[2][2])) * 2.0;
-    q = vec4((m[1][0] + m[0][1]) / s, 0.25 * s, (m[2][1] + m[1][2]) / s, (m[2][0] - m[0][2]) / s);
-  } else {
-    float s = sqrt(max(1e-8, 1.0 + m[2][2] - m[0][0] - m[1][1])) * 2.0;
-    q = vec4((m[2][0] + m[0][2]) / s, (m[2][1] + m[1][2]) / s, 0.25 * s, (m[0][1] - m[1][0]) / s);
-  }
-  return normalize(q);
-}
 vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+vec3 unrotate(vec4 q, vec3 v) { return rotate(vec4(-q.xyz, q.w), v); }
 vec4 slerp(vec4 a, vec4 b, float t) {
   float d = dot(a, b);
   if (d < 0.0) { b = -b; d = -d; }
@@ -64,48 +54,60 @@ vec4 mulQuat(vec4 a, vec4 b) {
   return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
 }
 
-/** 変形後の位置、法線、接線（PMXの座標系） */
+/** 変形後の位置、法線、接線（PMXの座標系）。形をモデルに書き込む runtime/src/bake.ts と同じ式にすること */
 void skin(out vec3 p, out vec3 n, inout vec3 t) {
-  mat4 m0 = boneMatrix(skinIndex.x);
+  vec4 q0, q1;
+  mat4 m0 = boneMatrix(skinIndex.x, q0);
   if (extra.y == 0.0) {
     p = (m0 * vec4(position, 1.0)).xyz;
-    n = mat3(m0) * normal;
+    n = normalMatrix(m0) * normal;
     t = mat3(m0) * t;
   } else if (extra.y == 3.0) {
-    mat4 m1 = boneMatrix(skinIndex.y);
+    mat4 m1 = boneMatrix(skinIndex.y, q1);
     float w0 = skinWeight.x;
     float w1 = 1.0 - w0;
-    vec4 q = slerp(toQuat(m0), toQuat(m1), w1);
+    vec4 q = slerp(q0, q1, w1);
     vec3 rw = sdefR0 * w0 + sdefR1 * w1;
     vec3 c0 = sdefC + (sdefR0 - rw) * 0.5;
     vec3 c1 = sdefC + (sdefR1 - rw) * 0.5;
-    p = rotate(q, position - sdefC) + (m0 * vec4(c0, 1.0)).xyz * w0 + (m1 * vec4(c1, 1.0)).xyz * w1;
-    n = rotate(q, normal);
+    // 大きさは回転を除いて混ぜ、そのあとで回す
+    vec3 v = position - sdefC;
+    p = rotate(q, unrotate(q0, mat3(m0) * v) * w0 + unrotate(q1, mat3(m1) * v) * w1) + (m0 * vec4(c0, 1.0)).xyz * w0 + (m1 * vec4(c1, 1.0)).xyz * w1;
+    n = rotate(q, unrotate(q0, normalMatrix(m0) * normal) * w0 + unrotate(q1, normalMatrix(m1) * normal) * w1);
     t = rotate(q, t);
   } else if (extra.y == 4.0) {
     vec4 real = vec4(0.0);
     vec4 dual = vec4(0.0);
     vec4 first = vec4(0.0);
+    p = n = vec3(0.0);
     for (int i = 0; i < 4; i++) {
       if (skinWeight[i] == 0.0) continue;
-      mat4 m = boneMatrix(skinIndex[i]);
-      vec4 q = toQuat(m);
+      vec4 q;
+      mat4 m = boneMatrix(skinIndex[i], q);
       if (first == vec4(0.0)) first = q;
       float w = dot(first, q) < 0.0 ? -skinWeight[i] : skinWeight[i];
       real += w * q;
       dual += w * 0.5 * mulQuat(vec4(m[3].xyz, 0.0), q);
+      p += skinWeight[i] * unrotate(q, mat3(m) * position);
+      n += skinWeight[i] * unrotate(q, normalMatrix(m) * normal);
     }
     float size = max(length(real), 1e-6);
     real /= size;
     dual /= size;
-    p = rotate(real, position) + 2.0 * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
-    n = rotate(real, normal);
+    p = rotate(real, p) + 2.0 * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
+    n = rotate(real, n);
     t = rotate(real, t);
   } else {
-    mat4 m = m0 * skinWeight.x + boneMatrix(skinIndex.y) * skinWeight.y;
-    if (extra.y == 2.0) m += boneMatrix(skinIndex.z) * skinWeight.z + boneMatrix(skinIndex.w) * skinWeight.w;
+    mat4 m1 = boneMatrix(skinIndex.y, q1);
+    mat4 m = m0 * skinWeight.x + m1 * skinWeight.y;
+    mat3 turn = normalMatrix(m0) * skinWeight.x + normalMatrix(m1) * skinWeight.y;
+    if (extra.y == 2.0) {
+      mat4 m2 = boneMatrix(skinIndex.z, q0), m3 = boneMatrix(skinIndex.w, q1);
+      m += m2 * skinWeight.z + m3 * skinWeight.w;
+      turn += normalMatrix(m2) * skinWeight.z + normalMatrix(m3) * skinWeight.w;
+    }
     p = (m * vec4(position, 1.0)).xyz;
-    n = mat3(m) * normal;
+    n = turn * normal;
     t = mat3(m) * t;
   }
   n = dot(n, n) > 1e-12 ? normalize(n) : vec3(0.0, 1.0, 0.0);

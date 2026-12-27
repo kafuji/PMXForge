@@ -912,7 +912,7 @@ export class Viewport {
         if (target === "bones" && runtime.model.bones[i]) box.expandByPoint(boneHead(runtime, i, null, point));
         if (target === "joints" && runtime.model.joints[i]) box.expandByPoint(point.setFromMatrixPosition(jointMatrix(runtime, i, matrix)));
         if (target === "rigidBodies" && runtime.model.rigidBodies[i]) {
-          const { shape, size } = runtime.model.rigidBodies[i];
+          const { shape, size } = runtime.shaped.rigidBodies[i];
           const radius = shape === 0 ? size[0] : shape === 2 ? size[0] + size[1] / 2 : Math.hypot(...size);
           point.setFromMatrixPosition(bodyMatrix(runtime, i, matrix));
           box.union(new THREE.Box3().setFromCenterAndSize(point, new THREE.Vector3(1, 1, 1).multiplyScalar(radius * 2)));
