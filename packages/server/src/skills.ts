@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import { UserError, toUserError } from "./errors.ts";
 import { inOrder, renameWithRetry } from "./files.ts";
 import { home } from "./session.ts";
@@ -46,6 +46,17 @@ export function parseSkill(text: string): Omit<Skill, "standard" | "error"> {
   if (body === "") throw wrong("手順の本文がありません");
   const title = metadata?.title;
   return { name, title: typeof title === "string" && title.trim() !== "" ? title.trim().slice(0, 60) : name, description: description.trim(), body };
+}
+
+export type SkillDraft = Pick<Skill, "name" | "title" | "description" | "body">;
+/** 下書きを SKILL.md の文にする。読み直せないもの、加えられない名前は、理由を投げる。 */
+export function draftText({ name, title, description, body }: SkillDraft): string {
+  const text = `---\n${stringify({ name, description, metadata: { title } }, { lineWidth: 0 })}---\n\n${String(body).trim()}\n`;
+  refuseStandard(parseSkill(text).name);
+  return text;
+}
+function refuseStandard(name: string): void {
+  if (existsSync(join(standardFolder(), name))) throw new UserError(400, "bad-skill", `標準のスキル「${name}」と名前が重なっています。name を変えてください`);
 }
 
 /** ビルドしたものからは隣の skills、ソースからは リポジトリの skills */
@@ -88,7 +99,7 @@ export async function usableSkills(): Promise<Skill[]> {
 export async function addSkill(text: unknown, overwrite: boolean): Promise<{ name: string }> {
   if (typeof text !== "string") throw new UserError(400, "bad-request", "SKILL.md の中身がありません");
   const { name } = parseSkill(text), folder = join(skillFolder(), name), path = join(folder, "SKILL.md");
-  if (existsSync(join(standardFolder(), name))) throw new UserError(400, "bad-skill", `標準のスキル「${name}」と名前が重なっています。name を変えてください`);
+  refuseStandard(name);
   await inOrder(path, async () => {
     if (!overwrite && existsSync(path)) throw new UserError(409, "conflict", `同じ名前のスキルがすでにあります: ${name}`);
     await mkdir(folder, { recursive: true, mode: 0o700 });

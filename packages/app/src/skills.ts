@@ -1,9 +1,9 @@
 /** AIへの手順書（スキル）。ファイルの読み書きと書式の確認は server/src/skills.ts が行う。 */
-import { askAi, getState, setDraft, setSkills, showSkill, toast } from "./editor.ts";
+import { askAi, getState, setDraft, setSkillDraft, setSkills, showSkill, toast } from "./editor.ts";
 import type { SkillEntry } from "./editor.ts";
 import { ApiError, ask, serverAvailable, skillFiles } from "./server.ts";
 import { allText, store, stored } from "./settings.ts";
-import { skillRequest } from "./text.ts";
+import { draftRequest, skillRequest } from "./text.ts";
 
 /** 利用者のスキルのうち、中身を見て有効にしたもの。MCPも、設定からこの項目を読む */
 const onSkills = () => stored<string[]>("skills-on", [], allText);
@@ -43,6 +43,21 @@ export async function enableSkill(skill: SkillEntry): Promise<void> {
   await setSkillOn(skill.name, true);
   showSkill(null);
   toast(`スキル「${skill.title}」を、「AI」の欄から使えるようにしました`);
+}
+
+/** この会話の仕事をスキルにするよう、AIに頼む。下書きは skillDraft に届く。 */
+export function askSkillDraft(): Promise<void> {
+  const note = getState().draft.trim();
+  setDraft("");
+  return askAi(draftRequest(note), ["この仕事をスキルにする", note].filter(Boolean).join("\n"), true);
+}
+/** 利用者が中身を見て直したものなので、そのまま使えるようにする */
+export async function saveSkillDraft(): Promise<void> {
+  const { open: _, ...draft } = getState().skillDraft!;
+  await skillFiles.save(draft, getState().skills.some((x) => !x.standard && x.name === draft.name));
+  setSkillDraft(null);
+  await setSkillOn(draft.name, true);
+  toast(`スキル「${draft.title.trim()}」を保存しました。「AI」の欄の「スキル」から頼めます`);
 }
 
 /** スキルを使うよう、AIに頼む。入力欄に書きかけの文は、補足にする。 */

@@ -24,7 +24,7 @@ import { PieMenu } from "./pie.tsx";
 import { Preferences } from "./preferences.tsx";
 import { CommandSearch } from "./search.tsx";
 import { openDroppedReference, openReferenceAt } from "../reference.ts";
-import { SkillDialog } from "./skills.tsx";
+import { SkillDialog, SkillDraftDialog } from "./skills.tsx";
 import { ToolWindow } from "./tool.tsx";
 
 export function App() {
@@ -61,6 +61,7 @@ export function App() {
       <Preferences />
       <ToolWindow />
       <SkillDialog />
+      <SkillDraftDialog />
       <LightWindow />
       <ReferenceWindow />
       <LightSheetWindow />

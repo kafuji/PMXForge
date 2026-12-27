@@ -128,9 +128,12 @@ export const pluginFiles = {
 
 /** AIへの手順書。項目の意味は server/src/skills.ts */
 export interface Skill { readonly name: string; readonly standard: boolean; readonly title: string; readonly description: string; readonly body: string; readonly error?: string }
+/** 保存する前のスキル。AIが書き、利用者が直す */
+export type SkillDraft = Pick<Skill, "name" | "title" | "description" | "body">;
 export const skillFiles = {
   list: async (): Promise<{ folder: string; skills: Skill[] }> => (await api("skills")).json(),
   add: async (text: string, overwrite: boolean): Promise<{ name: string }> => (await api("skills", { method: "POST", body: JSON.stringify({ text, overwrite }) })).json(),
+  save: (draft: SkillDraft, overwrite: boolean) => api("skills", { method: "POST", body: JSON.stringify({ draft, overwrite }) }),
   remove: (name: string) => api(`skills?name=${encodeURIComponent(name)}`, { method: "DELETE" }),
 };
 
