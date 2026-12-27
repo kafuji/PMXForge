@@ -1,7 +1,7 @@
 import { appName } from "@pmxforge/core";
 import { isLight, rgb } from "@pmxforge/render";
 import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
-import { shakeKinds, shakes } from "@pmxforge/runtime";
+import { isRest, shakeKinds, shakes } from "@pmxforge/runtime";
 import { useEffect, useRef, useState } from "react";
 import { command, keysOf, runCommand, shadingNow, withKey } from "../commands.ts";
 import {
@@ -24,6 +24,7 @@ const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, ...shakeItems, null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
+  ["ポーズ", () => ["pose.toggle", null, "pose.clearRotation", "pose.clearTranslation", "pose.reset", null, "pose.flip", "pose.fromMotion", null, "pose.open", "pose.save"]],
 ];
 
 const overlays: [Overlay, string, IconName][] = [
@@ -36,7 +37,7 @@ export function ViewArea() {
   const box = useRef<HTMLDivElement>(null);
   const shown = useEditor((s) => s.overlays), gizmo = useEditor((s) => s.gizmo), space = useEditor((s) => s.gizmoSpace), model = useEditor((s) => s.model), mirror = useEditor((s) => s.mirror), shadows = useEditor((s) => s.shadows);
   const proposal = useEditor((s) => s.proposal), previewing = useEditor((s) => s.previewing), view = useEditor((s) => s.view), transform = useEditor((s) => s.transform);
-  const connection = useEditor((s) => s.connection), trial = useEditor((s) => s.trial !== null), pointing = useEditor((s) => s.pointing);
+  const connection = useEditor((s) => s.connection), trial = useEditor((s) => s.trial !== null), pointing = useEditor((s) => s.pointing), posing = useEditor((s) => s.posing && s.tab === "bones");
   const background = useEditor((s) => s.background), theme = useEditor((s) => s.theme);
   const scene = background ? (isLight(rgb(parseInt(background.slice(1), 16))) ? "light" : "dark") : theme;
   useEffect(() => startStage(box.current!), []);
@@ -66,6 +67,7 @@ export function ViewArea() {
           </div>
           {transform ? <div className="banner transform">{transform}</div>
             : pointing ? <div className="banner">AIに伝える所を塗る（離れた所は次の番号になります）</div>
+            : posing && !trial && !proposal ? <div className="banner">ポーズ中: ボーンを回しても、PMXは変わりません</div>
             : trial && !proposal ? <div className="banner">道具の結果を試しに表示中。まだ変わっていません</div>
             : proposal && !proposal.broken && <div className="banner">{previewing ? "AIの変更案を表示中" : "変更前を表示中"}: {proposal.label}</div>}
           <Transport />
@@ -157,7 +159,7 @@ function ShakeButton() {
 
 const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 function Transport() {
-  const physics = useEditor((s) => s.physics), playing = useEditor((s) => s.playing), motion = useEditor((s) => s.motion), motionOn = useEditor((s) => s.motionOn);
+  const physics = useEditor((s) => s.physics), playing = useEditor((s) => s.playing), motion = useEditor((s) => s.motion), motionOn = useEditor((s) => s.motionOn), posing = useEditor((s) => s.posing), posed = useEditor((s) => !isRest(s.pose));
   const [time, setTime] = useState(0);
   const file = useRef<HTMLInputElement>(null), open = () => (serverAvailable ? setDialog("openMotion") : file.current!.click());
   useEffect(() => {
@@ -172,7 +174,12 @@ function Transport() {
       <ShakeButton />
       <IconButton icon="reset" label="物理を初期位置に戻す" disabled={!physics} onClick={resetPhysics} />
       <span className="divider" />
-      {motion ? <IconButton icon="music" label={withKey("motion.toggle", motionOn ? "モーションを外してレストポーズに戻す" : "モーションを当てる")} text="モーション" active={motionOn} onClick={() => setMotionOn(!motionOn)} />
+      <span className="joined">
+        <IconButton icon="pose" label={withKey("pose.toggle", posing ? "ポーズを終える（付けたポーズは残る）" : "ポーズを付けて確かめる")} text="ポーズ" active={posing} onClick={() => runCommand(command("pose.toggle"))} />
+        {posed && <IconButton icon="close" label="付けたポーズをすべて戻す" onClick={() => runCommand(command("pose.reset"))} />}
+      </span>
+      <span className="divider" />
+      {motion ? <IconButton icon="music" label={withKey("motion.toggle", motionOn ? "モーションを外す" : "モーションを当てる")} text="モーション" active={motionOn} onClick={() => setMotionOn(!motionOn)} />
         : <IconButton icon="music" label="モーション（VMD）を開く" text="モーション" onClick={open} />}
       <input ref={file} type="file" accept=".vmd" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) attempt(() => openDropped(new Map([[f.name, f]]))); e.target.value = ""; }} />
       {motion && <span className="playback">

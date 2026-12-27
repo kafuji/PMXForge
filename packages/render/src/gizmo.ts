@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import type { Vec3 } from "@pmxforge/core";
-import { applyWorldDelta, poseMatrix, scaleSize } from "./gizmo-math.ts";
+import { BoneFlag } from "@pmxforge/core";
+import type { Vec3, Vec4 } from "@pmxforge/core";
+import { applyWorldDelta, boneAxes, poseMatrix, scaleSize } from "./gizmo-math.ts";
 import type { RestItem } from "./gizmo-math.ts";
 import { boneHead, bodyMatrix, jointCarry } from "./overlays.ts";
 import type { Preview } from "./overlays.ts";
@@ -51,6 +52,8 @@ export class Gizmo {
   previews: Map<number, Preview> | null = null;
   /** 選択に入っていても、反対側に従って動くもの */
   followers: ReadonlySet<number> = new Set();
+  /** ボーンの初期位置ではなく、ポーズを動かすか */
+  posing = false;
 
   private readonly view: Projector;
   private readonly invalidate: () => void;
@@ -292,10 +295,17 @@ export class Gizmo {
   available(kind: TransformKind): string | null {
     const { selection } = this;
     if (!selection || this.count === 0) return "ボーン・剛体・ジョイントを選んでください";
+    if (this.posesBones) {
+      if (kind === "scale") return "ポーズでは、大きさは変えられません";
+      const flag = kind === "rotate" ? BoneFlag.Rotatable : BoneFlag.Movable, bones = this.runtime?.model.bones;
+      return selection.indices.some((i) => (bones?.[i]?.flags ?? 0) & flag) ? null : `選んだボーンは${kind === "rotate" ? "回転" : "移動"}できません（ボーンの「${kind === "rotate" ? "回転" : "移動"}」がオフです）`;
+    }
     if (kind === "rotate" && selection.target === "bones" && this.count < 2) return "ボーン1つには向きがないため、回転できません";
     if (kind === "scale" && selection.target !== "rigidBodies" && this.count < 2) return "大きさを変えられるのは、剛体か、複数を選んだときの間隔です";
     return null;
   }
+
+  private get posesBones(): boolean { return this.posing && this.selection?.target === "bones"; }
 
   // ---- 操作 ----
 
@@ -424,6 +434,10 @@ export class Gizmo {
     const list = runtime.model[selection.target];
     return selection.indices.filter((i) => list[i]).map((index) => {
       const carry = new THREE.Matrix4();
+      if (this.posesBones) {
+        carry.fromArray(runtime.boneWorldMatrices, index * 16).multiply(boneAxes(runtime.model, index));
+        return { index, carry, position: [0, 0, 0], rotation: [0, 0, 0], size: null, shape: 0 };
+      }
       if (selection.target === "bones") {
         const position = runtime.model.bones[index].position;
         carry.fromArray(runtime.skinMatrices, index * 16);
@@ -450,8 +464,8 @@ export class Gizmo {
     const { kind, constraint, axes } = transform.options;
     const number = this.typed === "" || this.typed === "-" || this.typed === "." ? null : Number(this.typed);
     const { delta, factor, text } = transform.at(this.virtual, this.modifiers.ctrl, this.modifiers.shift, Number.isFinite(number) ? number : null);
-    const previews = new Map<number, Preview>();
-    const items = phase === "cancel" ? [] : held.filter((item) => !this.followers.has(item.index)).map((item): GizmoItem => {
+    const previews = new Map<number, Preview>(), poses = this.posesBones;
+    const items = phase === "cancel" || poses ? [] : held.filter((item) => !this.followers.has(item.index)).map((item): GizmoItem => {
       if (kind === "scale" && item.size) {
         const size = scaleSize(item.shape, item.size, factor);
         previews.set(item.index, { matrix: displayOf(item), size });
@@ -462,7 +476,7 @@ export class Gizmo {
       if (kind !== "rotate" || selection.target === "bones") return { index: item.index, position };
       return held.length > 1 ? { index: item.index, position, rotation } : { index: item.index, rotation };
     });
-    this.previews = previews;
+    this.previews = poses ? null : previews;
     this.root.position.copy(this.pivot);
     if (kind === "translate" && phase !== "cancel") this.root.position.applyMatrix4(delta);
     this.guides.visible = constraint !== null && !this.grabbed;
@@ -474,7 +488,7 @@ export class Gizmo {
       });
     }
     this.onStatus?.(`${text}${this.swapped ? (this.space === "local" ? "（グローバル）" : "（ローカル）") : ""}${this.typed ? `  入力: ${this.typed}` : ""}`);
-    this.onChange?.({ phase, target: selection.target, indices: held.map((i) => i.index), items });
+    this.onChange?.({ phase, target: selection.target, indices: held.map((i) => i.index), items, ...(poses ? { pose: kind === "rotate" ? { rotation: new THREE.Quaternion().setFromRotationMatrix(delta).toArray() as Vec4 } : { translation: new THREE.Vector3().setFromMatrixPosition(delta).toArray() as Vec3 } } : {}) });
     this.invalidate();
   }
 

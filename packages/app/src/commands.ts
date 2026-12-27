@@ -2,15 +2,16 @@
 import { builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemName, jointsBetween, mirrorToOpposite, repository } from "@pmxforge/core";
 import type { Collection, Command as Edit } from "@pmxforge/core";
 import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKind, ViewName } from "@pmxforge/render";
-import { shakeKinds, shakes } from "@pmxforge/runtime";
+import { isRest, shakeKinds, shakes } from "@pmxforge/runtime";
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setBlenderOpen, setCsvDialog, setDialog, setGizmo,
-  setHidden, setMirror, setShakeKind, setMotionOn, setPhysics, setPlaying, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
+  setHidden, setMirror, setShakeKind, setMotionOn, setPhysics, setPlaying, setPosing, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
   compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
 import { copyItems, importCsv, paste } from "./csv.ts";
+import { chosenBones, clearChosen, flip, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
 import type { Keymap } from "./keymap.ts";
 import { isEditorShown } from "./layout.ts";
 import type { Editor } from "./layout.ts";
@@ -45,6 +46,9 @@ const chosen = (...targets: Collection[]) => () => {
 };
 const chosenInList = chosen("materials", "bones", "rigidBodies", "joints", "morphs", "displayFrames");
 const chosenToHide = chosen("materials", "bones", "rigidBodies", "joints");
+/** ポーズを付けているあいだにボーンを選んでいるか。モデルのボーンを、うっかり消さないようにする */
+const posesChosen = () => getState().posing && chosenBones().length > 0;
+const posed = () => !isRest(getState().pose);
 const picked = () => { const { model, selection } = getState(); return { model: model!, target: selection!.target, indices: selection!.indices }; };
 
 /** 隠したものを表示する対象。隠せないもの（モーフなど）を見ているときは、すべて */
@@ -133,13 +137,13 @@ export const commands: readonly Command[] = [
   { id: "search", label: "操作を検索", icon: "search", keys: ["f3"], run: () => setSearchOpen(true), hidden: true },
 
   transform("translate", "移動", "move", "g"), transform("rotate", "回転", "rotate", "r"), transform("scale", "拡大縮小", "scale", "s"),
-  { id: "edit.duplicate", label: "複製して動かす", icon: "copy", keys: ["shift+d"], enabled: chosen("bones", "rigidBodies", "joints", "morphs", "displayFrames"), run: () => {
+  { id: "edit.duplicate", label: "複製して動かす", icon: "copy", keys: ["shift+d"], enabled: () => !posesChosen() && chosen("bones", "rigidBodies", "joints", "morphs", "displayFrames")(), run: () => {
     duplicateSelected();
     const { target } = picked();
     // 選択を画面に反映してから、つかむ
     if (target === "bones" || target === "rigidBodies" || target === "joints") requestAnimationFrame(() => beginTransform("translate"));
   } },
-  { id: "edit.delete", label: "削除", icon: "trash", keys: ["x", "delete"], enabled: chosen(), run: removeSelected },
+  { id: "edit.delete", label: "削除", icon: "trash", keys: ["x", "delete"], enabled: () => !posesChosen() && chosen()(), run: removeSelected },
   { id: "edit.mirror", label: "反対側へ写す", icon: "mirror", keys: ["ctrl+m"], enabled: chosen("bones", "rigidBodies", "joints"), run: () => {
     const { model, target, indices } = picked();
     if (isMirrorTarget(target)) edit(mirrorToOpposite(model, target, indices), `${collectionLabels[target]}を反対側へ写す`);
@@ -238,9 +242,18 @@ export const commands: readonly Command[] = [
   { id: "physics.reset", label: "物理を初期位置に戻す", icon: "reset", enabled: () => getState().physics, run: resetPhysics },
   { id: "physics.test", label: "物理テストをする", icon: "check", enabled: has, run: () => { showPage("check"); setTimeout(() => attempt(testPhysics), 30); } },
   { id: "physics.settings", label: "物理の計算のしかた", icon: "properties", run: () => setPreferences("physics") },
-  { id: "motion.toggle", label: "モーションを当てる・外してレストポーズに戻す", icon: "music", keys: ["m"], enabled: () => getState().motion !== null, checked: () => getState().motion !== null && getState().motionOn, run: () => setMotionOn(!getState().motionOn) },
+  { id: "motion.toggle", label: "モーションを当てる・外す", icon: "music", keys: ["m"], enabled: () => getState().motion !== null, checked: () => getState().motion !== null && getState().motionOn, run: () => setMotionOn(!getState().motionOn) },
   { id: "motion.open", label: "モーション（VMD）を開く", icon: "music", enabled: has, run: () => setDialog("openMotion") },
   { id: "motion.clear", label: "モーションを閉じる", icon: "close", enabled: () => getState().motion !== null, run: clearMotion },
+
+  { id: "pose.toggle", label: "ポーズを付ける・終える", icon: "pose", keys: ["shift+p", "ctrl+tab"], enabled: has, checked: () => getState().posing, run: () => setPosing(!getState().posing) },
+  { id: "pose.clearRotation", label: "ポーズ: 選んだボーンの回転を戻す", icon: "rotate", keys: ["alt+r"], enabled: posesChosen, run: () => clearChosen("rotation") },
+  { id: "pose.clearTranslation", label: "ポーズ: 選んだボーンの移動を戻す", icon: "move", keys: ["alt+g"], enabled: posesChosen, run: () => clearChosen("translation") },
+  { id: "pose.reset", label: "ポーズ: すべて戻す", icon: "reset", enabled: posed, run: resetPose },
+  { id: "pose.flip", label: "ポーズ: 左右を入れ替える", icon: "mirror", enabled: posed, run: flip },
+  { id: "pose.fromMotion", label: "ポーズ: モーションの今のコマを使う", icon: "music", enabled: () => getState().motion !== null && getState().motionOn, run: () => attempt(takeMotionPose) },
+  { id: "pose.open", label: "ポーズ（VPD）を開く…", icon: "open", enabled: has, run: () => attempt(openPose) },
+  { id: "pose.save", label: "ポーズ（VPD）を保存…", icon: "save", enabled: posed, run: () => attempt(savePose) },
 
   tab("materials", "材質", "1"), tab("bones", "ボーン", "2"), tab("rigidBodies", "剛体", "3"), tab("joints", "ジョイント", "4"), tab("morphs", "モーフ", "5"), tab("displayFrames", "表示枠", "6"),
   page("info", "モデル情報", "7"), page("textures", "テクスチャ", "8"), page("check", "検証", "9"), page("history", "履歴", "0"),
@@ -338,7 +351,7 @@ type Pie = { readonly title: string; readonly items: Partial<Record<Slot, PieIte
 const at = (id: string, label: string): PieItem => ({ id, label });
 
 export function pieMenu(name: PieName): Pie {
-  const { tab: now, selection, view: shown, physics, motion, motionOn, playing, gizmoSpace, mirror, shading: face, shadingModel: formula, shakeKind } = getState();
+  const { tab: now, selection, view: shown, physics, motion, motionOn, playing, gizmoSpace, mirror, shading: face, shadingModel: formula, shakeKind, posing } = getState();
   switch (name) {
     case "view": return { title: "ビュー", items: {
       8: at("view.top", "トップ（上）"), 2: at("view.bottom", "ボトム（下）"), 4: at("view.left", "レフト（左）"), 6: at("view.right", "ライト（右）"),
@@ -363,9 +376,13 @@ export function pieMenu(name: PieName): Pie {
     } };
     case "physics": return { title: "物理とモーション", items: {
       8: at("physics.toggle", physics ? "物理を止める" : "物理を動かす"), 4: at("physics.shake", `揺らす（${shakes[shakeKind].label}）`), 6: at("physics.reset", "初期位置に戻す"), 2: at("physics.test", "物理テスト"),
-      7: at("motion.open", "モーションを開く"), ...(motion ? { 9: at("physics.play", playing ? "モーションを一時停止" : "モーションを再生"), 3: at("motion.clear", "モーションを閉じる"), 1: at("motion.toggle", motionOn ? "レストポーズに戻す" : "モーションを当てる") } : {}),
+      3: at("pose.toggle", posing ? "ポーズを終える" : "ポーズを付ける"), 7: at("motion.open", "モーションを開く"), ...(motion ? { 9: at("physics.play", playing ? "モーションを一時停止" : "モーションを再生"), 1: at("motion.toggle", motionOn ? "モーションを外す" : "モーションを当てる") } : {}),
     } };
     case "action": {
+      if (posesChosen()) return { title: "ポーズ", items: {
+        4: at("pose.clearRotation", "回転を戻す"), 6: at("pose.clearTranslation", "移動を戻す"), 8: at("pose.flip", "左右を入れ替える"), 2: at("pose.reset", "すべて戻す"),
+        7: at("pose.open", "ポーズを開く"), 9: at("pose.save", "ポーズを保存"), 3: at("view.selected", "選択部分を表示"), 1: at("pose.toggle", "ポーズを終える"),
+      } };
       const target = selection?.target ?? now, common = { 3: at("view.selected", "選択部分を表示"), 2: at("edit.delete", "削除"), 1: at("ai.ask", "AIに頼む") };
       const title = collectionLabels[target as Collection] ?? "操作";
       if (target === "materials") return { title, items: { ...common, 4: at("hide.selected", "隠す"), 6: at("hide.others", "これだけ表示"), 8: at("hide.none", "すべて表示"), 9: at("edit.merge", "1つに結合") } };

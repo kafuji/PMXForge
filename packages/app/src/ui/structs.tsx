@@ -30,7 +30,7 @@ export function Vec(p: { value: readonly number[]; label: string; onChange: (v: 
  * 四元数を、XYZの角度で見せて編集する。同じ向きを表す角度はいくつもあるので、打った角度を覚えておき、
  * 1つの軸を変えたときや、Xが90度の近くのときに、ほかの軸の数字が動かないようにする。
  */
-function Turn(p: { value: Vec4; label: string; onChange: (v: Vec4, live: boolean) => void; end: () => void }) {
+export function Turn(p: { value: Vec4; label: string; onChange: (v: Vec4, live: boolean) => void; end: () => void }) {
   const typed = useRef<Vec3 | null>(null);
   if (typed.current === null || !isSame(anglesToQuaternion(typed.current), p.value)) typed.current = quaternionToAngles(p.value);
   return <Vec label={p.label} angle value={typed.current} end={p.end} onChange={(v, live) => { typed.current = v as unknown as Vec3; p.onChange(anglesToQuaternion(typed.current), live); }} />;

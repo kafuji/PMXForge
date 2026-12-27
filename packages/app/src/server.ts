@@ -20,8 +20,8 @@ export function initialPath(): string | null {
 
 /** デスクトップアプリで動いているときだけ使える機能。中身は packages/desktop/src/preload.ts */
 export interface Desktop {
-  chooseFile(kind: "model" | "motion" | "image" | "csv", near: string | null): Promise<string | null>;
-  chooseSavePath(kind: "model" | "csv", near: string): Promise<string | null>;
+  chooseFile(kind: "model" | "motion" | "pose" | "image" | "csv", near: string | null): Promise<string | null>;
+  chooseSavePath(kind: "model" | "csv" | "pose", near: string): Promise<string | null>;
   pathOf(file: File): string;
   onOpen(run: (path: string) => void): void;
   /** 保存してから閉じるよう求められたとき */

@@ -100,6 +100,8 @@ export interface GizmoChange {
   target: GizmoTarget;
   indices: readonly number[];
   items: GizmoItem[];
+  /** ポーズを付けているときの、始めてからの動き（PMX座標、画面で見た向き）。items は空になる */
+  pose?: { readonly rotation?: Vec4; readonly translation?: Vec3 };
 }
 
 export interface ScreenshotOptions {

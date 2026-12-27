@@ -7,8 +7,8 @@ import type { Author, Collection, Command, DiffEntry, HistoryEntry, Issue, Plugi
 import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
 import type { ClipRange, GizmoChange, Light, LightChange, LightPreset, Lighting, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
-import { canShake, physicsPresets, physicsSettings, shakeKinds, shakes } from "@pmxforge/runtime";
-import type { PhysicsReport, PhysicsSettings, ShakeKind } from "@pmxforge/runtime";
+import { canPose, canShake, isRest, posableBone, restPose, physicsPresets, physicsSettings, shakeKinds, shakes } from "@pmxforge/runtime";
+import type { PhysicsReport, PhysicsSettings, Pose, ShakeKind } from "@pmxforge/runtime";
 import { useSyncExternalStore } from "react";
 import {
   ApiError, answerAssistant, api, ask, choose, clashingImages, connect, convertedSource, copyTextures, desktop, droppedSource, fileSource, getStatus, listDir, readFile, readMetaFile, recovery, runAssistant, serverAvailable, writeFile, writeImages,
@@ -23,6 +23,7 @@ import { besideOf, fileName, folderOf, relativeTo, requestToFix } from "./text.t
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
+import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
@@ -46,7 +47,7 @@ const nothingHidden = mapHidden(() => new Set());
 /** 「元に戻す」が効く範囲。edits: モデルの編集だけ、hide: 隠す・表示も、select: 選択も */
 export type UndoScope = "edits" | "hide" | "select";
 /** 履歴に入れる画面の状態。変わったものだけを持つ */
-interface Seen { readonly hidden?: Hidden; readonly selection?: Selection | null }
+interface Seen { readonly hidden?: Hidden; readonly selection?: Selection | null; readonly pose?: Pose }
 
 export type PieName = "view" | "target" | "display" | "action" | "tool" | "physics" | "shading";
 /** key は開いたキー。押したまま方向を選んで離すと、その項目を実行する */
@@ -159,6 +160,10 @@ export interface EditorState {
   readonly motionOn: boolean;
   readonly motion: { readonly name: string; readonly duration: number } | null;
   readonly morphWeights: Readonly<Record<string, number>>;
+  /** 確かめるために付けているポーズ。PMXは変えない */
+  readonly pose: Pose;
+  /** ポーズを付けているあいだ。3Dビューでボーンをつかむと、初期位置ではなくポーズが変わる */
+  readonly posing: boolean;
   readonly plugins: readonly PluginEntry[];
   readonly skills: readonly SkillEntry[];
   /** 中身を見せているスキルの名前 */
@@ -192,7 +197,7 @@ export interface EditorState {
   readonly permission: { readonly id: string; readonly title: string; readonly detail: string } | null;
   readonly report: PhysicsReport | null;
   readonly missing: readonly string[];
-  readonly dialog: "open" | "saveAs" | "openMotion" | "openReference" | null;
+  readonly dialog: "open" | "saveAs" | "openMotion" | "openPose" | "openReference" | null;
   readonly reference: Reference | null;
   /** お手本との差の窓を開いているか */
   readonly referenceOpen: boolean;
@@ -238,7 +243,7 @@ let state: EditorState = {
   shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, lightSheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
-  pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {},
+  pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {}, pose: restPose, posing: false,
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
   connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
@@ -307,7 +312,7 @@ export function startStage(container: HTMLElement): () => void {
     if (state.pointing) { setPointing(false); return; }
     if (!state.model) return;
     // 選んでいないものの上なら、それを選んでからメニューを出す。何もない所では、今の選択のまま
-    const hit = v.pick(event.clientX, event.clientY), s = state.selection;
+    const hit = pickedNow(v.pickToSelect(event.clientX, event.clientY)), s = state.selection;
     if (hit && !(s?.target === hit.target && s.indices.includes(hit.index))) setSelection(hit.target, [hit.index]);
     openPie("action", event.clientX, event.clientY, null);
   };
@@ -409,6 +414,7 @@ const remember = (path: string) => store("recent", [path, ...recentFiles().filte
 export async function openPath(path: string, ahead?: ReturnType<typeof readFile>, agreed = false): Promise<void> {
   if (/\.pmd$/i.test(path)) throw new Error("PMDには対応していません。PMX Editor などでPMXに変換してください");
   if (/\.vmd$/i.test(path)) { loadMotion((await readFile(path)).bytes, fileName(path)); return; }
+  if (/\.vpd$/i.test(path)) { loadPose((await readFile(path)).bytes, fileName(path)); return; }
   const opened = await loadModel(fileName(path), async () => {
     const { bytes, mtime } = await (ahead ?? readFile(path)).catch((e) => {
       if (!(e instanceof ApiError) || e.code !== "not-found" || !recentFiles().includes(path)) throw e;
@@ -436,8 +442,8 @@ export async function openDroppedPath(path: string): Promise<void> {
     const how = await askHowToOpen(fileName(file));
     if (how === "reference") await openReference(file); else if (how) await openPath(file, undefined, true);
   };
-  if (/\.(pmx|pmd|vmd)$/i.test(path) || canConvert(path)) { await open(path); return; }
-  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMX、VRM、XPS、VMDのファイルか、モデルのフォルダーを落としてください") : e; });
+  if (/\.(pmx|pmd|vmd|vpd)$/i.test(path) || canConvert(path)) { await open(path); return; }
+  const inside = await listDir(path).catch((e) => { throw e instanceof ApiError && e.code === "bad-path" ? new Error("PMX、VRM、XPS、VMD、VPDのファイルか、モデルのフォルダーを落としてください") : e; });
   const files = inside.entries.filter((e) => e.kind === "file").map((e) => e.path), pmx = files.filter((p) => /\.pmx$/i.test(p)), models = pmx.length > 0 ? pmx : convertible(files);
   if (models.length === 1) { await open(models[0]); return; }
   const chosen = await desktop!.chooseFile("model", path);
@@ -446,7 +452,7 @@ export async function openDroppedPath(path: string): Promise<void> {
 
 export async function openDropped(files: ReadonlyMap<string, File>): Promise<void> {
   const names = [...files.keys()];
-  const vmd = names.find((n) => /\.vmd$/i.test(n)), pmx = names.filter((n) => /\.pmx$/i.test(n)).sort((a, b) => a.length - b.length);
+  const vmd = names.find((n) => /\.vmd$/i.test(n)), vpd = names.find((n) => /\.vpd$/i.test(n)), pmx = names.filter((n) => /\.pmx$/i.test(n)).sort((a, b) => a.length - b.length);
   const [other] = convertible(names);
   if (pmx.length === 0 && other !== undefined) {
     const folder = other.slice(0, other.lastIndexOf("/") + 1);
@@ -456,7 +462,8 @@ export async function openDropped(files: ReadonlyMap<string, File>): Promise<voi
   }
   if (pmx.length === 0) {
     if (vmd) { loadMotion(new Uint8Array(await files.get(vmd)!.arrayBuffer()), fileName(vmd)); return; }
-    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMX、VRM、XPS、VMDのファイルが見つかりません");
+    if (vpd) { loadPose(new Uint8Array(await files.get(vpd)!.arrayBuffer()), fileName(vpd)); return; }
+    throw new Error(names.some((n) => /\.pmd$/i.test(n)) ? "PMDには対応していません。PMX Editor などでPMXに変換してください" : "PMX、VRM、XPS、VMD、VPDのファイルが見つかりません");
   }
   if (pmx.length > 1) toast(`PMXが${pmx.length}個ありました。「${pmx[0]}」を開きます`);
   const how = await askHowToOpen(fileName(pmx[0]));
@@ -499,14 +506,16 @@ async function loadModel(name: string, read: () => Promise<Opened>, agreed = fal
     settleProposal("rejected", "別のモデルが開かれました");
     set({ trial: null });
     dropAttachments();
+    setPosing(false);
     current = null;
+    posedFrom = null;
     doc = new PmxDocument(model, restored || notes ? null : model);
     meta = { base: saved, text, file: text, saved };
     doc.subscribe(onDocumentChange);
     receiver.reset();
     set({
       model, source, dirty: doc.dirty, revision: state.revision + 1, selection: null, textures: [], hidden: nothingHidden, playing: false,
-      morphWeights: {}, report: null, missing: [], dialog: null, loading: null,
+      morphWeights: {}, pose: restPose, report: null, missing: [], dialog: null, loading: null,
     });
     if (!restored) syncRecovery();
     document.title = `${source.name} - ${appName}`;
@@ -585,7 +594,7 @@ export function save(path?: string, existing: "ask" | "overwrite" | "refuse" = "
   saving = run.catch(() => {});
   return run;
 }
-function download(name: string, content: BlobPart): void {
+export function download(name: string, content: BlobPart): void {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([content]));
   a.download = name;
@@ -725,6 +734,7 @@ async function offerRecovery(): Promise<string | null> {
 
 export function loadMotion(bytes: Uint8Array, name: string): void {
   const matched = stage.loadMotion(bytes);
+  leavePosing();
   set({ motion: { name, duration: stage.duration }, dialog: null });
   if (matched.bones + matched.morphs === 0) toast("このモデルで動くボーンやモーフがありません", "error");
   setPlaying(true);
@@ -743,7 +753,7 @@ function onDocumentChange(): void {
   if (before === model) { set({ dirty: doc.dirty, steps: state.steps + 1 }); return; }
   set({
     steps: state.steps + 1, model, dirty: doc.dirty, revision: state.revision + 1, report: null, trial: null, toast: state.toast?.action ? null : state.toast,
-    selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden),
+    selection: remapSelection(before, model, state.selection), textures: followItems(before, model, "textures", state.textures), hidden: followHidden(before, model, state.hidden), pose: followPose(before, model, state.pose),
   });
   if (state.marks.length > 0) set({ marks: followMarks(before, model, state.marks) });
   if (current) current = { ...current, marks: followMarks(before, model, current.marks) };
@@ -773,7 +783,9 @@ const fromView = (target: Collection, indices: readonly number[]): readonly numb
 function syncStage(): void {
   const model = shown = displayedModel();
   if (!model) return;
+  const bones = stage.model?.bones;
   stage.show(model);
+  if (bones !== model.bones) stage.setPose(followPose(state.model!, model, state.pose), false);
   showHidden(hideTargets);
   // 道具が加えたものは、ふだん隠していても試しに見せる
   const { trial, overlays } = state, trying = trial !== null && model === trial.model;
@@ -785,9 +797,14 @@ function syncStage(): void {
 }
 /** 提案を試しに表示している間は、番号をそのモデルに合わせる */
 function showHidden(targets: readonly PickTarget[]): void {
-  const hidden = followHidden(state.model!, displayedModel()!, state.hidden);
-  for (const target of targets) stage.viewport.setHidden(target, hidden[target]);
+  const model = displayedModel()!, hidden = followHidden(state.model!, model, state.hidden), chosen = new Set(state.selection?.target === "bones" ? state.selection.indices : []);
+  // ポーズを付けているあいだは、MMDで操作できるボーンだけを出す
+  const aids = posesBones() ? new Set([...hidden.bones, ...model.bones.flatMap((b, i) => (canPose(b) || chosen.has(i) ? [] : [i]))]) : hidden.bones;
+  for (const target of targets) stage.viewport.setHidden(target, target === "bones" ? aids : hidden[target]);
 }
+
+/** 3Dビューのボーンが、ポーズを付けるためのものになっているか。ほかの対象を見ているあいだは、ふだんの編集をする */
+const posesBones = () => state.posing && state.tab === "bones" && shown === state.model;
 
 /** ミラー編集で、選択に合わせて一緒に変わる要素。両方が選ばれている組では、従う側 */
 export function mirroredItems({ model, selection: s, mirror } = state): number[] {
@@ -799,6 +816,8 @@ function showSelection(): void {
   const { model, selection, trial, gizmo, gizmoSpace } = state, apart = shown !== null && model !== null && shown !== model;
   // 変更案を見せているあいだは、つかんで動かせないようにする。動かしても、案のほうは変わらないため
   stage.viewport.setGizmo(apart ? "none" : gizmo, gizmoSpace);
+  stage.viewport.setPosing(posesBones());
+  if (state.posing) showHidden(["bones"]);
   if (!apart) { stage.viewport.setSelection(selection, mirroredItems()); return; }
   const chosen = trial && shown === trial.model && trial.select && trial.select.target !== "textures" ? { target: trial.select.target, indices: trial.select.indices } : remapSelection(model, shown!, selection);
   stage.viewport.setSelection(chosen);
@@ -832,6 +851,7 @@ export function edit(commands: readonly Command[], label: string, mergeKey?: str
 }
 function apply(commands: readonly Command[], label: string, mergeKey?: string, author: Author = "user"): void {
   if (!doc) throw new Error("モデルを開いてください");
+  endPose();
   const before = state;
   doc.apply(commands, { label, mergeKey, author, ...together });
   if (state.undoScope === "edits") return;
@@ -849,10 +869,12 @@ export const endEdit = () => doc?.endMerge();
 export function undo(): void { const e = step("before"); if (e) toast(`元に戻しました: ${e.label}`); }
 export function redo(): void { const e = step("after"); if (e) toast(`やり直しました: ${e.label}`); }
 function step(side: "before" | "after"): HistoryEntry<Seen> | null {
+  endPose();
   const { selection } = state, entry = (side === "before" ? doc?.undo() : doc?.redo()) ?? null, view = entry?.view;
   notedIn = null;
   if (!view) return entry;
   const to = view[side], from = view[side === "before" ? "after" : "before"];
+  if (to.pose) showPose(to.pose, true);
   if (to.hidden) { set({ hidden: to.hidden }); showHidden(hideTargets); }
   // 選択を履歴に入れない設定では、その後に選び直していれば、今の選択を残す
   if (to.selection !== undefined && (state.undoScope === "select" || sameSelection(selection, from.selection ?? null))) showChosen(to.selection);
@@ -900,6 +922,52 @@ export function setUndoScope(undoScope: UndoScope): void {
   doc?.forgetViews();
 }
 
+// ---- ポーズ ----
+
+/** 続けて変えている途中の、初めのポーズと、履歴での名前 */
+let posedFrom: { pose: Pose; label: string } | null = null;
+function showPose(pose: Pose, jump: boolean): void {
+  // モーションとは一緒に使わない。どちらが姿勢を決めているのか分からなくなるため
+  if (state.motion && state.motionOn) setMotionOn(false);
+  set({ pose });
+  stage.setPose(followPose(state.model!, shown ?? state.model!, pose), jump);
+}
+/** ポーズを変える。ドラッグの途中など、続けて変えるあいだはこれを呼び、終わりに endPose で1つの履歴にする */
+export function dragPose(pose: Pose, label: string, jump = false): void {
+  posedFrom ??= { pose: state.pose, label };
+  showPose(pose, jump);
+}
+/** ポーズは、設定に関わらず履歴に入れる。入れないと、戻そうとしてモデルの編集が戻ってしまう */
+export function endPose(): void {
+  const from = posedFrom;
+  posedFrom = null;
+  if (!doc || !from || from.pose === state.pose) return;
+  if (state.toast?.action) closeToast();
+  doc.note(from.label, { before: { pose: from.pose }, after: { pose: state.pose } });
+  notedIn = null;
+}
+export function cancelPose(): void {
+  if (posedFrom) showPose(posedFrom.pose, false);
+  posedFrom = null;
+}
+export function changePose(pose: Pose, label: string): void {
+  endPose();
+  dragPose(pose, label, true);
+  endPose();
+}
+/** ポーズを付け始める・終える。終えても、付けたポーズは残る */
+export function setPosing(posing: boolean): void {
+  if (!state.model || posing === state.posing) return;
+  commitInput();
+  if (posing && state.motion && state.motionOn) setMotionOn(false);
+  set({ posing });
+  if (posing) setTab("bones");
+  showSelection();
+  showHidden(["bones"]);
+}
+/** モーションを当てたら、つかめるポーズがないので終える */
+const leavePosing = () => { if (stage.motionOn && state.posing) setPosing(false); };
+
 /** 選択中の要素をまとめて変更する。 */
 export function editSelection(changes: Extract<Command, { op: "update" }>["changes"], label: string, mergeKey?: string): void {
   const s = state.selection;
@@ -940,6 +1008,7 @@ function movedAxes(target: GizmoChange["target"], index: number, path: string, v
   });
 }
 function onGizmo(change: GizmoChange): void {
+  if (change.pose) { onPoseGizmo(change); return; }
   if (change.phase === "start") grabbedModel = state.model;
   if (change.phase === "cancel") { doc?.cancelMerge(); return; }
   if (change.phase !== "start" && change.items.length > 0) {
@@ -1042,11 +1111,18 @@ function onTab(tab: EditTarget, list: string | null = null): Pick<EditorState, "
   if (layout !== state.layout) store("layout", layout);
   return { tab, layout };
 }
+/** 3Dビューで押したものを、編集しているモデルの番号に直す */
+function pickedNow(picked: PickResult | null): PickResult | null {
+  const [index] = picked ? fromView(picked.target, [picked.index]) : [];
+  if (index === undefined || !picked) return null;
+  // 体の上を押したときは、操作できるボーンまでたどる
+  const to = posesBones() && !(state.selection?.target === "bones" && state.selection.indices.includes(index)) ? posableBone(state.model!, index) : index;
+  return to < 0 ? null : { ...picked, index: to };
+}
 function onPick(picked: PickResult | null, event: PointerEvent): void {
   const extend = event.ctrlKey || event.metaKey || event.shiftKey, s = state.selection;
-  const [index] = picked ? fromView(picked.target, [picked.index]) : [];
-  if (picked && index === undefined) return;
-  const hit = picked && { ...picked, index: index! };
+  const hit = pickedNow(picked);
+  if (picked && !hit) return;
   if (!hit) {
     if (!extend && s) setSelection(s.target, []);
     return;
@@ -1304,13 +1380,16 @@ export function resetPhysics(): void {
 export function setPlaying(playing: boolean): void {
   stage.play(playing);
   set({ playing: stage.playing, motionOn: stage.motionOn });
+  if (stage.playing) leavePosing();
 }
 export function setMotionOn(on: boolean): void {
   stage.setMotion(on);
   set({ playing: stage.playing, motionOn: stage.motionOn });
+  leavePosing();
 }
 export function seekMotion(seconds: number): void {
   stage.seek(seconds);
+  leavePosing();
   setPlaying(false);
 }
 export function setMorphWeight(index: number, name: string, weight: number): void {
@@ -1332,9 +1411,10 @@ export function setDialog(dialog: EditorState["dialog"]): void {
       if (path) await save(path, "overwrite");
       return;
     }
-    const path = await desktop!.chooseFile(dialog === "openMotion" ? "motion" : "model", dialog === "openMotion" ? stored<string | null>("motion-path", near) : near);
+    const kind = dialog === "openMotion" ? "motion" : dialog === "openPose" ? "pose" : "model";
+    const path = await desktop!.chooseFile(kind, kind === "model" ? near : stored<string | null>(`${kind}-path`, near));
     if (!path) return;
-    if (dialog === "openMotion") store("motion-path", path);
+    if (kind !== "model") store(`${kind}-path`, path);
     await (dialog === "openReference" ? openReference(path) : openPath(path));
   });
 }
@@ -1559,7 +1639,7 @@ function dropAttachments(): void {
 }
 
 function viewContext(): unknown {
-  const { model, hidden, shading, shadingModel, motion, motionOn, physics, view } = state, { look } = stage.viewport;
+  const { model, hidden, shading, shadingModel, motion, motionOn, physics, pose, view } = state, { look } = stage.viewport;
   if (!model) return null;
   const vec = (v: readonly number[]) => v.map((x) => Math.round(x * 100) / 100), seen = stage.viewport.visibleMaterials();
   return {
@@ -1568,7 +1648,7 @@ function viewContext(): unknown {
     ...(seen.length > 15 ? { otherVisibleMaterials: seen.length - 15 } : {}),
     ...(hidden.materials.size > 0 ? { hiddenByUser: [...hidden.materials].slice(0, 30).map((index) => ({ index, name: model.materials[index].name })) } : {}),
     ...(shading === "material" ? { shadingModel, shadows: state.shadows, ...(isStandardLight(state) ? {} : { lighting: lightLabel(state) }) } : { shading }),
-    pose: motion && motionOn ? `モーション「${motion.name}」の ${stage.time.toFixed(1)}秒` : physics ? "初期姿勢（物理は動作中）" : "初期姿勢",
+    pose: motion && motionOn ? `モーション「${motion.name}」の ${stage.time.toFixed(1)}秒` : isRest(pose) ? `初期姿勢${physics ? "（物理は動作中）" : ""}` : poseText(model, pose),
   };
 }
 

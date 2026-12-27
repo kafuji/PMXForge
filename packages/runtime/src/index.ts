@@ -12,3 +12,7 @@ export { canShake, Shaker, shakeKinds, shakes } from "./shake.ts";
 export type { ShakeKind } from "./shake.ts";
 export { runPhysicsTest } from "./physics-test.ts";
 export type { PhysicsProblem, PhysicsReport, PhysicsShake, PhysicsTestOptions } from "./physics-test.ts";
+export { applyPose, blockingIks, canPose, clearBones, flipPose, holdBones, ikGroup, isRest, mirrorBone, posableBone, readPose, restBone, restPose, setIk, withBones } from "./pose.ts";
+export type { BonePose, Pose } from "./pose.ts";
+export { poseFromVpd, readVpd, vpdFromPose, writeVpd } from "./vpd.ts";
+export type { Vpd } from "./vpd.ts";
