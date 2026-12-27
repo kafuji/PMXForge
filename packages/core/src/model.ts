@@ -33,6 +33,9 @@ export interface PmxInfo {
   readonly nameEn: string;
   readonly comment: string;
   readonly commentEn: string;
+  /** MMDエフェクトの、モデル全体への割り当てと表示。PMXには入らず、隣の割り当てファイル（effects.ts）に書く */
+  readonly effect: string;
+  readonly effectShow: string;
 }
 
 export const WeightType = { BDEF1: 0, BDEF2: 1, BDEF4: 2, SDEF: 3, QDEF: 4 } as const;
@@ -90,6 +93,10 @@ export interface PmxMaterial {
   readonly emissionColor: Vec3;
   /** 0以上。色に掛ける */
   readonly emissionIntensity: number;
+  /** MMDエフェクト（.fx）のパス。空なら指定なし（モデル全体の割り当てに従う）、none なら掛けない。PMXには入らず、隣の割り当てファイル（effects.ts）に書く */
+  readonly effect: string;
+  /** エフェクトを表示するか。"true" か "false"。空なら指定なし。effect と同じ所に書く */
+  readonly effectShow: string;
   /** この材質が使う面の頂点番号の個数（3の倍数） */
   readonly indexCount: number;
 }

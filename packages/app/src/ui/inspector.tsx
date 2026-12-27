@@ -8,7 +8,7 @@ import { copyItems, pasteFields } from "../csv.ts";
 import { gradientCommands, renamed } from "../tools.ts";
 import type { Renaming } from "../tools.ts";
 import { command, runCommand, withKey } from "../commands.ts";
-import { ChoiceSelect, ColorInput, groupStyles, IconButton, modeStyles, Popover, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
+import { ChoiceSelect, ColorInput, EffectInput, groupStyles, IconButton, modeStyles, Popover, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
 import { Icon } from "./icons.tsx";
 import { NumberInput, parseNumber, showNumber } from "./number.tsx";
 import type { NumberAction } from "./number.tsx";
@@ -52,7 +52,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
       <MirrorNote model={model} selection={selection} />
       <Actions target={target} />
       {[...groups].map(([name, entries]) => (
-        <Section key={name} title={name} tools={name === "質感" || name === "発光・合成" ? undefined : <span className="group-tools">
+        <Section key={name} title={name} tools={name === "質感" || name === "発光・合成" || name === "MMDエフェクト" ? undefined : <span className="group-tools">
               <IconButton icon="copy" label={`「${name}」の値をコピー`} disabled={!single} onClick={() => attempt(() => copyItems(target, indices, { name: false, fields: copied(entries) }))} />
               <IconButton icon="paste" label={`コピーした「${name}」の値を、選んでいるすべてに貼り付け`} onClick={() => attempt(() => pasteFields(target, copied(entries), name))} />
             </span>}>
@@ -103,6 +103,7 @@ function FieldRow({ model, target, indices, items, path, field, change }: RowPro
     case "text":
       wide = field.multiline ?? false;
       if (indices.length > 1 && (path === "name" || path === "nameEn")) { body = <RenameMany {...{ target, indices, items, path, field }} />; break; }
+      if (path === "effect") { wide = true; body = <EffectInput model={model} label={field.label} value={read(path)} placeholder={model.info.effect === "" ? "指定なし" : `モデル全体に従う（${model.info.effect}）`} onCommit={(value) => change({ path, value }, field.label, false)} />; break; }
       body = <TextInput label={field.label} multiline={field.multiline} value={read(path)} onCommit={(value) => change({ path, value }, field.label, false)} />;
       break;
     case "float":

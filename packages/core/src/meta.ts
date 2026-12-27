@@ -123,17 +123,18 @@ export function followMaterials(before: PmxModel, after: PmxModel): number[] {
 
 /** 編集の控えに添える、PMXに入らないもの。saved はファイルにあるモデル */
 export const noteMaterials = (saved: PmxModel, model: PmxModel): string =>
-  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), strengths: model.materials.map((x) => x.surfaceStrength), blends: model.materials.map((x) => x.blend), emissions: model.materials.map((x) => hints.emission.of(x)), from: followMaterials(model, saved), names: saved.materials.map((x) => x.name) });
-/** 控えたPMXに、メタ情報の項目と、saved のどの材質かを戻す。note がないか合わなければ、番号と名前で探す。0.5.0 の控えには、合成と発光がない。 */
+  JSON.stringify({ surfaces: model.materials.map((x) => x.surface), strengths: model.materials.map((x) => x.surfaceStrength), blends: model.materials.map((x) => x.blend), emissions: model.materials.map((x) => hints.emission.of(x)), effects: [model.info, ...model.materials].map((x) => [x.effect, x.effectShow]), from: followMaterials(model, saved), names: saved.materials.map((x) => x.name) });
+/** 控えたPMXに、メタ情報の項目と、saved のどの材質かを戻す。note がないか合わなければ、番号と名前で探す。0.5.0 の控えには合成と発光が、0.7.0 の控えにはエフェクトがない。 */
 export function recallMaterials(saved: PmxModel, model: PmxModel, note: string | null): PmxModel {
-  const { surfaces, strengths, blends, emissions, from, names } = (note === null ? {} : parse(note)) as { surfaces?: string[]; strengths?: number[]; blends?: string[]; emissions?: (Emission | null)[]; from?: number[]; names?: string[] };
+  const { surfaces, strengths, blends, emissions, effects, from, names } = (note === null ? {} : parse(note)) as { surfaces?: string[]; strengths?: number[]; blends?: string[]; emissions?: (Emission | null)[]; effects?: [string, string][]; from?: number[]; names?: string[] };
   const kept = surfaces?.length === model.materials.length && strengths?.length === model.materials.length && from?.length === model.materials.length
     && names?.length === saved.materials.length && names.every((x, i) => x === saved.materials[i].name);
   const to = kept ? [] : saved.materials.map((_, i) => followItems(saved, model, "materials", [i])[0] ?? -1);
-  return markMaterials({ ...model, materials: model.materials.map((x, i) => {
+  const effectOf = (at: number, old: { readonly effect: string; readonly effectShow: string } | undefined) => { const x = kept ? effects?.[at] : undefined; return { effect: x?.[0] ?? old?.effect ?? "", effectShow: x?.[1] ?? old?.effectShow ?? "" }; };
+  return markMaterials({ ...model, info: { ...model.info, ...effectOf(0, saved.info) }, materials: model.materials.map((x, i) => {
     const old = saved.materials[kept ? from[i] : to.indexOf(i)] as PmxMaterial | undefined;
     return { ...x, surface: kept ? surfaces[i] : old?.surface ?? "", surfaceStrength: kept ? strengths[i] : old?.surfaceStrength ?? 1,
-      blend: kept && blends ? blends[i] : old?.blend ?? "", ...hints.emission.fields(kept && emissions ? emissions[i] : old ? hints.emission.of(old) : null), [origin]: old?.[origin] };
+      blend: kept && blends ? blends[i] : old?.blend ?? "", ...hints.emission.fields(kept && emissions ? emissions[i] : old ? hints.emission.of(old) : null), ...effectOf(i + 1, old), [origin]: old?.[origin] };
   }) });
 }
 

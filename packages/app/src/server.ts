@@ -1,7 +1,7 @@
 /** ローカルサーバーとの通信。コマンドかアプリから開いたときだけ使える。 */
 import type { TextureSource } from "@pmxforge/render";
 import { decodeImage } from "@pmxforge/render";
-import { metaPath } from "@pmxforge/core";
+import { effectsPath, effectsToRaw, metaPath } from "@pmxforge/core";
 import { chooseInPage } from "./choice.ts";
 
 function readToken(): string | null {
@@ -20,7 +20,7 @@ export function initialPath(): string | null {
 
 /** デスクトップアプリで動いているときだけ使える機能。中身は packages/desktop/src/preload.ts */
 export interface Desktop {
-  chooseFile(kind: "model" | "motion" | "image" | "csv", near: string | null): Promise<string | null>;
+  chooseFile(kind: "model" | "motion" | "image" | "csv" | "effect", near: string | null): Promise<string | null>;
   chooseSavePath(kind: "model" | "csv", near: string): Promise<string | null>;
   pathOf(file: File): string;
   onOpen(run: (path: string) => void): void;
@@ -97,6 +97,12 @@ export interface MetaFile { readonly text: string | null; readonly mtime: string
 export async function readMetaFile(modelPath: string): Promise<MetaFile> {
   const file = await readFile(metaPath(modelPath)).catch(missingAsNull);
   return file ? { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(file.bytes), mtime: file.mtime } : { text: null, mtime: "0" };
+}
+
+/** モデルの隣の、MMDエフェクトの割り当てファイル。text は core の effectsToRaw の形 */
+export async function readEffectsFile(modelPath: string): Promise<MetaFile> {
+  const file = await readFile(effectsPath(modelPath)).catch(missingAsNull);
+  return file ? { text: effectsToRaw(file.bytes), mtime: file.mtime } : { text: null, mtime: "0" };
 }
 
 /** 保存していない編集の控え。落ちた後に、続きから始めるためのもの */
@@ -179,8 +185,10 @@ export interface ModelSource extends TextureSource {
   readonly missing: Set<string>;
   /** 隣のメタ情報ファイルを、今の中身で読む */
   readonly meta: () => Promise<MetaFile>;
-  /** 開いてから、メタ情報ファイルの .bak を残したか */
-  metaBackedUp?: boolean;
+  /** 隣の、MMDエフェクトの割り当てファイルを、今の中身で読む */
+  readonly effects: () => Promise<MetaFile>;
+  /** 開いてから .bak を残した、隣のファイル（メタ情報、割り当て）の場所 */
+  readonly besideBackedUp?: Set<string>;
   /** VRMやXPSを変換して開いたもの。保存するまで path はない */
   readonly converted?: Converted;
   /** テクスチャのファイルを見張り、書き換わるたびに知らせる。止めるか、つながりが切れるまで続く。見張れない開き方なら null */
@@ -191,7 +199,7 @@ export interface ModelSource extends TextureSource {
 export function fileSource(path: string, mtime: string | null): ModelSource {
   const missing = new Set<string>(), base = { path };
   return {
-    path, mtime, missing, base, meta: () => readMetaFile(path), name: path.split(/[\\/]/).at(-1)!,
+    path, mtime, missing, base, meta: () => readMetaFile(path), effects: () => readEffectsFile(path), besideBackedUp: new Set(), name: path.split(/[\\/]/).at(-1)!,
     async load(texture) {
       try {
         const res = await api(`texture?model=${encodeURIComponent(base.path)}&path=${encodeURIComponent(texture)}`);
@@ -214,6 +222,7 @@ export function convertedSource(name: string, original: ModelSource, files: read
   return {
     name, path: null, mtime: null, base: null, missing, watch: null,
     async meta() { return { text: null, mtime: "0" }; },
+    async effects() { return { text: null, mtime: "0" }; },
     converted: { from: original.path, images, settle: (to) => { saved = to; } },
     async load(texture) {
       const own = saved ? undefined : images.get(texture), image = await (own ? decodeImage(own.slice().buffer, texture).catch(() => null) : (saved ?? original).load(texture));
@@ -256,6 +265,7 @@ export function droppedSource(modelPath: string, files: ReadonlyMap<string, File
   return {
     path: null, mtime: null, base: null, missing, watch: null,
     async meta() { return { text: await byPath.get(normal(metaPath(modelPath)))?.text() ?? null, mtime: "0" }; },
+    async effects() { const file = byPath.get(normal(effectsPath(modelPath))); return { text: file ? effectsToRaw(new Uint8Array(await file.arrayBuffer())) : null, mtime: "0" }; },
     name: modelPath.split("/").at(-1)!,
     async load(texture) {
       const file = byPath.get(normal(base + texture.replaceAll("\\", "/")));
