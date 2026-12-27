@@ -396,23 +396,24 @@ export class ModelView {
     return total && Number.isFinite(x + y + z) ? out.set(x, y, z) : null;
   }
 
-  /** PMX座標での範囲。indices を渡せばその材質だけ、なければ見えている材質すべて */
-  bounds(indices: readonly number[] | null, box: THREE.Box3): THREE.Box3 {
+  /** PMX座標での範囲。indices を渡せばその材質だけ、なければ見えている材質すべて。bones を渡せば、いちばん強いウェイトがそのボーンの頂点だけ */
+  bounds(indices: readonly number[] | null, box: THREE.Box3, bones: ReadonlySet<number> | null = null): THREE.Box3 {
     box.makeEmpty();
     const { runtime, model } = this;
     if (!runtime || !model) return box;
     const wanted = indices ? new Set(indices) : null;
-    const { count } = model.vertices;
+    const { count, boneIndices, boneWeights } = model.vertices;
     const point = new THREE.Vector3();
+    const belongs = (v: number) => { let best = v * 4; for (let k = best + 1; k < v * 4 + 4; k++) if (boneWeights[k] > boneWeights[best]) best = k; return bones!.has(boneIndices[best]); };
     faceRanges(model).forEach(([start, end], i) => {
       if (wanted ? !wanted.has(i) : !this.isDrawn(i)) return;
       for (let k = start; k < end; k++) {
         const v = model.indices[k];
-        if (v >= count) continue;
+        if (v >= count || (bones && !belongs(v))) continue;
         if (this.skinned(v, point)) box.expandByPoint(point);
       }
     });
-    if (box.isEmpty() && !wanted && model.materials.length && this.hidden.size) {
+    if (box.isEmpty() && !wanted && !bones && model.materials.length && this.hidden.size) {
       return this.bounds(model.materials.map((_, i) => i), box);
     }
     return box;

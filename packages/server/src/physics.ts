@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { severityLabels } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
-import type { PhysicsReport, PhysicsSettings, ShakeKind } from "@pmxforge/runtime";
+import type { PhysicsReport, PhysicsSettings, ShakeKind, StandardPoseId } from "@pmxforge/runtime";
 import { UserError, toUserError } from "./errors.ts";
 
 /** runtime を読み込まずに使えるよう、名前だけをここにも置く */
@@ -16,6 +16,12 @@ export const shakeHelp: Readonly<Record<ShakeKind, string>> = {
   bust: "胸向け。ジャンプと、胸のひねり・横振り", skirt: "スカート向け。腰振り、もも上げ、足踏み", twirl: "マント、しっぽ、広がるスカート向け。1回転して急に止まる",
 };
 export const shakeNames = Object.keys(shakeHelp) as [ShakeKind, ...ShakeKind[]];
+/** 定番のポーズ。shakeHelp と同じ理由で、名前だけを置く */
+export const poseHelp: Readonly<Record<StandardPoseId, string>> = {
+  "arms-up": "腕を上げる", "arms-side": "腕を横に広げる", "arms-forward": "腕を前に出す", "arms-down": "腕を下ろす", elbows: "ひじを曲げる", grip: "手を握る", twist: "体をひねる", bend: "前にかがむ",
+  arch: "後ろにそらす", lean: "横に倒す", look: "振り向く", "leg-up": "片足を上げる", stride: "大きく踏み出す", "legs-apart": "足を開く", crouch: "しゃがむ",
+};
+export const poseNames = Object.keys(poseHelp) as [StandardPoseId, ...StandardPoseId[]];
 
 const wasmName = "ammo.wasm.wasm";
 

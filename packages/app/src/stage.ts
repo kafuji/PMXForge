@@ -1,6 +1,6 @@
 /** 表示・姿勢・物理・モーションをまとめて動かす。React からは独立している。 */
 import type { PmxModel } from "@pmxforge/core";
-import { applyPose, loadPhysicsEngine, ModelRuntime, MotionPlayer, readVmd, restPose, runPhysicsTest, Shaker } from "@pmxforge/runtime";
+import { applyPose, loadPhysicsEngine, ModelRuntime, MotionPlayer, partway, readPose, readVmd, restPose, runPhysicsTest, Shaker } from "@pmxforge/runtime";
 import type { Pose, PhysicsEngine, PhysicsReport, PhysicsSettings, PhysicsTestOptions, PhysicsWorld, ShakeKind, VmdMotion } from "@pmxforge/runtime";
 import { Viewport } from "@pmxforge/render";
 import type { TextureSource } from "@pmxforge/render";
@@ -160,6 +160,30 @@ export class Stage {
     if (jump) { this.world?.reset(); this.restPose(); return; }
     this.shaker?.lift(this.runtime);
     this.pose();
+  }
+  /**
+   * 画面の姿勢も揺れも変えずに、別の姿にして run を動かす。run は、終わるまで待たずに描ききること。
+   * settle 秒だけ、揺れものを動かしてから見る。初期姿勢から少しずつ曲げるので、足がスカートを突き抜けない。
+   */
+  async aside<T>({ pose, morphs }: { pose?: Pose; morphs?: readonly (readonly [number, number])[] }, settle: number, run: () => T): Promise<T> {
+    const engine = settle > 0 ? await this.loadEngine() : null, { runtime } = this;
+    if (!runtime) throw new Error("先にモデルを開いてください");
+    const world = engine?.createWorld(runtime.model, this.settings) ?? null;
+    try {
+      return runtime.aside(world, () => {
+        if (morphs) { runtime.morphWeights.fill(0); for (const [i, weight] of morphs) runtime.morphWeights[i] = weight; }
+        if (world) {
+          const goal = pose ?? readPose(runtime), step = 1 / 60, bending = 0.8;
+          for (let t = 0; t < bending + settle; t += step) { applyPose(runtime, partway(goal, Math.min(1, t / bending))); runtime.evaluate(step); }
+        }
+        if (pose) applyPose(runtime, pose);
+        runtime.evaluate(0);
+        return run();
+      });
+    } finally {
+      world?.dispose();
+      this.viewport.invalidate();
+    }
   }
   /** 今の姿勢を調べる。runtime を書き換えたら、あとで setPose で当て直すこと */
   study<T>(run: (runtime: ModelRuntime) => T): T {
