@@ -4,7 +4,7 @@
 import { CommandError, readPath, select } from "./commands.ts";
 import type { Selector } from "./commands.ts";
 import type { DiffEntry, ValueChange } from "./diff.ts";
-import { tidyFloat } from "./format.ts";
+import { tidyDegrees, tidyFloat } from "./format.ts";
 import type { PmxModel, PmxMorph } from "./model.ts";
 import { collectionLabels, collections, getCollection, infoFields, itemFields, itemName, readOnlyPaths } from "./schema.ts";
 import type { Collection, Field } from "./schema.ts";
@@ -309,7 +309,7 @@ function valueText(field: Field | undefined, value: unknown): string {
   }
   const angle = field?.kind === "vec" && field.angle === true;
   if (Array.isArray(value) && value.every((x) => typeof x === "number")) {
-    return `(${value.map((x) => (angle ? `${Number((x * 180 / Math.PI).toFixed(2))}°` : tidyFloat(x))).join(", ")})`;
+    return `(${value.map((x) => (angle ? `${tidyDegrees(x)}°` : tidyFloat(x))).join(", ")})`;
   }
   if (Array.isArray(value)) return `${value.length}件`;
   if ("indices" in (value as object)) return `${(value as { indices: ArrayLike<number> }).indices.length ?? "?"}件`;

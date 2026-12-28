@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCommands, bySeverity, CommandError, diffModels, followItems, isAtLeast, isEdit, itemDefaults, PmxDocument, readPmx, tidyFloat, validateModel, writePmx } from "../src/index.ts";
+import { anglesToQuaternion, applyCommands, bySeverity, calculate, CommandError, diffModels, followItems, isAtLeast, isEdit, itemDefaults, numberText, PmxDocument, quaternionToTidyAngles, readPmx, tidyDegrees, tidyFloat, validateModel, writePmx } from "../src/index.ts";
 import { makeModel } from "./fixture.ts";
 
 for (const version of [2, 2.1] as const) for (const encoding of [0, 1] as const) {
@@ -211,4 +211,29 @@ test("値の誤りは、画面での呼び名とパスで知らせる", () => {
   const model = makeModel(), change = (target: "rigidBodies" | "bones", path: string, value: unknown) => () => applyCommands(model, [{ op: "update", target, where: { indices: [0] }, changes: [{ path, value }] }]);
   assert.throws(change("rigidBodies", "size.1", -1), /「サイズ Y（size\.1）」は0以上の範囲で指定してください: -1/);
   assert.throws(change("bones", "ik", { target: 0, loopCount: 1, limitAngle: 1, links: [{ bone: 99 }] }), /「IK リンク 1番目 ボーン（ik\.links\.0\.bone）」/);
+});
+
+test("数値は丸めずに、いちばん短く見せる", () => {
+  const text = (v: number) => numberText(tidyFloat(Math.fround(v)));
+  assert.deepEqual([0.9999, 0.999999, 1.3, 12.34567, -4.37e-8, 0, 1].map(text), ["0.9999", "0.999999", "1.3", "12.34567", "-0.0000000437", "0", "1"]);
+  const radians = (d: number) => Math.fround(d * Math.PI / 180);
+  assert.deepEqual([30, 89.9999, -0.05, 0].map((d) => tidyDegrees(radians(d))), [30, 89.9999, -0.05, 0]);
+});
+
+test("見えている値どうしで足し引きし、単精度の誤差を見せない", () => {
+  let angle = 0, size = 0;
+  for (let i = 1; i <= 90; i++) {
+    angle = Math.fround(calculate("add", angle, Math.fround(Math.PI / 180), true));
+    size = Math.fround(calculate("add", size, Math.fround(0.01)));
+    assert.equal(tidyDegrees(angle), i);
+    assert.equal(tidyFloat(size), Number((i / 100).toFixed(2)));
+  }
+  assert.equal(tidyFloat(Math.fround(calculate("mul", Math.fround(1.1), 3))), 3.3);
+});
+
+test("四元数の角度は、誤差を除いた最も短い度で見せる", () => {
+  for (const turn of [[30, 0, 0], [12.5, -45, 170], [90, 20, 0], [0.01, 29.999, 0]]) {
+    const q = anglesToQuaternion(turn.map((d) => d * Math.PI / 180) as [number, number, number]).map(Math.fround) as [number, number, number, number];
+    assert.deepEqual(quaternionToTidyAngles(q).map(tidyDegrees), turn);
+  }
 });
