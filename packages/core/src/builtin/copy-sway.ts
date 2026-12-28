@@ -5,7 +5,7 @@ import type { PmxJoint, PmxModel, PmxRigidBody, Vec3 } from "../model.ts";
 import { pairNotes } from "../pairs.ts";
 import type { PairRow } from "../pairs.ts";
 import type { Tool } from "../plugin.ts";
-import { itemFields } from "../schema.ts";
+import { inRange, itemFields } from "../schema.ts";
 import { groupWith, placer, swayGroups } from "../sway-groups.ts";
 import type { Link, Strand, SwayGroup } from "../sway-groups.ts";
 import { bodyGroups, jointGroups } from "./copy.ts";
@@ -64,7 +64,7 @@ export const copySway: Tool = {
     const bodyPaths = paths(swayBodies), jointPaths = paths(jointGroups), commands: Command[] = [], touched: number[] = [];
     if (here.length === 0) { note("ジョイントや物理演算で揺れる剛体が、このモデルにありません", "warning"); return; }
     if (bodyPaths.length + jointPaths.length === 0) { note("写す項目が選ばれていません", "warning"); return; }
-    let left = 0, turned = 0;
+    let left = 0, turned = 0, linked = 0;
     for (const row of rows) {
       if (row.from < 0) continue;
       const group = groupWith(here, row.index)!, source = groupWith(there, row.from)!;
@@ -78,7 +78,7 @@ export const copySway: Tool = {
         const spots = bodySpots(from, like, placeThere);
         for (const { item: b, t, at } of strand.bodies.map((b) => ({ item: b, t: levelOf(strand, strand.levels.get(b)!), at: placeHere(now.rigidBodies[b].position) }))) {
           const [low, high, k] = around(spots, t, at);
-          const changes = bodyPaths.map((path): Change => ({ path, value: between(readPath(low, itemFields.rigidBodies, path), readPath(high, itemFields.rigidBodies, path), stepped.has(path) ? Math.round(k) : k, false) }));
+          const changes = bodyPaths.map((path): Change => ({ path, value: inRange("rigidBodies", path, between(readPath(low, itemFields.rigidBodies, path), readPath(high, itemFields.rigidBodies, path), stepped.has(path) ? Math.round(k) : k, false)) }));
           if (changes.length > 0) commands.push({ op: "update", target: "rigidBodies", where: { indices: [b] }, changes });
           touched.push(b);
           bodies++;
@@ -92,6 +92,7 @@ export const copySway: Tool = {
           if (mine >= 0 && theirs >= 0 && mine !== theirs && uneven(a)) turned++;
           commands.push({ op: "update", target: "joints", where: { indices: [link.joint] }, changes: jointPaths.map((path): Change => ({ path, value: between(readPath(a, itemFields.joints, path), readPath(b, itemFields.joints, path), k, path.startsWith("angularM")) })) });
           joints++;
+          linked++;
         }
       }
       note(`「${row.name}」←「${row.fromName}」${row.how === "guess" ? "（推定）" : ""}: 剛体${bodies}個、ジョイント${joints}個${resized ? "。節の数が違うので、根元から先までの間の値を補う" : ""}`);
@@ -100,6 +101,6 @@ export const copySway: Tool = {
     const { alone } = pairNotes(rows);
     if (alone) note(alone, "warning");
     if (left > 0) note(`お手本に、横のつなぎか裏ジョイントがないので、ジョイント${left}個は変えない`, "warning");
-    if (turned > 0) note(`ジョイント${turned}個は、軸の向きがお手本と違う。X・Y・Z の範囲やばねが、別の向きに効くことがある。「揺らす」で確かめる`, "warning");
+    if (turned > 0) note(`ジョイント${linked}個のうち${turned}個は、軸の向きがお手本と違う。X・Y・Z の範囲やばねが、別の向きに効くことがある。「揺らす」で確かめる`, turned * 4 >= linked ? "warning" : "info");
   },
 };

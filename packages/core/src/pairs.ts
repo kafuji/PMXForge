@@ -34,8 +34,11 @@ function matchItems(target: Collection, model: PmxModel, reference: PmxModel): (
   const named = (m: PmxModel): readonly Named[] => (getCollection(m, target) as readonly (Named | string)[]).map((x) => (typeof x === "string" ? { name: x } : x));
   const here = named(model), there = named(reference);
   const boneOf = (m: PmxModel, x: Named) => { const name = target === "rigidBodies" ? m.bones[(x as unknown as { bone: number }).bone]?.name : target === "bones" ? x.name : undefined; return name === undefined ? null : standardName(name); };
+  // 英名は、まとめて写しただけの同じ名前が並ぶことがあるので、両方に1つずつのときだけ使う
+  const nameEn = (x: Named) => tightName(x.nameEn ?? ""), once = [here, there].map((list) => { const seen = counted(list, nameEn), twice = new Set(list.flatMap((x, i) => (seen[i] > 0 ? [nameEn(x)] : []))); return (key: string) => !twice.has(key); });
+  const english = (_: PmxModel, x: Named) => { const key = nameEn(x); return key.length > 1 && once.every((f) => f(key)) ? key : null; };
   const keys: readonly (readonly ["same" | "guess", (m: PmxModel, x: Named) => string | null])[] = [
-    ["same", (_, x) => x.name], ["same", (_, x) => tightName(x.name)], ["guess", boneOf], ["guess", (_, x) => tightName(x.nameEn ?? "")],
+    ["same", (_, x) => x.name], ["same", (_, x) => tightName(x.name)], ["guess", boneOf], ["guess", english],
   ];
   const tries = keys.map(([how, key]) => ({ how, key: (x: Named) => key(model, x), find: finder(there, (x) => key(reference, x)), nth: counted(here, (x) => key(model, x)) }));
   const meanings = target === "materials" ? there.map((x) => meaningOf(x.name)) : [];
@@ -55,10 +58,8 @@ function matchGroup(group: SwayGroup, groups: readonly SwayGroup[]): readonly [S
   if (exact) return [exact, "same"];
   const scores = groups.map((g) => { const near = closeness(group.meaning, g.meaning); return near < closeEnough ? 0 : near + (g.region === group.region ? 0.3 : 0); }), best = Math.max(0, ...scores);
   if (best > 0) return [groups[scores.indexOf(best)], "guess"];
-  if (same.length > 0) return [same[0], "guess"];
-  // 名前から何も分からないときは、同じ所に付いたものが1つだけなら、それとみなす
-  const beside = groups.filter((g) => g.region === group.region && g.region !== "");
-  return beside.length === 1 && (group.meaning.all.size === 0 || beside[0].meaning.all.size === 0) ? [beside[0], "guess"] : [null, "none"];
+  // 付いている所だけでは決めない。髪と耳、胸とネクタイのような、違うものを組にしてしまう
+  return same.length > 0 ? [same[0], "guess"] : [null, "none"];
 }
 
 /** 対応表の行。selection のそれぞれ（by が sway なら、それを含むまとまり。選んでいなければすべて）に、相手を決める */

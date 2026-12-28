@@ -5,7 +5,7 @@ import { pairNotes } from "../pairs.ts";
 import type { PairRow } from "../pairs.ts";
 import type { PmxJoint, PmxMaterial, PmxModel, PmxRigidBody } from "../model.ts";
 import type { Tool } from "../plugin.ts";
-import { collectionLabels, itemFields } from "../schema.ts";
+import { collectionLabels, inRange, itemFields } from "../schema.ts";
 
 export interface Kinds { materials: PmxMaterial; rigidBodies: PmxRigidBody; joints: PmxJoint }
 export interface Group<T> {
@@ -39,7 +39,7 @@ function copier<C extends keyof Kinds>(id: string, target: C, never: string, gro
         if (!from) return [];
         copied++;
         const changes = chosen.flatMap((g): Change[] => {
-          if (g.when?.(from) !== false) return g.paths.map((path) => ({ path, value: readPath(from, itemFields[target], path) }));
+          if (g.when?.(from) !== false) return g.paths.map((path) => ({ path, value: inRange(target, path, readPath(from, itemFields[target], path)) }));
           refused.set(g.why!, [...refused.get(g.why!) ?? [], to.name]);
           return [];
         });

@@ -81,3 +81,17 @@ test("対象にない要素を指定した対応表は、断る", () => {
   assert.throws(() => pairTables(tool, here, here, [0], { pairs: [{ index: 1, from: 0 }] }), /対象に入っていません/);
   assert.equal(pairTables(tool, here, here, [0], { from: 1 }).length, 0);
 });
+
+test("実モデルにあった紛らわしい名前", () => {
+  const like = (a: string, b: string) => closeness(meaningOf(a), meaningOf(b)) >= closeEnough;
+  for (const [a, b] of [["髪 後ろ", "hair_back"], ["前髮", "hair_front0"], ["eyes_0white", "白目"], ["胸 mune", "breast_wj"], ["髪リボン", "ribon"]]) assert.ok(like(a, b), `${a} ${b}`);
+  for (const [a, b] of [["FX/Eye/Heart", "eye"], ["髪影", "髪"], ["face/tongue", "face"], ["髪 後ろ", "前髪"], ["乳首", "胸"]]) assert.ok(!like(a, b), `${a} ${b}`);
+  // どの材質にも同じ英名が付いていれば、使わない
+  const junk = (...names: string[]): PmxModel => ({ ...base, materials: names.map((name) => ({ ...itemDefaults.materials, name, nameEn: "mat" })) });
+  assert.deepEqual(matched(junk("甲", "乙"), junk("丙")), [[null, "none"], [null, "none"]]);
+});
+
+test("お手本の範囲の外の値は、範囲に収めて写す", async () => {
+  const reference = strands("髪", [2], [1, 2]), wild = { ...reference, rigidBodies: reference.rigidBodies.map((b) => ({ ...b, restitution: 6 })) };
+  assert.equal((await sway(strands("髪", [2], [9, 9]), wild)).model.rigidBodies[1].restitution, 1);
+});
