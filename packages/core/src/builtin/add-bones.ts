@@ -224,7 +224,7 @@ const makers: Record<Kind, (rig: Rig) => void> = {
       const [name, hand, thumb] = ["親指０", "手首", "親指１"].map((x) => s + x);
       if (!rig.ready(name, hand, thumb)) continue;
       const a = rig.at(hand), b = rig.at(thumb), { layer } = rig.bone(thumb), start = lerp(a, b, 0.4), size = length(sub(b, a));
-      rig.add({ name, nameEn: `thumb0_${s === "左" ? "L" : "R"}`, at: rig.find(thumb), parent: rig.find(hand), position: start, layer, flags: turn, tailBone: rig.find(thumb) }, null);
+      rig.add({ name, nameEn: `thumb0_${s === "左" ? "L" : "R"}`, at: rig.find(thumb), parent: rig.find(hand), position: start, layer, flags: turn, tailBone: rig.find(thumb) }, thumb);
       rig.update(name, { tailBone: rig.find(thumb) });
       if (rig.bone(thumb).parent === rig.find(hand)) rig.adopt(name, [rig.find(thumb)]);
       // 親指の付け根のまわりだけ。先へ行くほど、線に近いほど強い
