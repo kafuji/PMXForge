@@ -268,6 +268,7 @@ class Viewport {
 | `inspectMesh` | `{ where?, checks?, places?, numbers? }` → 範囲の要約と、見つけた問題の場所と番号 |
 | `uvMap` | `{ where?, checks?, … }` → UVをテクスチャに重ねた図（`screenshot` と同じ形） |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
+| `bakePose` | `{ match?, preset?, bones?, label?, reason?, dryRun? }` → `propose` と同じ形に、合わせた角度と長さを足したもの |
 | `poseTest` | `{ only?, shots? }` → PoseReport。`shots` の書き方は `screenshot` と同じ |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
 | `attachments` | `{}` → `{ images: [{ mimeType, base64 }] }`。利用者が依頼に添えた画面の画像 |
@@ -352,6 +353,7 @@ class Viewport {
 3. 差の計算は `core/src/reference.ts`、値を写すのは標準の道具（`builtin/copy.ts`）。位置、向き、番号でつながるものは写さない。番号の意味がモデルごとに違うため。
 4. 場所の分かるお手本は、PMX、メタ情報、テクスチャのファイルを見張り、変わったら読み直す（`watchReference`）。画面は作り直さず、視点も変えない。編集中のモデルは、利用者の編集を消さないように、テクスチャだけを読み直す。
 5. プラグインには、`reference: true` と書いた道具にだけ渡す。大きなモデルを、使わない道具のたびに囲いへ写さないため。
+6. 初期の形を合わせる計算は `runtime/src/match-pose.ts` の `matchPose`。合わせるポーズを作り、形を変えるのは `bakePose` に任せる。画面に結び付かない `matchModel(model, reference, parts)` もあり、部品を取り込む前の下ごしらえにも使う。
 
 ### ほかの形式の変換
 

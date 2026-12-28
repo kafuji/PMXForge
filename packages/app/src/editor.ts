@@ -24,7 +24,7 @@ import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, pa
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
 import { drawUvMap } from "./uvmap.ts";
-import { shootRequest, testPoses, tile } from "./shots.ts";
+import { remoteBake, shootRequest, testPoses, tile } from "./shots.ts";
 import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
@@ -1830,7 +1830,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", inspect_mesh: "形を調べています", view_uv: "UVを見ています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", inspect_mesh: "形を調べています", view_uv: "UVを見ています", bake_pose: "形を変えています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1927,6 +1927,7 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       return toBase64(p.of === "reference" ? await needBeside().screenshot(options) : await shootWithReference(stage.viewport, needBeside(), options));
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
+    case "bakePose": return remoteBake(p);
     case "poseTest": return testPoses(p.only, p.shots);
     case "uvMap": {
       const { source } = state, { image, about } = await drawUvMap(displayedModel() ?? needModel(), withMarks(p), (path) => source!.load(path));

@@ -1,10 +1,10 @@
 /** 画面の姿勢を変えずに、別のポーズと表情で撮る。何通りかを1枚に並べた一覧も作る。AIの screenshot と、利用者の一覧の窓が同じものを使う。 */
-import { anglesToQuaternion, isUnder } from "@pmxforge/core";
+import { anglesToQuaternion, applyCommands, bridgeCommand, diffModels, isUnder, summarizeDiff } from "@pmxforge/core";
 import type { PmxModel, Vec3 } from "@pmxforge/core";
 import type { Region, ScreenshotOptions } from "@pmxforge/render";
-import { freeIks, keepScales, morphCases, poseCases, restPose, runPoseTest, standardPose, standardPoseIds, standardPoses, withBones } from "@pmxforge/runtime";
-import type { BonePose, Pose, PoseReport, StandardPoseId } from "@pmxforge/runtime";
-import { changePose, displayedModel, getState, needModel, resetMorphs, setMorphWeight, showSheet, stage } from "./editor.ts";
+import { bakePose, freeIks, keepScales, matchPose, morphCases, poseCases, restPose, runPoseTest, standardPose, standardPoseIds, standardPoses, withBones } from "@pmxforge/runtime";
+import type { BonePose, MatchPart, Pose, PoseReport, StandardPoseId } from "@pmxforge/runtime";
+import { changePose, displayedModel, getState, needModel, propose, resetMorphs, setMorphWeight, showSheet, stage } from "./editor.ts";
 
 /** pose がなければ画面の姿勢、morphs がなければ画面の表情のまま撮る */
 export interface Shot { readonly name: string; readonly pose?: Pose; readonly morphs?: readonly (readonly [index: number, weight: number])[] }
@@ -12,7 +12,7 @@ export interface Shot { readonly name: string; readonly pose?: Pose; readonly mo
 export interface ShotRequest {
   readonly label?: string;
   readonly preset?: StandardPoseId | "rest";
-  readonly bones?: readonly { readonly name: string; readonly rotate?: Vec3; readonly move?: Vec3 }[];
+  readonly bones?: readonly { readonly name: string; readonly rotate?: Vec3; readonly move?: Vec3; readonly scale?: Vec3; readonly alone?: boolean }[];
   readonly morphs?: readonly { readonly name: string; readonly weight?: number }[];
 }
 type ShotOptions = Omit<ScreenshotOptions, "width" | "height"> & {
@@ -41,9 +41,9 @@ function read(model: PmxModel, { label, preset, bones, morphs }: ShotRequest, k:
   let pose = preset === undefined || preset === "rest" ? restPose : standardPose(model, preset);
   if (!pose) throw new Error(`標準ボーンが足りないため、ポーズ ${preset} は使えません。必要なもの: ${standardPoses[preset as StandardPoseId].needs.join("、")}`);
   if (bones?.length) {
-    const changes = bones.map(({ name, rotate, move }): [number, Partial<BonePose>] => {
+    const changes = bones.map(({ name, rotate, move, scale, alone }): [number, Partial<BonePose>] => {
       const i = indexOf(model.bones, name, "ボーン");
-      return [i, { ...pose!.bones.get(i), ...(rotate ? { rotation: anglesToQuaternion(rotate.map((v) => v * Math.PI / 180) as unknown as Vec3) } : {}), ...(move ? { translation: move } : {}) }];
+      return [i, { ...pose!.bones.get(i), ...(rotate ? { rotation: anglesToQuaternion(rotate.map((v) => v * Math.PI / 180) as unknown as Vec3) } : {}), ...(move ? { translation: move } : {}), ...(scale ? { scale } : {}), ...(alone === undefined ? {} : { alone }) }];
     });
     pose = freeIks(model, withBones(pose, changes), changes.flatMap(([i], n) => (bones[n].rotate ? [i] : [])));
   }
@@ -57,6 +57,20 @@ export async function testPoses(only: "poses" | "faces" | undefined, shots: read
   const cases = shots?.length ? shots.map((x, k) => read(model, x, k)) : [...(only === "faces" ? [] : poseCases(model)), ...(only === "poses" ? [] : morphCases(model))];
   if (cases.length === 0) throw new Error("試せる姿がありません。標準のボーンか、形を変えるモーフが要ります。shots で、曲げるボーンを指定することもできます");
   return runPoseTest(model, cases, () => new Promise((done) => { setTimeout(done); }));
+}
+
+/** AIがポーズで決めた形か、お手本に合わせた形を、モデルの初期の形にする変更案 */
+export function remoteBake(p: { match?: readonly MatchPart[]; preset?: ShotRequest["preset"]; bones?: ShotRequest["bones"]; label?: string; reason?: string; dryRun?: boolean }): unknown {
+  const model = needModel(), { reference } = getState();
+  if (p.match?.length && !reference) throw new Error("お手本モデルが開かれていません。人間に「ビュー」→「お手本モデルを開く…」で開いてもらってください");
+  const given = p.preset || p.bones?.length ? read(model, { preset: p.preset, bones: p.bones }, 0).pose! : restPose;
+  const matched = p.match?.length ? matchPose(model, reference!.model, p.match, given) : null, next = bakePose(model, matched?.pose ?? given);
+  const tidy = (x: number) => Number(x.toFixed(2));
+  const about = matched ? { turnedDegrees: Object.fromEntries(matched.turned.map((x) => [x.name, tidy(x.degrees)])), lengthRatios: Object.fromEntries(matched.resized.map((x) => [x.name, tidy(x.ratio)])), missing: matched.missing } : {};
+  if (next === model) return { ...about, status: "unchanged" };
+  const command = bridgeCommand(model, next);
+  if (p.dryRun) return { ...about, status: "dryRun", diff: summarizeDiff(diffModels(model, applyCommands(model, [command]))) };
+  return { ...about, ...propose({ commands: [command], label: p.label || (matched ? "お手本に形を合わせる" : "ポーズの形をモデルに反映"), reason: p.reason, whole: true }) };
 }
 
 /** 頼まれたとおりに撮る。複数なら、名前を付けて1枚に並べる */
