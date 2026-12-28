@@ -1,6 +1,7 @@
 /**
  * AI・CLI・画面が共通で使う読み取り口。結果はそのままJSONにできる値だけで返す。
  */
+import { meshHelp } from "./geometry/help.ts";
 import { CommandError, readPath, select } from "./commands.ts";
 import type { Selector } from "./commands.ts";
 import type { DiffEntry, ValueChange } from "./diff.ts";
@@ -164,7 +165,7 @@ export function jsonSafe(value: unknown): unknown {
 // ---- 項目の説明 ----
 
 /** AI向けの説明文。target を省略するとコマンドの書き方と項目名の一覧、指定するとその項目の詳細を返す。 */
-export function describeSchema(target?: Collection | "info" | "commands" | "script"): string {
+export function describeSchema(target?: Collection | "info" | "commands" | "script" | "mesh"): string {
   if (target === undefined) {
     const names = collections.filter((c) => c !== "textures")
       .map((c) => `- ${c}（${collectionLabels[c]}）: ${Object.keys(itemFields[c as Exclude<Collection, "textures">]).join(", ")}`);
@@ -175,11 +176,12 @@ export function describeSchema(target?: Collection | "info" | "commands" | "scri
   }
   if (target === "commands") return commandHelp;
   if (target === "script") return scriptHelp;
+  if (target === "mesh") return meshHelp;
   if (target === "textures") {
     return "# textures（テクスチャ）\nPMXから見た相対パスの文字列。変更は { op: \"renameTexture\", index, path }、追加は { op: \"insert\", target: \"textures\", items: [\"tex\\\\a.png\"] }。使われていないものは { op: \"cleanup\", remove: [\"textures\"] } で消せる";
   }
   if (target !== "info" && !collections.includes(target)) {
-    throw new CommandError(`不明な対象です: ${JSON.stringify(target)}（使える対象: ${[...collections, "info", "commands", "script"].join(", ")}）`);
+    throw new CommandError(`不明な対象です: ${JSON.stringify(target)}（使える対象: ${[...collections, "info", "commands", "script", "mesh"].join(", ")}）`);
   }
   const fields: FieldMap = target === "info" ? infoFields : itemFields[target];
   const readOnly = target === "info" ? [] : readOnlyPaths[target] ?? [];
@@ -227,7 +229,8 @@ const scriptHelp = `# run_script の model（写し。すべて書き換えら�
 # 注意
 - 要素を直接消したり並べ替えたりすると、ほかからの番号は付け替わらない。apply([{ op: "remove" | "move" | ... }]) なら付け替わる
 - 使われなくなった頂点は apply([{ op: "cleanup", remove: ["vertices"] }]) で消せる
-- 頂点を大きく動かしたら、法線も直す。左手系で、面の表は頂点番号の順に時計回り
+- 頂点の移動、法線やUVの直し、溶接、細分化、面の切り離しは、自分で計算を書かずに apply([{ op: "editMesh", ... }]) を使う（書き方は get_schema の target: "mesh"）。同じ書き方で、pmx.selectMesh(model, where) は { vertices, faces } の番号を、pmx.inspectMesh(model, { where, checks }) は検査の結果を返す
+- positions を直接書き換えたら、法線も直す。左手系で、面の表は頂点番号の順に時計回り
 # 例: 名前に「裾」が入る材質の頂点を、外側へ 5% 広げる
 const ids = model.materials.flatMap((m, k) => m.name.includes("裾") ? [k] : []);
 for (const v of pmx.verticesOfMaterials(model, ids)) { model.vertices.positions[v*3] *= 1.05; model.vertices.positions[v*3+2] *= 1.05; }
@@ -241,7 +244,8 @@ const commandHelp = `# 編集コマンド（JSONの配列で渡し、上から�
 - { op: "remove", target, where } 削除。他からの参照番号は自動で付け替わる
 - { op: "move", target, where, to } 並べ替え
 - { op: "mergeMaterials", where } 材質の結合（先頭の設定が残る）
-- { op: "updateEdgeScale", materials?: where | indices?: [番号], action?, value } 頂点ごとの輪郭の倍率。対象を省くと全頂点。ほかの頂点の値と面は、編集画面につないだAIだけが run_script で変えられる
+- { op: "updateEdgeScale", materials?: where | indices?: [番号], action?, value } 頂点ごとの輪郭の倍率。対象を省くと全頂点。
+- { op: "editMesh", where, edit, ... } 頂点、面、法線、UV、ウェイト。where の書き方もほかと違う。get_schema の target: "mesh"（pmxforge schema mesh）で調べる
 - { op: "cleanup", remove: ["vertices", "textures"] } 未使用の頂点・テクスチャを消す
 # where（書いた条件をすべて満たすもの）
 { all: true } / { indices: [0, 3] } / { names: ["髪"] } / { match: "^髪" }（名前の正規表現）/ { conditions: [{ path: "mass", cmp: ">", value: 1 }] }（cmp: == != < <= > >=）
