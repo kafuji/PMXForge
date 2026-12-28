@@ -1,7 +1,9 @@
 /** プラグインの読み込みと、道具の実行。標準の道具は画面の中で、利用者が加えたものは囲い（sandbox.ts）の中で動かす。 */
-import { applyCommands, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, needsReference, newProblems, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
-import type { Command, ParamValues, PmxModel, Selector, ToolInfo, ToolNote, ToolSelection } from "@pmxforge/core";
-import { getState, needModel, openTool, propose, setPlugins, toast, toolSelection } from "./editor.ts";
+import { applyCommands, borrowImages, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, needsReference, newProblems, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
+import type { Command, ParamValues, PmxModel, Selector, ToolHost, ToolInfo, ToolNote, ToolSelection } from "@pmxforge/core";
+import { matchBody } from "@pmxforge/runtime";
+import { decode, hold } from "./borrowed.ts";
+import { getState, needModel, openTool, propose, setPlugins, stage, toast, toolSelection } from "./editor.ts";
 import type { OpenTool, PluginEntry } from "./editor.ts";
 import { describePlugin, runPluginTool } from "./script.ts";
 import { ApiError, ask, pluginFiles, serverAvailable } from "./server.ts";
@@ -68,7 +70,7 @@ type Usable = NonNullable<ReturnType<typeof findTool>>;
 /** 前に使った設定。モデルごとに違う番号と、書き方の変わった項目は、初めの値にする */
 export function rememberedParams(t: Usable): ParamValues {
   const all = stored<Record<string, Record<string, unknown>>>("tool-params", {}), given = all[`${t.plugin}/${t.tool}`] ?? {}, params = { ...defaultParams(t.info) };
-  for (const key of Object.keys(params)) if (t.info.params![key].kind !== "item" && Object.hasOwn(given, key)) try { params[key] = fillParams(t.info, { [key]: given[key] })[key]; } catch { /* 初めの値を使う */ }
+  for (const key of Object.keys(params)) if (t.info.params![key].kind !== "item" && t.info.params![key].kind !== "items" && Object.hasOwn(given, key)) try { params[key] = fillParams(t.info, { [key]: given[key] })[key]; } catch { /* 初めの値を使う */ }
   return params;
 }
 export const rememberParams = (t: Usable, params: ParamValues) => store("tool-params", { ...stored<Record<string, unknown>>("tool-params", {}), [`${t.plugin}/${t.tool}`]: params });
@@ -85,20 +87,52 @@ export interface ToolResult {
 }
 /** 道具を使うのに足りないもの。使えるなら null */
 export const missingFor = (info: ToolInfo, selection: ToolSelection | null): string | null => (info.reference && !getState().reference ? needsReference : missingSelection(info, selection));
+/** 道具が、お手本の画像を写したり、色や体つきを調べたりする口 */
+function toolHost(): ToolHost & { readonly done: () => Promise<void> } {
+  const { source, reference } = getState(), theirs = reference!.source, borrowed = borrowImages((path) => theirs.read(path), (path) => source!.read(path));
+  const pictures = new Map<string, Promise<ImageData | null>>();
+  const picture = (from: "model" | "reference", path: string) => {
+    const key = `${from}:${path}`;
+    if (!pictures.has(key)) pictures.set(key, (async () => {
+      // 道具が番号を付けた名前では、お手本の側に見つからない
+      const own = borrowed.files.get(path), image = own ? await decode(own, path) : await (from === "model" ? source! : theirs).load(path);
+      if (!image) return null;
+      const { width, height } = image, context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+      context.drawImage(image, 0, 0);
+      image.close();
+      return context.getImageData(0, 0, width, height);
+    })().catch(() => null));
+    return pictures.get(key)!;
+  };
+  return {
+    place: borrowed.place,
+    async colors(from, path, uvs) {
+      const image = await picture(from, path);
+      if (!image) return null;
+      const { width, height, data } = image, wrap = (t: number, size: number) => Math.min(size - 1, Math.floor((t - Math.floor(t)) * size)), out: number[] = [];
+      for (let i = 0; i + 1 < uvs.length; i += 2) { const at = (wrap(uvs[i + 1], height) * width + wrap(uvs[i], width)) * 4; out.push(data[at] / 255, data[at + 1] / 255, data[at + 2] / 255); }
+      return out;
+    },
+    match: matchBody,
+    async done() { const again = hold(borrowed.files); if (again.length > 0) await stage.viewport.reloadTextures(again); },
+  };
+}
 /** 道具をモデルの写しに使い、結果を確かめる。モデルは変えない。 */
 export async function tryTool(t: Usable, model: PmxModel, selection: ToolSelection | null, given: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<ToolResult> {
   const reference = t.info.reference ? getState().reference?.model ?? null : null;
   const missing = missingFor(t.info, selection), params = fillParams(t.info, given);
   if (missing) throw new Error(missing);
   const indices = t.info.target && selection?.target === t.info.target ? selection.indices : [];
+  const host = reference && t.entry.file === null ? toolHost() : undefined;
   let run: { draft: unknown; materials: Parameters<typeof replaceWith>[2]; notes: readonly ToolNote[]; select: unknown };
-  if (t.entry.file === null) run = await runTool(builtinPlugin.tools.find((x) => x.id === t.tool)!, cloneModel(model), indices, params, reference);
+  if (t.entry.file === null) run = await runTool(builtinPlugin.tools.find((x) => x.id === t.tool)!, cloneModel(model), indices, params, reference, host);
   else {
     const done = await runPluginTool(t.entry.code, { tool: t.tool, model, reference, selection: indices, params }, 60_000, signal);
     const notes = Array.isArray(done.notes) ? done.notes.map((n): ToolNote => ({ text: String(n?.text), level: n?.level === "warning" ? "warning" : "info" })) : [];
     run = { draft: done.model, materials: done.materials, notes: done.logs ? [...notes, { text: done.logs.trimEnd(), level: "info" }] : notes, select: done.select };
   }
   signal.throwIfAborted();
+  await host?.done();
   const command = replaceWith(model, run.draft, run.materials), after = command ? applyCommands(model, [command]) : model;
   return {
     command, model: after, notes: run.notes, select: checkSelection(after, run.select), diff: command ? summarizeDiff(diffModels(model, after), 200) : [],

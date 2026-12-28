@@ -61,6 +61,7 @@ definePlugin({
 | `choice` | 選んだ `value` | `default`、`options: [{ value, label }]` |
 | `choices` | 選んだ `value` の配列 | `default`、`options` |
 | `item` | 要素の番号。選ばなければ `-1` | `target`（`bones` など）。`from: "reference"` で、お手本モデルから選ぶ |
+| `items` | 要素の番号の配列。選ばなければ空 | `item` と同じ |
 
 ## `run` に渡されるもの
 

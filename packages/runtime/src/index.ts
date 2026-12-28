@@ -25,5 +25,5 @@ export { poseFromVpd, readVpd, vpdFromPose, writeVpd } from "./vpd.ts";
 export type { Vpd } from "./vpd.ts";
 export { freeName, makeMorph, makeMorphCommands } from "./make-morph.ts";
 export type { MadeMorph, MorphLook, MorphSource } from "./make-morph.ts";
-export { matchModel, matchParts, matchPose } from "./match-pose.ts";
+export { matchBody, matchModel, matchParts, matchPose } from "./match-pose.ts";
 export type { MatchedPose, MatchPart } from "./match-pose.ts";

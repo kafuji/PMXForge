@@ -5,7 +5,7 @@ import { UserError } from "./errors.ts";
 
 export const editorMethods = [
   "getState", "open", "save", "query", "propose", "waitProposal", "undo", "validate", "select",
-  "screenshot", "physicsTest", "poseTest", "inspectMesh", "uvMap", "bakePose", "makeMorph", "waitForRequest", "replyRequest", "attachments", "runScript", "texture", "listTools", "runTool", "compare", "bridge", "draftSkill",
+  "screenshot", "physicsTest", "poseTest", "inspectMesh", "uvMap", "bakePose", "makeMorph", "waitForRequest", "replyRequest", "attachments", "runScript", "texture", "listTools", "runTool", "openReference", "compare", "bridge", "draftSkill",
 ] as const;
 export type EditorMethod = (typeof editorMethods)[number];
 

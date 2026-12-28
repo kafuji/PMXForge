@@ -26,6 +26,7 @@ import { remoteTool, toolList } from "./plugins.ts";
 import { drawUvMap } from "./uvmap.ts";
 import { remoteBake, remoteMorph, shootRequest, testPoses, tile } from "./shots.ts";
 import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
+import { forgetHeld, heldWritten, withHeld, writeHeld } from "./borrowed.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
@@ -540,7 +541,8 @@ async function loadModel(name: string, read: () => Promise<Opened>, agreed = fal
     if (!restored) syncRecovery();
     document.title = `${source.name} - ${appName}`;
     shown = model;
-    const loading = stage.load(model, source);
+    forgetHeld();
+    const loading = stage.load(model, withHeld(source));
     useClip(clipOf(source));
     syncWatch();
     if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
@@ -659,6 +661,7 @@ export async function saveAddon(): Promise<void> {
   download(file, await got.arrayBuffer());
 }
 async function saveNow(path: string | undefined, existing: "ask" | "overwrite" | "refuse"): Promise<string | null> {
+  await heldWritten();
   const { source } = state, now = doc;
   if (!now || !source) return null;
   const model = now.model, target = path ?? source.path, same = target === source.path;
@@ -818,7 +821,11 @@ function onDocumentChange(): void {
   syncStage();
   syncWatch();
   const { source } = state, known = new Set(before.textures);
-  if (source && before.textures !== model.textures) void Promise.all(model.textures.filter((path) => !known.has(path)).map((path) => source.load(path))).then(() => syncMissing(source));
+  if (source && before.textures !== model.textures) void writeHeld(model, source).then(async (errors) => {
+    if (errors.length > 0) toast(`お手本のテクスチャを、モデルのフォルダーに書けませんでした。${errors[0]}${errors.length > 1 ? `（ほか${errors.length - 1}個）` : ""}`, "error");
+    await Promise.all(model.textures.filter((path) => !known.has(path)).map((path) => source.load(path)));
+    syncMissing(source);
+  });
 }
 
 /** 追加や並べ替えで番号がずれても、同じ要素を選んだまま、隠したままにする。 */
@@ -1837,7 +1844,7 @@ export function stopAi(): void {
   set({ aiBusy: null, permission: null });
 }
 const toolLabels: Record<string, string> = {
-  get_state: "モデルを確認しています", query_items: "値を調べています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
+  get_state: "モデルを確認しています", query_items: "値を調べています", open_reference: "お手本を開いています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
   wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", inspect_mesh: "形を調べています", view_uv: "UVを見ています", bake_pose: "形を変えています", make_morph: "モーフを作っています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
 };
 
@@ -1887,6 +1894,7 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       return state.transform ? { ...reply, state: "wait", message: "PMX Forge で変形しています。終わると反映します" } : reply;
     }
     case "query": return queryItems(p.of === "reference" ? needReference().model : needModel(), p as QueryOptions);
+    case "openReference": await openReference(p.path); return remoteState();
     case "compare": return remoteCompare();
     case "validate": return validateModel(needModel());
     case "select": {
@@ -1922,6 +1930,8 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows })).image);
       if ((p.shots || p.sheet || p.focus || p.mesh) && p.of !== undefined && p.of !== "model") throw new Error("shots、sheet、focus、mesh が使えるのは、of が model のときだけです");
       if (p.settle && !p.shots && !p.sheet) throw new Error("settle は、shots か sheet と一緒に使ってください");
+      // 取り込んだばかりの画像が、まだ出ていないことがある
+      await stage.viewport.reloadTextures([]);
       const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
       if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
       const options = { width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting, shading: p.shading, wireframe: p.wireframe };

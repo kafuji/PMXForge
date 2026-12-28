@@ -1,11 +1,12 @@
 /** 道具の窓。設定の欄は、道具の説明（core の Param）から作る。設定を変えるたびに試し、結果を3Dビューに見せる。 */
-import { collectionLabels, defaultParams } from "@pmxforge/core";
+import { collectionLabels, defaultParams, getCollection, itemName } from "@pmxforge/core";
 import type { Param, ParamValue, ParamValues, PmxModel } from "@pmxforge/core";
 import { useEffect, useState } from "react";
 import { applyTool, attempt, describeSelection, openTool, setDialog, setTrial, toastDone, useEditor } from "../editor.ts";
 import { findTool, missingFor, rememberedParams, rememberParams, tryTool } from "../plugins.ts";
 import type { ToolResult } from "../plugins.ts";
-import { FloatingWindow, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
+import { FloatingWindow, RefAdder, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
+import { Icon } from "./icons.tsx";
 import { NumberInput, resolve } from "./number.tsx";
 
 export function ToolWindow() {
@@ -85,6 +86,15 @@ function ParamField({ param: p, value, model, reference, onChange }: { param: Pa
       <fieldset className="choices" title={p.help}><legend>{p.label}</legend>
         {p.options.map((o) => <label key={o.value}><input type="checkbox" checked={chosen.includes(o.value)} onChange={(e) => onChange(p.options.map((x) => x.value).filter((x) => (x === o.value ? e.target.checked : chosen.includes(x))))} />{o.label}</label>)}
       </fieldset>
+    );
+  }
+  if (p.kind === "items") {
+    const from = p.from === "reference" ? reference : model, chosen = value as readonly number[], items = from ? getCollection(from, p.target) : [];
+    return (
+      <div className="field items" title={p.help}><span className="label">{p.label}</span><div className="value">
+        {chosen.filter((i) => i in items).map((i) => <button key={i} type="button" className="chip" title="外す" aria-label={`${itemName(p.target, items[i])} を外す`} onClick={() => onChange(chosen.filter((x) => x !== i))}>{itemName(p.target, items[i]) || "（名前なし）"}<Icon name="close" size={10} /></button>)}
+        {from ? <RefAdder model={from} to={p.target} label="選ぶ…" used={chosen} except={(i) => chosen.includes(i)} onAdd={(more) => onChange([...chosen, ...more].sort((a, b) => a - b))} /> : <span className="note">お手本モデルを開くと選べます</span>}
+      </div></div>
     );
   }
   const input = () => {

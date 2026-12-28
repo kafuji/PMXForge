@@ -125,3 +125,5 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0
 const length = (a: Vec3) => Math.hypot(...a);
 const clamp = (v: number) => Math.max(-1, Math.min(1, v));
 const unit = (v: Vec3 | null): Vec3 | null => { const l = v ? length(v) : 0; return v && l > 1e-6 ? scaled(v, 1 / l) : null; };
+/** 体つきを、向きも長さもすべて合わせる */
+export const matchBody = (model: PmxModel, reference: PmxModel): PmxModel => matchModel(model, reference, matchParts);
