@@ -99,7 +99,8 @@ const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["プラグイン", () => {
     const tools = usableTools(), own = tools.filter((t) => t.entry.file !== null), ids = (list: typeof tools): MenuItem[] => list.map(toolCommand);
     // お手本を使う標準の道具は、お手本の画面から開く
-    return [...ids(tools.filter((t) => t.entry.file === null && !t.info.reference)), ...(own.length > 0 ? [null, ...ids(own)] : []), null, "app.plugins"];
+    const standard = tools.filter((t) => t.entry.file === null && !t.info.reference), parts = standard.filter((t) => t.info.target === "materials");
+    return [...ids(standard.filter((t) => !parts.includes(t))), null, ...ids(parts), ...(own.length > 0 ? [null, ...ids(own)] : []), null, "app.plugins"];
   }],
   ["ウィンドウ", () => ["panel.list", "panel.inspector", "panel.info", "panel.ai", null, "area.maximize", "panel.reset", null, "app.theme"]],
   ["ヘルプ", () => ["app.readme", "app.keymap", null, ...(desktop ? ["app.update"] : []), "app.report", null, "app.about"]],

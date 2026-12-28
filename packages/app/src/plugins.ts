@@ -70,7 +70,7 @@ type Usable = NonNullable<ReturnType<typeof findTool>>;
 /** 前に使った設定。モデルごとに違う番号と、書き方の変わった項目は、初めの値にする */
 export function rememberedParams(t: Usable): ParamValues {
   const all = stored<Record<string, Record<string, unknown>>>("tool-params", {}), given = all[`${t.plugin}/${t.tool}`] ?? {}, params = { ...defaultParams(t.info) };
-  for (const key of Object.keys(params)) if (!["item", "items", "pairs"].includes(t.info.params![key].kind) && Object.hasOwn(given, key)) try { params[key] = fillParams(t.info, { [key]: given[key] })[key]; } catch { /* 初めの値を使う */ }
+  for (const key of Object.keys(params)) if (!t.info.params![key].once && !["item", "items", "pairs"].includes(t.info.params![key].kind) && Object.hasOwn(given, key)) try { params[key] = fillParams(t.info, { [key]: given[key] })[key]; } catch { /* 初めの値を使う */ }
   return params;
 }
 export const rememberParams = (t: Usable, params: ParamValues) => store("tool-params", { ...stored<Record<string, unknown>>("tool-params", {}), [`${t.plugin}/${t.tool}`]: params });

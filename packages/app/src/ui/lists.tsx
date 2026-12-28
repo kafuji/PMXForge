@@ -88,7 +88,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
 }
 
 const special: Partial<Record<EditTarget, readonly string[]>> = {
-  materials: ["edit.merge"], bones: ["edit.addPhysics", "run.standard/add-bones", "edit.mirror", "select.bodies"],
+  materials: ["run.standard/move-parts", "run.standard/mirror-parts", "run.standard/duplicate-parts", "run.standard/split-material", "edit.merge", "run.standard/merge-same", "run.standard/remove-parts"], bones: ["edit.addPhysics", "run.standard/add-bones", "edit.mirror", "select.bodies"],
   rigidBodies: ["edit.connect", "edit.mirror", "select.linked", "select.joints", "select.bones"], joints: ["edit.mirror", "select.bodies"],
   morphs: ["run.standard/split-morphs"], displayFrames: ["run.standard/tidy-frames"],
 };
@@ -145,7 +145,7 @@ function ListTools({ model, target, selected }: { model: PmxModel; target: EditT
   return (
     <div className="list-tools">
       {target !== "materials" && <IconButton icon="plus" label="追加" onClick={(e) => (addMenu ? setMenu(menu ? null : e.currentTarget as HTMLElement) : add(newItem(model, target as "bones", selected.at(-1))))} />}
-      {target !== "materials" && <IconButton icon="copy" label="複製" disabled={none} onClick={() => attempt(duplicateSelected)} />}
+      <IconButton icon="copy" label="複製" disabled={none} onClick={() => attempt(duplicateSelected)} />
       <IconButton icon="up" label="上へ" disabled={none || selected[0] === 0} onClick={() => move(selected[0] - 1)} />
       <IconButton icon="down" label="下へ" disabled={none || selected.at(-1) === count - 1} onClick={() => move(Math.min(selected[0] + 1, count - selected.length))} />
       {target === "materials" && <IconButton icon="merge" label={withKey("edit.merge")} disabled={selected.length < 2} onClick={() => runCommand(command("edit.merge"))} />}

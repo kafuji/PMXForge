@@ -287,6 +287,7 @@ function MirrorNote({ model, selection: { target, indices } }: { model: PmxModel
 
 /** 項目欄の上に出す、選んだものに合わせた操作 */
 const actions: Partial<Record<EditTarget, readonly [string, string][]>> = {
+  materials: [["run.standard/move-parts", "動かす"], ["run.standard/mirror-parts", "反対側へコピー"], ["run.standard/split-material", "分ける"], ["run.standard/remove-parts", "削除して掃除"]],
   rigidBodies: [["select.linked", "つながりを選択"], ["select.joints", "ジョイントへ"], ["edit.connect", "ジョイントでつなぐ"], ["edit.mirror", "反対側へ写す"]],
   joints: [["select.bodies", "剛体へ"], ["edit.mirror", "反対側へ写す"]],
   bones: [["select.bodies", "剛体へ"], ["edit.addPhysics", "揺れものにする"], ["edit.mirror", "反対側へ写す"]],

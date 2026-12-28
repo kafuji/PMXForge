@@ -22,7 +22,12 @@ import type { Issue } from "./validate.ts";
 /** プラグインが api に書く番号。前のプラグインが動かなくなる変更をしたときだけ上げる */
 export const pluginApi = 1;
 
-interface ParamBase { readonly label: string; readonly help?: string }
+interface ParamBase {
+  readonly label: string;
+  readonly help?: string;
+  /** 前に使った値を、次に開いたときの初めの値にしない。使うたびに変わる移動量など */
+  readonly once?: boolean;
+}
 interface Option { readonly value: string; readonly label: string }
 /** 道具の設定の項目。設定の画面はここから作る */
 export type Param =
@@ -126,7 +131,7 @@ function identifier(value: unknown, where: string): string {
 
 function readParam(given: unknown, where: string): Param {
   if (!isObject(given)) return fail(`${where} の形が不正です`);
-  const base = { label: text(given.label, `${where}.label`), help: optional(given.help, `${where}.help`) };
+  const base = { label: text(given.label, `${where}.label`), help: optional(given.help, `${where}.help`), once: given.once === true || undefined };
   const { kind } = given;
   let param: Param;
   switch (kind) {

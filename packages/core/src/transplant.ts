@@ -53,7 +53,7 @@ export function drop(model: PmxModel, target: "materials" | "bones" | "morphs" |
   return remapReferences(next, target, map, items);
 }
 /** 印のない面を取り除く。面のなくなった材質と、中身のなくなったモーフも取り除く。頂点の番号は変えない。 */
-function keepFaces(model: PmxModel, keep: FaceMask): PmxModel {
+export function keepFaces(model: PmxModel, keep: FaceMask): PmxModel {
   const used = usedVertices(model, keep), out: number[] = [];
   const materials = faceRanges(model).map(([start, end], m) => {
     const from = out.length;
@@ -89,10 +89,10 @@ export function descendants({ bones }: PmxModel, top: number): Set<number> {
 
 export interface Removed { readonly model: PmxModel; readonly bones: number; readonly bodies: number; readonly morphs: number }
 /**
- * 部品を取り除く。その部品だけが使っていたボーン、剛体、ジョイント、モーフも取り除く。
- * under のボーンの子孫は、ウェイトがなくても、残るものが使っていなければ取り除く。頂点の番号は変えない。
+ * 部品（keep に印のない面）だけが使っているボーン。体の標準ボーンは含まない。
+ * under のボーンの子孫は、標準ボーンでも、ウェイトがなくても、残るものが使っていなければ含む。
  */
-export function removePart(model: PmxModel, keep: FaceMask, under = -1): Removed {
+export function ownedBones(model: PmxModel, keep: FaceMask, under = -1): Set<number> {
   const { bones } = model, before = weightedBones(model.vertices, usedVertices(model, new Uint8Array(keep.length).fill(1))), after = weightedBones(model.vertices, usedVertices(model, keep));
   const below = under >= 0 ? descendants(model, under) : new Set<number>(), standard = bones.map((b) => standardName(b.name) !== null);
   const gone = new Set<number>();
@@ -106,20 +106,27 @@ export function removePart(model: PmxModel, keep: FaceMask, under = -1): Removed
   }
   // 残るボーンの親は、残す
   bones.forEach((b, i) => { if (!gone.has(i)) for (let p = b.parent, n = 0; gone.has(p) && n < bones.length; p = bones[p].parent, n++) gone.delete(p); });
-  const filled = new Set(model.morphs.filter((x) => sizeOf(x) > 0).map((x) => x.name));
-  const bodyGone = (b: PmxRigidBody, i: number): boolean => gone.has(b.bone) || (b.bone < 0 && (() => {
+  return gone;
+}
+/** ボーンに付いている剛体と、それだけにつながった、ボーンのない剛体 */
+export function ownedBodies(model: PmxModel, bones: ReadonlySet<number>): Set<number> {
+  return new Set(model.rigidBodies.flatMap((b, i) => {
+    if (b.bone >= 0) return bones.has(b.bone) ? [i] : [];
     const mates = model.joints.flatMap((j) => (j.bodyA === i ? [j.bodyB] : j.bodyB === i ? [j.bodyA] : []));
-    return mates.length > 0 && mates.every((m) => gone.has(model.rigidBodies[m]?.bone));
-  })());
-  const lost = model.rigidBodies.map(bodyGone);
+    return mates.length > 0 && mates.every((m) => bones.has(model.rigidBodies[m]?.bone)) ? [i] : [];
+  }));
+}
+/** 部品を、その部品だけが使っていたボーン、剛体、ジョイント、モーフごと取り除く。under は ownedBones と同じ。頂点の番号は変えない。 */
+export function removePart(model: PmxModel, keep: FaceMask, under = -1): Removed {
+  const gone = ownedBones(model, keep, under), lost = ownedBodies(model, gone), filled = new Set(model.morphs.filter((x) => sizeOf(x) > 0).map((x) => x.name));
   let next = keepFaces(model, keep);
-  next = drop(next, "rigidBodies", (i) => lost[i]);
+  next = drop(next, "rigidBodies", (i) => lost.has(i));
   next = drop(next, "bones", (i) => gone.has(i));
   const morphs = next.morphs.length;
   next = dropEmptyMorphs(next, filled);
   const removedMorphs = morphs - next.morphs.length;
   next = drop(next, "displayFrames", (i) => !next.displayFrames[i].special && next.displayFrames[i].items.length === 0 && model.displayFrames[i].items.length > 0);
-  return { model: next, bones: gone.size, bodies: lost.filter(Boolean).length, morphs: removedMorphs };
+  return { model: next, bones: gone.size, bodies: lost.size, morphs: removedMorphs };
 }
 
 export interface AddOptions {
@@ -148,13 +155,13 @@ export interface Added {
 }
 
 /** 名前が重なれば、後ろに番号を付ける */
-function freeName(name: string, used: Set<string>): string {
+export function freeName(name: string, used: Set<string>): string {
   let made = name;
   for (let n = 2; used.has(made); n++) made = `${name}_${n}`;
   used.add(made);
   return made;
 }
-const listNames = (names: readonly string[]) => `${names.slice(0, 5).map((n) => `「${n}」`).join("")}${names.length > 5 ? `ほか${names.length - 5}個` : ""}`;
+export const listNames = (names: readonly string[]) => `${names.slice(0, 5).map((n) => `「${n}」`).join("")}${names.length > 5 ? `ほか${names.length - 5}個` : ""}`;
 
 /** 部品のボーンを、モデルのどのボーンにするかを決め、足りないものを加える */
 function addBones(host: PmxModel, part: PmxModel, weighted: ReadonlySet<number>, own: ReadonlySet<number>, over: ReadonlyMap<number, number>, notes: string[]) {
@@ -399,7 +406,7 @@ export async function addPart(given: PmxModel, part: PmxModel, options: AddOptio
     counts: { bones: added.length, bodies: bodies.length, joints: joints.length, morphs: morphAt.size },
   };
 }
-function joinMorphs(a: PmxMorph, b: PmxMorph): PmxMorph {
+export function joinMorphs(a: PmxMorph, b: PmxMorph): PmxMorph {
   if (Array.isArray(a.offsets)) return { ...a, offsets: [...a.offsets, ...b.offsets as readonly unknown[]] } as PmxMorph;
   const x = a.offsets as { indices: Int32Array; values: Float32Array }, y = b.offsets as typeof x;
   return { ...a, offsets: { indices: Int32Array.from([...x.indices, ...y.indices]), values: Float32Array.from([...x.values, ...y.values]) } } as PmxMorph;
