@@ -23,3 +23,5 @@ export { shapeModel } from "./shape.ts";
 export type { BoneScale, Scales, Shaped } from "./shape.ts";
 export { poseFromVpd, readVpd, vpdFromPose, writeVpd } from "./vpd.ts";
 export type { Vpd } from "./vpd.ts";
+export { matchModel, matchParts, matchPose } from "./match-pose.ts";
+export type { MatchedPose, MatchPart } from "./match-pose.ts";
