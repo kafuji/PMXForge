@@ -32,13 +32,16 @@ export function shapeModel(model: PmxModel, scales: Scales): Shaped {
   const { bones } = model, linears: Linear[] = [], carried: Linear[] = [], passed: Linear[] = [], positions: Vec3[] = [];
   const isOver = (top: number, bone: number) => { for (let i = bone, n = 0; bones[i] && n <= bones.length; i = bones[i].parent, n++) if (i === top) return true; return false; };
 
+  const giver = (i: number) => { const { inherit, flags } = bones[i]; return inherit && flags & BoneFlag.InheritRotation && inherit.ratio > 0 && bones[inherit.parent] && !isOver(inherit.parent, i) ? inherit : null; };
+  /** 子に伝えないという指定も、大きさと一緒に受け取る */
+  const alone = (i: number): boolean => { for (let b = i, n = 0; n <= bones.length; n++) { const given = scales.get(b), from = giver(b); if (given || !from) return given?.alone ?? false; b = from.parent; } return false; };
   /** ボーン自身の倍率。回転を付与で受け取るボーン（足Dなど）は、頂点を実際に動かしているので、元の大きさも受け取る */
   const owns: (Linear | undefined)[] = [];
   const own = (i: number): Linear => {
     const known = owns[i];
     if (known) return known;
     owns[i] = same;
-    const { inherit, flags } = bones[i], from = inherit && flags & BoneFlag.InheritRotation && inherit.ratio > 0 && bones[inherit.parent] && !isOver(inherit.parent, i) ? inherit : null;
+    const from = giver(i);
     const given = scales.get(i), mine = given && given.scale.some((v) => v !== 1) ? stretch(boneAxes(model, i), given.scale) : same;
     return owns[i] = compose(from ? partly(own(from.parent), from.ratio) : same, mine);
   };
@@ -53,7 +56,7 @@ export function shapeModel(model: PmxModel, scales: Scales): Shaped {
     const ready = p >= 0 && state[p] === 2;
     carried[i] = ready ? passed[p] : same;
     linears[i] = compose(carried[i], own(i));
-    passed[i] = scales.get(i)?.alone ? carried[i] : linears[i];
+    passed[i] = alone(i) ? carried[i] : linears[i];
     positions[i] = !ready || (linears[p] === same && positions[p] === bones[p].position) ? position : add(positions[p], transform(linears[p], subtract(position, bones[p].position)));
     if (ik && flags & BoneFlag.Ik && bones[ik.target] && ik.target !== i) {
       place(ik.target);

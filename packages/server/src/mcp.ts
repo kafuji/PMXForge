@@ -30,7 +30,7 @@ const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見�
 1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。「ここ」「①」は marks（人間が3Dビューで指した所。材質、位置、近いボーンや剛体が入っている）を、「右側」「手前」は view（人間が見ている向き）を手がかりにする。attachedImages が1以上なら、view_attachments で画像を見る。
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
 3. 変更する。標準ボーンの点検、準標準ボーンの追加、揺れもの（髪やスカートの剛体とジョイント）、モーフの左右分割、表示枠の整理のような決まった作業は、まず list_tools で道具を探し、run_tool で使う。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
-4. get_state に reference があれば、人間が参考用のお手本モデルを横に開いている。「お手本に近づけて」と言われたら、query_items の of: "reference" で値を、compare_reference で腕の角度と骨の長さの差を読み、編集中のモデルだけを変える。同じ種類の値を写すだけなら、道具 standard/copy-materials、copy-bodies、copy-joints を使う。体つきも名前も違うことが多いので、位置は写さず、剛体の大きさは長さの比に合わせて考える。
+4. get_state に reference があれば、人間が参考用のお手本モデルを横に開いている。「お手本に近づけて」と言われたら、query_items の of: "reference" で値を、compare_reference で腕の角度と骨の長さの差を読み、編集中のモデルだけを変える。腕の角度や骨の長さをそろえるなら bake_pose の match、同じ種類の値を写すだけなら道具 standard/copy-materials、copy-bodies、copy-joints を使う。体つきも名前も違うことが多いので、位置は写さず、剛体の大きさは長さの比に合わせて考える。
 5. 見た目の変更は screenshot（ウェイトなら sheet: "poses"、モーフなら sheet: "faces"）と test_poses、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
 6. reply_to_user で、何をどう変えたかを短く伝える。
 
@@ -292,6 +292,24 @@ export function createMcpServer({ panel = false } = {}): McpServer {
     },
     annotations: { readOnlyHint: true },
   }, async ({ limit, ...args }, extra) => text(compactPoses(await callEditor("poseTest", args, extra.signal), limit)));
+
+  server.registerTool("bake_pose", {
+    description: "モデルの初期姿勢や体つきを変える。ポーズで決めた形か、お手本モデルに合わせた形を、モデルの初期の形にする。頂点、法線、ボーン、剛体、ジョイント、モーフがまとめて変わる。腕の角度をそろえる、T ポーズを直す、頭や手の大きさを変える、足を長くする、などに使う。結果は propose_edit と同じく、すぐ反映されるか人間の承認待ちになる。人間に頼まれたときだけ使い、反映したら screenshot と、お手本に合わせたなら compare_reference で確かめる。",
+    inputSchema: {
+      match: z.array(z.enum(["arms", "fingers", "legs", "lengths"])).optional().describe("お手本モデルに合わせるもの。arms は肩・腕・ひじ・手首の角度と手のひらの向き、fingers は指の角度、legs は足とひざの角度、lengths は骨の長さ（首、胴、肩幅、腕、足。太さは変えない）。腕だけなら [\"arms\"]"),
+      preset: shot.shape.preset,
+      bones: z.array(shot.shape.bones.unwrap().element.extend({
+        scale: z.array(z.number().positive()).length(3).optional().describe("ボーンのローカル軸ごとの倍率。頭を1.1倍なら [1.1, 1.1, 1.1]"),
+        alone: z.boolean().optional().describe("true なら、子のボーンの大きさは変えない（位置は付いていく）"),
+      })).optional().describe("形を決めるボーン。screenshot の shots で、同じ rotate と move を先に試せる。match と一緒に書くと、その上にお手本に合わせる"),
+      label: z.string().optional(), reason: z.string().optional().describe("人間が承認を判断するための理由"),
+      dryRun: z.boolean().optional().describe("true なら、変更案を出さずに、変わるものだけを返す"),
+      waitSeconds: waitSeconds(0).describe("承認待ちになったとき、判断を待つ秒数"),
+    },
+  }, async ({ waitSeconds: wait, ...args }, extra) => {
+    const r = await callEditor("bakePose", args, extra.signal);
+    return text(await settled({ ...r, ...(r.diff ? { diff: diffLines(r.diff) } : {}) }, wait, extra.signal));
+  });
 
   if (!panel) server.registerTool("save_model", {
     description: "モデルをファイルに保存する。開いてから最初に上書きする前の内容は .bak に残る。人間に頼まれたときだけ使う。path を省くと開いているファイルに上書きする。別の path は、まだないファイルだけ。テクスチャはコピーしない。",
