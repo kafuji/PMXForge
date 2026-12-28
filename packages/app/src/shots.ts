@@ -19,6 +19,8 @@ type ShotOptions = Omit<ScreenshotOptions, "width" | "height"> & {
   readonly width: number; readonly height: number;
   /** 大きく写すボーン */
   readonly focus?: readonly string[];
+  /** 大きく写す頂点。focus があれば、そちらを優先する */
+  readonly vertices?: readonly number[];
   /** 撮る前に、揺れものを落ち着かせる秒数。0なら揺らさない */
   readonly settle?: number;
 };
@@ -94,17 +96,22 @@ function partOf(model: PmxModel, names: readonly string[]): ReadonlySet<number> 
   const tops = names.map((name) => indexOf(model.bones, name, "ボーン")), loose = [...new Set(model.rigidBodies.filter((b) => b.mode !== 0).map((b) => b.bone))].filter((i) => i >= 0 && !tops.includes(i));
   return new Set(model.bones.flatMap((_, i) => (tops.some((t) => isUnder(model, i, t) && !loose.some((l) => isUnder(model, l, t) && isUnder(model, i, l))) ? [i] : [])));
 }
-async function shoot(shots: readonly Shot[], { focus, settle = 0, ...options }: ShotOptions): Promise<Blob[]> {
+async function shoot(shots: readonly Shot[], { focus, vertices, settle = 0, ...options }: ShotOptions): Promise<Blob[]> {
   const model = displayedModel() ?? needModel(), { viewport } = stage, bones = focus?.length ? partOf(model, focus) : null;
-  const view = options.view ?? (bones ? "front" : undefined);
+  const parts = bones ? undefined : vertices, view = options.view ?? (bones || parts ? "front" : undefined);
   const seen = (shot: Shot) => ({ morphs: shot.morphs, pose: shot.pose && keepScales(getState().pose, shot.pose) });
   let frame: Region | undefined;
   // 並べて比べられるように、どの姿も入る同じ範囲を、同じ大きさで撮る
   if (view) for (const shot of shots) {
-    const region = await stage.aside(seen(shot), 0, () => viewport.extentOf(bones));
+    const region = await stage.aside(seen(shot), 0, () => viewport.extentOf(bones, parts));
     if (region) frame = frame ? { min: frame.min.map((v, k) => Math.min(v, region.min[k])) as unknown as Vec3, max: frame.max.map((v, k) => Math.max(v, region.max[k])) as unknown as Vec3 } : region;
   }
   if (bones && !frame) throw new Error(`${focus!.join("、")} に付いた、見えている頂点がありません`);
+  if (parts && frame) {
+    // 周りの様子も分かるよう、少し広めに写す
+    const { min, max } = frame, pad = Math.max(...max.map((v, k) => v - min[k]), 0.05) * 0.3;
+    frame = { min: min.map((v) => v - pad) as unknown as Vec3, max: max.map((v) => v + pad) as unknown as Vec3 };
+  }
   const images: Blob[] = [];
   for (const shot of shots) images.push(await (await stage.aside(seen(shot), settle, () => ({ blob: viewport.screenshot({ ...options, view, frame }) }))).blob);
   return images;

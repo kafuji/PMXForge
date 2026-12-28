@@ -3,9 +3,9 @@ import { access, copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/p
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, EffectsError, MetaError, applyCommands, borrowImages, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
+  CommandError, EffectsError, MetaError, applyCommands, borrowImages, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, inspectMesh, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
 } from "@pmxforge/core";
-import type { Collection, Command, Issue, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
+import type { Collection, Command, Issue, MeshSelector, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
 import { checkReadable, resolveTexture, saveFile, writeTexture } from "./files.ts";
 import { openEditor, serve } from "./launch.ts";
@@ -35,6 +35,7 @@ const help = `${name} - PMXモデルエディタ
                                                    道具を使う。対象は --match か --where で選ぶ
   ${name} convert <file.vrm|.xps|.mesh|.mesh.ascii> -o <out.pmx> [--force]
                                                    VRMやXPSをPMXにする。テクスチャは出力先の隣に置く
+  ${name} mesh <file> [--where JSON]                    頂点・面・法線・UVの問題を調べる（直すのは apply の editMesh。書き方は schema mesh）
   ${name} physics <file> [--seconds n] [--motion a.vmd] [--shake ${shakeNames.join("|")}] [--preset mmd|revivr]
                                                    物理の揺れを数値で確かめる。既定は MMD に近い動き
 
@@ -235,6 +236,15 @@ async function run(argv: string[]): Promise<number> {
       const issues = validateModel(await loadModel(file));
       show(issues, () => (issues.length === 0 ? "問題はありません" : issues.map(issueLine).join("\n")));
       return issues.some((x) => x.severity === "error") ? 1 : 0;
+    }
+    case "mesh": {
+      const [file] = need(1, "ファイル");
+      const r = inspectMesh(await loadModel(file), opt.where === undefined ? {} : { where: parseJson(opt.where, "--where ") as MeshSelector });
+      show(r, () => [
+        `頂点 ${r.vertices}、面 ${r.faces}、つながりのかたまり ${r.islands}`,
+        ...r.problems.flatMap((p) => [`${severityLabels[p.level]}\t${p.label}: ${p.count}${p.unit === "faces" ? "面" : "頂点"}（${p.kind}）`, ...p.places.map((x) => `  ${x.materials.join("、")} (${x.center.join(", ")}) ${x.numbers}`), ...(p.morePlaces ? [`  ほか${p.morePlaces}か所`] : [])]),
+      ].join("\n"));
+      return 0;
     }
     case "diff": {
       const [a, b] = need(2, "2つのファイル");

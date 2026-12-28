@@ -1,9 +1,9 @@
 /** 編集画面の状態と操作。画面とAIは、どちらもここを通してモデルを変える。 */
 import {
   blankEffects, EffectsError, effectsPath, MetaError, needsEffects, PmxFormatError, rawToEffects, readEffects, writeEffects, appName, applyCommands, canConvert, convertModel, convertedName, collectionLabels, collections, diffModels, followItems, blankMeta, getCollection, isEdit, isMirrorTarget, itemName, leadsPair, markMaterials, metaPath, mirrorEdit, needsMeta, noteMaterials, PmxDocument, queryItems, readMeta, readPath, readPmx, recallMaterials,
-  bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx,
+  bridgeCommand, builtinPlugin, itemFields, newProblems, pluginInfo, replaceWith, select, severities, sidePairs, summarizeDiff, validateModel, writeMeta, writePmx, faceRanges, inspectMesh, resolveMarks, selectMesh,
 } from "@pmxforge/core";
-import type { Author, Collection, Command, DiffEntry, HistoryEntry, Issue, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
+import type { Author, Collection, Command, DiffEntry, HistoryEntry, Issue, MeshSelector, PluginInfo, PmxModel, QueryOptions, Severity, ToolSelection } from "@pmxforge/core";
 import { lightPresets, maxLights, newLight, readLighting, standardLighting } from "@pmxforge/render";
 import type { ClipRange, GizmoChange, Light, LightChange, LightPreset, Lighting, GizmoMode, GizmoSpace, BrushStroke, Overlay, PickResult, PickTarget, Shading, ShadingModel, TransformKind, ViewName, ViewState } from "@pmxforge/render";
 import { rgb } from "@pmxforge/render";
@@ -23,6 +23,7 @@ import { besideOf, effectPathFrom, fileName, folderOf, requestToFix } from "./te
 import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, paint, screenRight } from "./focus.ts";
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
+import { drawUvMap } from "./uvmap.ts";
 import { remoteBake, shootRequest, testPoses, tile } from "./shots.ts";
 import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
 import { forgetHeld, heldWritten, withHeld, writeHeld } from "./borrowed.ts";
@@ -1836,7 +1837,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", open_reference: "お手本を開いています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", bake_pose: "形を変えています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", inspect_mesh: "形を調べています", view_uv: "UVを見ています", bake_pose: "形を変えています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1894,7 +1895,8 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       stage.viewport.frameSelection();
       return {};
     }
-    case "propose": return propose(p);
+    case "propose": return propose({ ...p, commands: Array.isArray(p.commands) ? p.commands.map((c: Command) => (c?.op === "editMesh" ? withMarks(c) : c)) : p.commands });
+    case "inspectMesh": return inspectMesh(displayedModel() ?? needModel(), withMarks(p));
     case "waitProposal": {
       const done = decisions.get(p.proposalId);
       if (done) return done;
@@ -1916,17 +1918,18 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "screenshot": {
       needModel();
       if (p.lighting === "all" && p.of !== undefined && p.of !== "model") throw new Error("すべての光を並べられるのは、of が model のときだけです");
-      if (p.lighting === "all" && (p.shots || p.sheet || p.focus)) throw new Error("すべての光を並べるときは、shots、sheet、focus を使えません");
+      if (p.lighting === "all" && (p.shots || p.sheet || p.focus || p.mesh || p.shading)) throw new Error("すべての光を並べるときは、shots、sheet、focus、mesh、shading を使えません");
       if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows })).image);
-      if ((p.shots || p.sheet || p.focus) && p.of !== undefined && p.of !== "model") throw new Error("shots、sheet、focus が使えるのは、of が model のときだけです");
+      if ((p.shots || p.sheet || p.focus || p.mesh) && p.of !== undefined && p.of !== "model") throw new Error("shots、sheet、focus、mesh が使えるのは、of が model のときだけです");
       if (p.settle && !p.shots && !p.sheet) throw new Error("settle は、shots か sheet と一緒に使ってください");
       // 取り込んだばかりの画像が、まだ出ていないことがある
       await stage.viewport.reloadTextures([]);
       const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
       if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
-      const options = { width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting };
-      if (p.shots || p.sheet || p.focus) {
-        const { image, note } = await shootRequest(p.shots, p.sheet, { ...options, focus: p.focus, settle: p.settle });
+      const options = { width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting, shading: p.shading, wireframe: p.wireframe };
+      const mesh = p.mesh ? meshShot(p) : null;
+      if (p.shots || p.sheet || p.focus || mesh) {
+        const { image, note } = await shootRequest(p.shots, p.sheet, { ...options, ...mesh, focus: p.focus, settle: p.settle });
         return { ...await toBase64(image), note };
       }
       if (p.of === undefined || p.of === "model") return toBase64(await stage.viewport.screenshot(options));
@@ -1936,6 +1939,10 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "bakePose": return remoteBake(p);
     case "poseTest": return testPoses(p.only, p.shots);
+    case "uvMap": {
+      const { source } = state, { image, about } = await drawUvMap(displayedModel() ?? needModel(), withMarks(p), (path) => source!.load(path));
+      return { ...about, ...await toBase64(image) };
+    }
     case "runScript": return remoteScript(p, signal);
     case "listTools": return { tools: toolList() };
     case "runTool": return remoteTool(p, signal);
@@ -1969,6 +1976,24 @@ async function toBase64(blob: Blob): Promise<{ mimeType: string; base64: string 
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return { mimeType: blob.type, base64: btoa(binary) };
+}
+
+/** where の marks（人が指した①など）を、頂点の番号に直す */
+const withMarks = <T>(given: T): T => resolveMarks(given, (number) => {
+  const mark = attached().marks.find((m) => m.number === number)?.mark;
+  if (!mark) throw new Error(`${markSign(number)} の印はありません。get_state の marks で確かめてください`);
+  if (mark.kind === "item") throw new Error(`${markSign(number)} は、面ではなくボーンなどを指しています`);
+  return mark.vertices;
+});
+/** screenshot の mesh。塗る頂点、写す範囲、向き。向きは、選んだ所の法線の平均に近いほう */
+function meshShot(p: { mesh: MeshSelector; paint?: boolean; alone?: boolean; view?: string }): { vertices: number[]; paint?: number[]; only?: ReadonlySet<number>; view: string } {
+  const model = displayedModel() ?? needModel(), { vertices, faces } = selectMesh(model, withMarks(p.mesh)), ranges = faceRanges(model), { normals } = model.vertices;
+  if (vertices.length === 0) throw new Error("mesh に合う頂点がありません");
+  const used = new Set(faces), [x, y, z] = [0, 1, 2].map((k) => vertices.reduce((sum, v) => sum + (normals[v * 3 + k] || 0), 0));
+  // 頭や腕のように、ぐるりと囲んだ範囲には、決まった正面がない
+  const view = p.view ?? (Math.hypot(x, y, z) < vertices.length * 0.5 ? "front" : Math.abs(y) > Math.max(Math.abs(x), Math.abs(z)) * 1.5 ? (y > 0 ? "top" : "bottom") : Math.abs(x) > Math.abs(z) * 1.5 ? (x > 0 ? "left" : "right") : z > 0 ? "back" : "front");
+  const only = p.alone ? new Set(ranges.flatMap(([from, to], m) => { for (let f = from / 3; f < to / 3; f++) if (used.has(f)) return [m]; return []; })) : undefined;
+  return { vertices, view, ...(p.paint === false ? {} : { paint: vertices }), ...(only ? { only } : {}) };
 }
 
 /** スクリプトをモデルの写しに対して動かし、変わった所があれば提案にする。 */

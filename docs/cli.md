@@ -13,6 +13,7 @@ pmxforge apply <file> --commands <json>     まとめて変える（-o 出力先
 pmxforge tools                              標準の道具と、設定の項目
 pmxforge tool <道具> <file>                 道具を使う（対象は --match か --where、設定は --params JSON、お手本は --reference、-o か --dry-run が必要）
 pmxforge convert <file> -o <out.pmx>        VRM・XPS を PMX にする（.vrm、.xps、.mesh、.mesh.ascii）
+pmxforge mesh <file>                        頂点・面・法線・UV の問題を調べる（範囲は --where JSON、書き方は schema mesh）
 pmxforge physics <file>                     物理の揺れを数値で確かめる（--seconds、--motion a.vmd、--preset mmd|revivr）
 pmxforge schema [target]                    編集できる項目と、変更の書き方
 pmxforge open [model.pmx]                   アプリで開く（もう動いていれば、その画面で開く）

@@ -122,6 +122,14 @@ export interface ScreenshotOptions {
   overlays?: boolean;
   /** 省略時は画面と同じ式 */
   shadingModel?: ShadingModel;
+  /** 材質の代わりに、確認用の見え方で撮る */
+  shading?: Shading;
+  /** 面の辺を重ねる */
+  wireframe?: boolean;
+  /** 塗って示す頂点 */
+  paint?: readonly number[];
+  /** この材質だけを写す */
+  only?: ReadonlySet<number>;
   /** 省略時は画面と同じ */
   shadows?: boolean;
   /** 省略時は画面と同じ光 */

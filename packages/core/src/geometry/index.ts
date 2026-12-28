@@ -1,0 +1,10 @@
+export { editMesh, meshEdits } from "./edit.ts";
+export type { MeshCommand, MeshEdit } from "./edit.ts";
+export { inspectMesh, selectMesh } from "./inspect.ts";
+export type { InspectOptions, MeshProblem, MeshReport } from "./inspect.ts";
+export { carryNormals, NormalMaker } from "./normals.ts";
+export { findProblem, problemKinds } from "./problems.ts";
+export type { ProblemKind } from "./problems.ts";
+export { resolveMarks } from "./select.ts";
+export type { MeshSelector } from "./select.ts";
+export { Topology } from "./topology.ts";
