@@ -27,6 +27,10 @@ function Beside({ reference, scene }: { reference: Reference; scene: "dark" | "l
         <IconButton icon="properties" label="お手本モデルと比べる" text="比べる" onClick={() => setReferenceOpen(true)} />
         <IconButton icon="close" label={command("reference.close").label} onClick={() => runCommand(command("reference.close"))} />
       </div>
+      <div className="reference-tools take">
+        <IconButton icon="pose" label="このモデルの頭を、お手本の頭に挿げ替える" text="頭を挿げ替える…" onClick={() => openTool({ plugin: "standard", tool: "swap-head" })} />
+        <IconButton icon="plus" label="お手本の髪や服などを、このモデルに取り込む" text="部品を取り込む…" onClick={() => openTool({ plugin: "standard", tool: "take-parts" })} />
+      </div>
     </section>
   );
 }

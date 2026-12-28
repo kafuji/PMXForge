@@ -46,7 +46,7 @@ function neckRings({ model, head, neck, throat, bones }: Neck, weld: Int32Array)
 }
 /** 首を切る。いちばん内側の輪から試し、頭と体に分かれる所がなければ null */
 function cutNeck(neck: Neck, wish: number): (Cut & Section) | null {
-  const weld = weldIds(neck.model.vertices), { vertices } = neck.model;
+  const { vertices, bones } = neck.model, weld = weldIds(vertices), bottom = lerp(bones[neck.neck].position, bones[neck.head].position, 0.1)[1];
   for (let rings = neckRings(neck, weld); rings.length > 0;) {
     const thin = Math.min(...rings.map((x) => x.radius)), widest = thin * 1.35;
     // あごや肩まで入った切り口は、首ではない
@@ -54,7 +54,7 @@ function cutNeck(neck: Neck, wish: number): (Cut & Section) | null {
       const cut = cutAlong(neck.model, weld, section.ring), below = cut.island[cut.lower[0].vertices[0]];
       if (cut.island[cut.upper[0].vertices[0]] === below) continue;
       // のどや歯のような、首の中で終わる管は、首ではない
-      if (!cut.island.some((x, i) => x === below && i < vertices.count && weightsOf(vertices, i).some(([bone, w]) => w > 0.3 && !neck.throat.has(bone) && !neck.bones.has(bone)))) break;
+      if (!cut.island.some((x, i) => x === below && i < vertices.count && (vertices.positions[i * 3 + 1] <= bottom || weightsOf(vertices, i).some(([bone, w]) => w > 0.3 && !neck.throat.has(bone) && !neck.bones.has(bone))))) break;
       return { ...cut, ...section };
     }
     rings = rings.filter((x) => x.radius >= widest);

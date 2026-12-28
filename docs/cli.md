@@ -54,6 +54,12 @@ pmxforge tool add-bones model.pmx --params "{\"bones\":[\"upper2\",\"legD\"]}" -
 pmxforge tool copy-materials model.pmx --match . --reference other.pmx --params "{\"fields\":[\"color\",\"edge\"]}" -o model2.pmx
 ```
 
+お手本のモデルの頭に挿げ替えます。使うテクスチャも、保存先にコピーします。コマンドでは画像の色を読めないので、肌の色は合わせません。
+
+```
+pmxforge tool swap-head body.pmx --reference head.pmx -o new.pmx
+```
+
 使えるのは標準の道具だけです。加えた[プラグイン](plugins.md)は、編集画面から使います。
 
 ## ほかの AI をつなぐ（MCP）

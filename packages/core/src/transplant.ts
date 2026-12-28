@@ -176,6 +176,8 @@ function addBones(host: PmxModel, part: PmxModel, weighted: ReadonlySet<number>,
       if (found.length > 0) return found.find((x) => hostWeighted.has(x)) ?? found[0];
     } else {
       const same = byName.get(bones[i].name);
+      // ひねりを分けるボーンとつま先は、体の一部なので、少しずれていても同じものとみなす
+      if (same !== undefined && /^[左右](腕捩|手捩|つま先)\d*$/.test(bones[i].name)) return same;
       if (same !== undefined && Math.hypot(...[0, 1, 2].map((k) => host.bones[same].position[k] - bones[i].position[k])) < near) return same;
     }
     if (name === null && !structural.has(i)) return null;

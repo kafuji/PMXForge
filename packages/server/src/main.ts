@@ -6,7 +6,6 @@ import {
   CommandError, EffectsError, MetaError, applyCommands, borrowImages, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
-import { matchBody } from "@pmxforge/runtime";
 import { UserError, toUserError } from "./errors.ts";
 import { checkReadable, resolveTexture, saveFile, writeTexture } from "./files.ts";
 import { openEditor, serve } from "./launch.ts";
@@ -273,7 +272,7 @@ async function run(argv: string[]): Promise<number> {
         const read = (from: string) => (path: string) => resolveTexture(from, path).then((found) => readFile(found)).catch(() => null);
         const near = [file, ...(opt.out === undefined ? [] : [opt.out])].map((x) => read(resolve(x)));
         const borrowed = borrowImages(opt.reference === undefined ? async () => null : read(resolve(opt.reference)), async (path) => await near.at(-1)!(path) ?? await near[0](path));
-        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference, { place: borrowed.place, colors: async () => null, match: matchBody }), command = replaceWith(before, draft, materials);
+        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference, { place: borrowed.place, colors: async () => null, match: (await import("@pmxforge/runtime")).matchBody }), command = replaceWith(before, draft, materials);
         return { after: command ? applyCommands(before, [command]) : before, notes, images: borrowed.files };
       });
     }
