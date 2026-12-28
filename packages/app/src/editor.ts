@@ -24,7 +24,7 @@ import { describeMark, focusText, followMarks, lookWords, markSign, maxMarks, pa
 import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
 import { drawUvMap } from "./uvmap.ts";
-import { remoteBake, shootRequest, testPoses, tile } from "./shots.ts";
+import { remoteBake, remoteMorph, shootRequest, testPoses, tile } from "./shots.ts";
 import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
@@ -207,6 +207,7 @@ export interface EditorState {
   readonly reference: Reference | null;
   /** お手本との差の窓を開いているか */
   readonly referenceOpen: boolean;
+  readonly morphOpen: boolean;
   readonly loading: string | null;
   readonly toast: { readonly id: number; readonly text: string; readonly kind: "info" | "error"; readonly action?: ToastAction } | null;
   /** 自動更新の今の状態。デスクトップアプリだけ */
@@ -262,7 +263,7 @@ let state: EditorState = {
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {}, pose: restPose, posing: false,
   plugins: [{ file: null, code: "", info: pluginInfo(builtinPlugin), error: null, on: true }], skills: [], shownSkill: null, skillDraft: null, tool: null, trial: null,
   proposal: null, previewing: true, autoApply: stored("auto-apply", false), agent: stored("ai-agent", ""), permission: null, chat: [], draft: "", finished: null, pointing: false, marks: [], shots: [], without: nothingWithout, looking: lookWords({ yaw: 0, pitch: 0 }), aiBusy: null, outsideAi: false,
-  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
+  connection: "none", serverInfo: null, report: null, missing: [], dialog: null, reference: null, referenceOpen: false, morphOpen: false, csvDialog: null, blender: null, blenderOpen: false, loading: null, toast: null, update: null, about: false,
   clip: null, background: stored("view-background", "", (v) => v === "" || /^#[0-9a-f]{6}$/.test(v)), theme: stored<"dark" | "light">("theme", "dark", oneOf<"dark" | "light">("dark", "light")), keymap: readKeymap(stored<unknown>("keymap", {})), uiScale: pickFrom(uiScales, stored("ui-scale", 100), 100), textSize: pickFrom(textSizes, stored("text-size", 12), 12),
 };
 const listeners = new Set<() => void>();
@@ -371,6 +372,7 @@ export async function updateReference(reference: Reference): Promise<void> {
 }
 export const reloadReferenceTextures = async (paths: readonly string[]): Promise<void> => besideStage?.viewport.reloadTextures(paths);
 export const setReferenceOpen = (referenceOpen: boolean): void => set({ referenceOpen });
+export const setMorphOpen = (morphOpen: boolean): void => set({ morphOpen });
 
 export function startConnection(initial: string | null): void {
   if (!serverAvailable) return;
@@ -1028,6 +1030,12 @@ export function applyPosed(next: PmxModel, label: string): void {
   apply([bridgeCommand(state.model!, next)], label);
   showPose(restPose, true);
   doc!.note(label, { before: { pose }, after: { pose: restPose } }, true);
+}
+/** 作ったモーフを末尾に足して選ぶ。ポーズを付けている最中でも、一覧をモーフに替える */
+export function addMorph(commands: readonly Command[], label: string): void {
+  endPose();
+  apply(commands, label);
+  setSelection("morphs", [state.model!.morphs.length - 1]);
 }
 /** ポーズを付け始める・終える。終えても、付けたポーズは残る */
 export function setPosing(posing: boolean): void {
@@ -1830,7 +1838,7 @@ export function stopAi(): void {
 }
 const toolLabels: Record<string, string> = {
   get_state: "モデルを確認しています", query_items: "値を調べています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
-  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", inspect_mesh: "形を調べています", view_uv: "UVを見ています", bake_pose: "形を変えています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
+  wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", test_poses: "曲げた形を調べています", inspect_mesh: "形を調べています", view_uv: "UVを見ています", bake_pose: "形を変えています", make_morph: "モーフを作っています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
 };
 
 // ---- 外部のAI（MCP・CLI）からの依頼 ----
@@ -1928,6 +1936,7 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
     }
     case "physicsTest": needModel(); return stage.test(displayedModel()!, p.preset === "mmd" || p.preset === "revivr" ? { ...p, physics: physicsPresets[p.preset as "mmd"] } : p);
     case "bakePose": return remoteBake(p);
+    case "makeMorph": return remoteMorph(p);
     case "poseTest": return testPoses(p.only, p.shots);
     case "uvMap": {
       const { source } = state, { image, about } = await drawUvMap(displayedModel() ?? needModel(), withMarks(p), (path) => source!.load(path));

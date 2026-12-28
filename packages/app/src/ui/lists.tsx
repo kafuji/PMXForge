@@ -5,7 +5,7 @@ import type { BoneKind } from "@pmxforge/render";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  attempt, canHide, getState, insert, mirroredItems, moveItems, resetMorphs, setHidden, setMorphWeight, setSelection, setTab, stage, useEditor, visibleOf,
+  attempt, canHide, getState, insert, mirroredItems, moveItems, resetMorphs, setHidden, setMorphOpen, setMorphWeight, setSelection, setTab, stage, useEditor, visibleOf,
 } from "../editor.ts";
 import type { EditTarget } from "../editor.ts";
 import { command, duplicateSelected, removeSelected, runCommand, withKey } from "../commands.ts";
@@ -80,7 +80,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
       }} />
       <ListTools model={model} target={target} selected={ordered} />
       <footer>{selected.size > 0 ? `${selected.size} / ${items.length}個を選択${mirrored.size > 0 ? `（反対側 ${mirrored.size}個）` : ""}${unseen > 0 ? `（うち${unseen}個は隠れています）` : ""}` : `${items.length}個`}{canHide(target) && hidden && hidden.size > 0 && <button type="button" className="link" onClick={() => setHidden(target, [])}>隠した{hidden.size}個を表示</button>}
-        {target === "morphs" && Object.values(weights).some((w) => w > 0) && <button type="button" className="link" onClick={resetMorphs}>0に戻す</button>}</footer>
+        {target === "morphs" && Object.values(weights).some((w) => w > 0) && <><button type="button" className="link" title="今の表情を、1つのモーフにする" onClick={() => setMorphOpen(true)}>モーフにする…</button><button type="button" className="link" onClick={resetMorphs}>0に戻す</button></>}</footer>
       </div></div>
       {menu && <Popover anchor={menu} onClose={() => setMenu(null)}><MenuList items={rowMenu(target)} onDone={() => setMenu(null)} /></Popover>}
     </>
@@ -151,7 +151,8 @@ function ListTools({ model, target, selected }: { model: PmxModel; target: EditT
       {target === "materials" && <IconButton icon="merge" label={withKey("edit.merge")} disabled={selected.length < 2} onClick={() => runCommand(command("edit.merge"))} />}
       <span className="spacer" />
       <IconButton icon="trash" label={withKey("edit.delete")} disabled={none} onClick={() => attempt(removeSelected)} />
-      {menu && addMenu && <Popover anchor={menu} onClose={() => setMenu(null)} width={170}><div className="menu">{addMenu.map(([l, item]) => <button key={l} type="button" onClick={() => { add(item); setMenu(null); }}>{l}</button>)}</div></Popover>}
+      {menu && addMenu && <Popover anchor={menu} onClose={() => setMenu(null)} width={170}><div className="menu">{addMenu.map(([l, item]) => <button key={l} type="button" onClick={() => { add(item); setMenu(null); }}>{l}</button>)}
+        <hr /><button type="button" onClick={() => { setMenu(null); runCommand(command("morph.make")); }}>ポーズと表情から作る…</button></div></Popover>}
     </div>
   );
 }

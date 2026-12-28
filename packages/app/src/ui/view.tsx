@@ -25,7 +25,7 @@ const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, ...shakeItems, null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
-  ["ポーズ", () => ["pose.toggle", null, "pose.clearRotation", "pose.clearTranslation", "pose.clearScale", "pose.reset", null, "pose.bake", null, "pose.flip", "pose.match", "pose.fromMotion", null, "pose.sheet", "morph.sheet", null, "pose.open", "pose.save"]],
+  ["ポーズ", () => ["pose.toggle", null, "pose.clearRotation", "pose.clearTranslation", "pose.clearScale", "pose.reset", null, "pose.bake", "morph.make", null, "pose.flip", "pose.match", "pose.fromMotion", null, "pose.sheet", "morph.sheet", null, "pose.open", "pose.save"]],
 ];
 
 const overlays: [Overlay, string, IconName][] = [

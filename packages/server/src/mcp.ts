@@ -24,6 +24,11 @@ const shot = z.object({
   })).optional().describe("曲げるボーン。足やひざを直接回すと、その IK は自動で切れる"),
   morphs: z.array(z.object({ name: z.string(), weight: z.number().default(1) })).optional().describe("出す表情。書くと、ここにないモーフは0になる"),
 });
+/** 大きさも変えられるボーン */
+const sizedBone = shot.shape.bones.unwrap().element.extend({
+  scale: z.array(z.number().positive()).length(3).optional().describe("ボーンのローカル軸ごとの倍率。頭を1.1倍なら [1.1, 1.1, 1.1]"),
+  alone: z.boolean().optional().describe("true なら、子のボーンの大きさは変えない（位置は付いていく）"),
+});
 const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見ている編集画面で一緒に編集するためのツール。モデルの正本は画面側にあり、人間も同時に編集する。
 
 進め方:
@@ -329,16 +334,32 @@ export function createMcpServer({ panel = false } = {}): McpServer {
     inputSchema: {
       match: z.array(z.enum(["arms", "fingers", "legs", "lengths"])).optional().describe("お手本モデルに合わせるもの。arms は肩・腕・ひじ・手首の角度と手のひらの向き、fingers は指の角度、legs は足とひざの角度、lengths は骨の長さ（首、胴、肩幅、腕、足。太さは変えない）。腕だけなら [\"arms\"]"),
       preset: shot.shape.preset,
-      bones: z.array(shot.shape.bones.unwrap().element.extend({
-        scale: z.array(z.number().positive()).length(3).optional().describe("ボーンのローカル軸ごとの倍率。頭を1.1倍なら [1.1, 1.1, 1.1]"),
-        alone: z.boolean().optional().describe("true なら、子のボーンの大きさは変えない（位置は付いていく）"),
-      })).optional().describe("形を決めるボーン。screenshot の shots で、同じ rotate と move を先に試せる。match と一緒に書くと、その上にお手本に合わせる"),
+      bones: z.array(sizedBone).optional().describe("形を決めるボーン。screenshot の shots で、同じ rotate と move を先に試せる。match と一緒に書くと、その上にお手本に合わせる"),
       label: z.string().optional(), reason: z.string().optional().describe("人間が承認を判断するための理由"),
       dryRun: z.boolean().optional().describe("true なら、変更案を出さずに、変わるものだけを返す"),
       waitSeconds: waitSeconds(0).describe("承認待ちになったとき、判断を待つ秒数"),
     },
   }, async ({ waitSeconds: wait, ...args }, extra) => {
     const r = await callEditor("bakePose", args, extra.signal);
+    return text(await settled({ ...r, ...(r.diff ? { diff: diffLines(r.diff) } : {}) }, wait, extra.signal));
+  });
+
+  server.registerTool("make_morph", {
+    description: "ポーズや、混ぜた表情から、モーフを1つ作る。できたモーフを強さ1にすると、指定した姿と同じ形になる。preset、bones、morphs を全部省くと、人間が今見ているポーズと表情から作る。ポーズはボーンモーフに、同じ種類の表情は1つのモーフになり、種類が混ざるとグループモーフになる（部品のボーンモーフも足すことがある）。表示枠の「表情」にも入る。例:「あ」0.5と「え」0.5を混ぜた口、片目だけ閉じて笑う顔、ピースの手。先に screenshot の shots で同じ姿を撮って確かめるとよい。結果は propose_edit と同じく、すぐ反映されるか人間の承認待ちになる。",
+    inputSchema: {
+      name: z.string().min(1).describe("モーフの名前。同じ名前があると作れない。モーションに残るのは15バイト（全角7文字）まで"),
+      nameEn: z.string().optional(),
+      panel: z.number().int().min(0).max(4).optional().describe("0 非表示、1 眉、2 目、3 口、4 その他。省くと、morphs の最初の1つと同じ"),
+      preset: shot.shape.preset,
+      bones: z.array(sizedBone).optional().describe("形を決めるボーン。scale は asVertex のときだけ入る"),
+      morphs: z.array(z.object({ name: z.string(), weight: z.number().default(1) })).optional().describe("混ぜる表情と強さ"),
+      asVertex: z.boolean().optional().describe("true なら、見えている形を1つの頂点モーフにする。大きさの変化も入る。回転は途中の強さで形がつぶれるので、大きく曲げるポーズには向かない"),
+      label: z.string().optional(), reason: z.string().optional().describe("人間が承認を判断するための理由"),
+      dryRun: z.boolean().optional().describe("true なら、変更案を出さずに、できるモーフの種類と数だけを返す"),
+      waitSeconds: waitSeconds(0).describe("承認待ちになったとき、判断を待つ秒数"),
+    },
+  }, async ({ waitSeconds: wait, ...args }, extra) => {
+    const r = await callEditor("makeMorph", args, extra.signal);
     return text(await settled({ ...r, ...(r.diff ? { diff: diffLines(r.diff) } : {}) }, wait, extra.signal));
   });
 

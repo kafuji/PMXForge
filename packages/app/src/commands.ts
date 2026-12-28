@@ -6,7 +6,7 @@ import { isRest, shakeKinds, shakes } from "@pmxforge/runtime";
 import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setBlenderOpen, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setShakeKind, setMotionOn, setPhysics, setPlaying, setPosing, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
-  compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen,
+  compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen, setMorphOpen,
   isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
@@ -252,6 +252,7 @@ export const commands: readonly Command[] = [
   { id: "pose.clearTranslation", label: "ポーズ: 選んだボーンの移動を戻す", icon: "move", keys: ["alt+g"], enabled: posesChosen, run: () => clearChosen("translation") },
   { id: "pose.clearScale", label: "ポーズ: 選んだボーンの大きさを戻す", icon: "scale", keys: ["alt+s"], enabled: posesChosen, run: () => clearChosen("scale") },
   { id: "pose.bake", label: "ポーズ: 今の形をモデルに反映", icon: "check", enabled: posed, run: () => attempt(bake) },
+  { id: "morph.make", label: "ポーズと表情からモーフを作る…", icon: "morphs", enabled: has, checked: () => getState().morphOpen, run: () => setMorphOpen(!getState().morphOpen) },
   { id: "pose.match", label: "ポーズ: 腕の角度をお手本に合わせる", icon: "pose", enabled: () => has() && getState().reference !== null, run: () => attempt(() => matchReference(["arms"], false)) },
   { id: "pose.reset", label: "ポーズ: すべて戻す", icon: "reset", enabled: posed, run: resetPose },
   { id: "pose.flip", label: "ポーズ: 左右を入れ替える", icon: "mirror", enabled: posed, run: flip },

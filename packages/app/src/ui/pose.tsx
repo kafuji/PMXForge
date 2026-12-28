@@ -40,7 +40,8 @@ function Body() {
         {iks.length > 0 && <details open><summary>IK</summary>
           <div className="iks">{iks.map((i) => <Toggle key={i} label={model.bones[i].name} value={!pose.ikOff.has(i)} onChange={(on) => switchIk([i], on)} />)}</div></details>}
       </div>
-      <div className="bake"><button type="button" disabled={isRest(pose)} title="見えている形に合わせて、頂点・ボーン・剛体・ジョイント・モーフを書き換え、ポーズを初めに戻す" onClick={() => runCommand(command("pose.bake"))}>今の形をモデルに反映</button></div>
+      <div className="bake"><button type="button" disabled={isRest(pose)} title="見えている形に合わせて、頂点・ボーン・剛体・ジョイント・モーフを書き換え、ポーズを初めに戻す" onClick={() => runCommand(command("pose.bake"))}>今の形をモデルに反映</button>
+        <button type="button" disabled={isRest(pose)} title="ポーズをボーンモーフにする。表情と合わせることもできる" onClick={() => runCommand(command("morph.make"))}>ポーズからモーフを作る…</button></div>
       <footer>
         <button type="button" onClick={() => runCommand(command("pose.open"))}>開く…</button>
         <button type="button" disabled={isRest(pose)} title="VPDに保存する。表情の強さも入る（MMDは表情を読まない）" onClick={() => runCommand(command("pose.save"))}>保存…</button>
