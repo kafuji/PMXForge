@@ -2,6 +2,7 @@
  * 編集コマンド。人間の操作もAIの操作もすべてこの形で表す。
  * JSONで書ける値だけで構成し、元のモデルは変更せずに新しいモデルを返す。
  */
+import { calculate } from "./format.ts";
 import { BoneFlag, origin } from "./model.ts";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, Vec3 } from "./model.ts";
 import { editMesh } from "./geometry/edit.ts";
@@ -252,12 +253,12 @@ function reference(model: PmxModel, to: Collection, value: unknown, path: string
   return integer(value, path, -1, getCollection(model, to).length - 1);
 }
 
-function combine(action: Change["action"], current: number, value: unknown, path: string): number {
+function combine(action: Change["action"], current: number, value: unknown, path: string, angle = false): number {
   const v = number(value, path);
   switch (action ?? "set") {
     case "set": return v;
-    case "add": return current + v;
-    case "mul": return current * v;
+    case "add":
+    case "mul": return calculate(action!, current, v, angle);
     default: return fail(`不明な action です: ${JSON.stringify(action)}`);
   }
 }
@@ -274,14 +275,14 @@ function changeValue(model: PmxModel, item: unknown, fields: Fields, change: Cha
     case "vec":
     case "color": {
       const cur = current as readonly number[];
-      const min = field.kind === "vec" ? field.min : undefined, max = field.kind === "vec" ? field.max : undefined;
+      const min = field.kind === "vec" ? field.min : undefined, max = field.kind === "vec" ? field.max : undefined, turned = field.kind === "vec" && field.angle === true;
       if (sub !== null) {
         const i = Number(sub);
-        return [key, cur.map((x, k) => (k === i ? number(combine(action, x, change.value, path), path, min, max) : x))];
+        return [key, cur.map((x, k) => (k === i ? number(combine(action, x, change.value, path, turned), path, min, max) : x))];
       }
       const operand = typeof change.value === "number" ? cur.map(() => change.value) : change.value;
       if (!Array.isArray(operand) || operand.length !== field.size) return fail(`「${path}」には ${field.size} 個の数値の配列を指定してください`);
-      return [key, cur.map((x, k) => number(combine(action, x, operand[k], path), path, min, max))];
+      return [key, cur.map((x, k) => number(combine(action, x, operand[k], path, turned), path, min, max))];
     }
     case "int":
       return [key, integer(combine(action, current as number, change.value, path), path, field.min, field.max)];

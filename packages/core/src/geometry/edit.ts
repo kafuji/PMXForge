@@ -172,11 +172,13 @@ class Editor {
   #nearest(from: MeshSelector, reach: number | undefined): (position: Vec3, facing?: Vec3 | null) => (Near & { readonly corners: readonly number[] }) | null {
     const { indices, vertices: { positions } } = this.#m, faces = [...pick(this.#t, from ?? fail("from に、手本にする面の条件を書いてください")).faces].filter((f) => !this.#p.faces.has(f));
     if (faces.length === 0) fail("from に合う面がありません");
-    const part = Uint32Array.from(faces.flatMap((f) => this.#corners(f))), near = new NearFaces({ ...this.#m, indices: part }, num(reach, "reach", heightOf(this.#m) * 0.02, 1e-6)), ways = faces.map((f) => unit(faceNormal(positions, indices, f)));
+    const limit = num(reach, "reach", heightOf(this.#m) * 0.02, 1e-6), part = Uint32Array.from(faces.flatMap((f) => this.#corners(f)));
+    // 升目が面に比べて細かすぎると、NearFaces が大きな面を飛ばす
+    const { min, max } = boundsOf(positions, part)!, near = new NearFaces({ ...this.#m, indices: part }, Math.max(limit, Math.max(...sub(max, min)) / 100)), ways = faces.map((f) => unit(faceNormal(positions, indices, f)));
     return ([x, y, z], facing) => {
       // 裏地や反対側の面を、手本にしない
       const found = near.find(x, y, z, (f) => facing !== undefined && facing !== null && ways[f] !== null && dot(ways[f], facing) < 0);
-      return found && { ...found, corners: [0, 1, 2].map((k) => part[found.face * 3 + k]) };
+      return found && found.distance <= limit ? { ...found, corners: [0, 1, 2].map((k) => part[found.face * 3 + k]) } : null;
     };
   }
 

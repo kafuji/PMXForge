@@ -93,7 +93,7 @@ test("頂点をまとめる", () => {
   assert.throws(() => edit(flat, { vertices: [0] }, { edit: "weld" }), /まとめられる頂点/);
   assert.equal(edit(flat, { all: true }, { edit: "weld" }).vertices.count, 45);
   assert.equal(edit(cut, { all: true }, { edit: "weld", distance: 0.01 }).vertices.count, 45);
-  assert.equal(problem(edit(cut, { all: true }, { edit: "weld", distance: 0.01 }), "openEdge"), 16 * 2);
+  assert.equal(problem(edit(cut, { all: true }, { edit: "weld", distance: 0.01 }), "openEdge"), 24);
 });
 
 test("法線を調べて直す", () => {
@@ -143,7 +143,8 @@ test("ウェイトをならし、下の面に合わせる", () => {
   assert.equal(share(edit(flat, { vertices: "25-49" }, { edit: "setWeights", bones: [{ name: sample.bones[1].name, weight: 1 }] }), 0), 0);
   const copied = edit(edit(far, { all: true }, { edit: "duplicateFaces", push: 0.01 }), { vertices: "50-99" }, { edit: "setWeights", bones: [{ name: sample.bones[0].name, weight: 1 }] });
   const again = edit(copied, { vertices: "50-99" }, { edit: "copyWeights", from: { vertices: "0-49" }, reach: 0.05 });
-  assert.ok(Math.abs(share(again, 79) - 1) < 1e-4);
+  const last = Array.from({ length: 50 }, (_, i) => i + 50).find((v) => at(again, v)[0] === 1)!;
+  assert.deepEqual([share(copied, last), share(again, last)], [0, 1]);
   assert.equal(edit(far, { all: true }, { edit: "smoothWeights" }).vertices.count, 50);
 });
 

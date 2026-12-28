@@ -7,7 +7,7 @@
  * どちらも読み、新しい版の形で書く。列の順序は、PMX Editor が書いた実物で確かめたもの。
  */
 import type { Change, Command } from "./commands.ts";
-import { tidyFloat } from "./format.ts";
+import { tidyDegrees, tidyFloat } from "./format.ts";
 import { BoneFlag } from "./model.ts";
 import type { PmxBone, PmxDisplayFrame, PmxJoint, PmxMaterial, PmxModel, PmxMorph, PmxRigidBody, Vec3, Vec4 } from "./model.ts";
 import { collectionLabels, getCollection, itemDefaults, itemFields, itemName } from "./schema.ts";
@@ -84,16 +84,6 @@ const offsetKind = (type: number) => partTypes[type] ?? "UVMorph";
 // ---- 値 ----
 
 const degrees = 180 / Math.PI;
-/** 読み戻すと同じ単精度のラジアンになる、最も短い度の表記 */
-function toDegrees(value: number): number {
-  const d = value * degrees;
-  if (d === 0 || !Number.isFinite(d)) return 0;
-  for (let digits = 6; digits < 16; digits++) {
-    const short = Number(d.toPrecision(digits));
-    if (Math.fround(short / degrees) === Math.fround(value)) return short;
-  }
-  return d;
-}
 /** ボーンモーフの回転。PMX Editor は Y・X・Z の順のオイラー角で書く */
 export function quaternionToAngles([x, y, z, w]: Vec4): Vec3 {
   const s = 2 / (x * x + y * y + z * z + w * w || 1), sin = s * (x * w - y * z), a = s * (x * z + y * w), b = 1 - s * (x * x + y * y), cos = Math.hypot(a, b);
@@ -106,6 +96,17 @@ export function anglesToQuaternion([x, y, z]: Vec3): Vec4 {
   return [cy * sx * cz + sy * cx * sz, sy * cx * cz - cy * sx * sz, cy * cx * sz - sy * sx * cz, cy * cx * cz + sy * sx * sz];
 }
 
+/** 四元数を、見せるための角度にする。単精度の四元数の誤差で 30° が 29.999998° にならないよう、同じ向きになる最も短い度を選ぶ */
+export function quaternionToTidyAngles(q: Vec4): Vec3 {
+  const angles = quaternionToAngles(q), length = Math.hypot(...q) || 1;
+  for (let digits = 0; digits <= 6; digits++) {
+    const short = angles.map((v) => Number((v * degrees).toFixed(digits)) / degrees) as unknown as Vec3, back = anglesToQuaternion(short);
+    const sign = back.reduce((sum, v, i) => sum + v * q[i], 0) < 0 ? -1 : 1;
+    if (back.every((v, i) => Math.abs(v * sign - q[i] / length) < 1.2e-7)) return short;
+  }
+  return angles;
+}
+
 /** 値を1列ずつ足していく。 */
 class Line {
   readonly cells: string[];
@@ -116,7 +117,7 @@ class Line {
   num(...values: number[]): this { for (const v of values) this.cells.push(String(Number.isFinite(v) ? tidyFloat(v) + 0 : 0)); return this; }
   /** 四元数から求めた角度。単精度の四元数では7桁より細かい値に意味がない */
   turn(q: Vec4): this { for (const v of quaternionToAngles(q)) this.cells.push(String(Math.abs(v) < 1e-7 ? 0 : Number((v * degrees).toPrecision(7)))); return this; }
-  angle(...values: number[]): this { for (const v of values) this.cells.push(String(toDegrees(v))); return this; }
+  angle(...values: number[]): this { for (const v of values) this.cells.push(String(tidyDegrees(v))); return this; }
   flag(...values: boolean[]): this { for (const v of values) this.cells.push(v ? "1" : "0"); return this; }
   /** 選ばなかった列を空欄にする */
   only(keep: readonly boolean[]): this { keep.forEach((on, i) => { if (!on) this.cells[i + 1] = ""; }); return this; }

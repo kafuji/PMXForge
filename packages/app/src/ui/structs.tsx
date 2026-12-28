@@ -1,5 +1,5 @@
 /** 入れ子になった項目（付与、IK、モーフの中身、表示枠の中身）の編集。1つだけ選んでいるときに使う。 */
-import { anglesToQuaternion, itemName, quaternionToAngles } from "@pmxforge/core";
+import { anglesToQuaternion, itemName, quaternionToTidyAngles } from "@pmxforge/core";
 import type { PmxBone, PmxBoneOffset, PmxDisplayFrame, PmxMaterialOffset, PmxModel, PmxMorph, PmxMorphWeight, Vec3, Vec4 } from "@pmxforge/core";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -17,7 +17,7 @@ interface Common { model: PmxModel; commit: Commit; end: () => void }
 
 export function Num(p: { value: number; label: string; onChange: (v: number, live: boolean) => void; end: () => void; step?: number; angle?: boolean; integer?: boolean; min?: number; prefix?: string }) {
   const { value, onChange, end, ...rest } = p;
-  return <NumberInput {...rest} value={value} onEnd={end} onChange={(c, live) => onChange(rest.integer ? Math.round(resolve(value, c)) : resolve(value, c), live)} />;
+  return <NumberInput {...rest} value={value} onEnd={end} onChange={(c, live) => onChange(rest.integer ? Math.round(resolve(value, c)) : resolve(value, c, rest.angle), live)} />;
 }
 export function Vec(p: { value: readonly number[]; label: string; onChange: (v: number[], live: boolean) => void; end: () => void; step?: number; angle?: boolean; names?: string }) {
   return (
@@ -32,7 +32,7 @@ export function Vec(p: { value: readonly number[]; label: string; onChange: (v: 
  */
 export function Turn(p: { value: Vec4; label: string; onChange: (v: Vec4, live: boolean) => void; end: () => void }) {
   const typed = useRef<Vec3 | null>(null);
-  if (typed.current === null || !isSame(anglesToQuaternion(typed.current), p.value)) typed.current = quaternionToAngles(p.value);
+  if (typed.current === null || !isSame(anglesToQuaternion(typed.current), p.value)) typed.current = quaternionToTidyAngles(p.value);
   return <Vec label={p.label} angle value={typed.current} end={p.end} onChange={(v, live) => { typed.current = v as unknown as Vec3; p.onChange(anglesToQuaternion(typed.current), live); }} />;
 }
 /** ファイル上は単精度なので、その誤差は無視する */

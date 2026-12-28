@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { numberText } from "@pmxforge/core";
 import type { Vec3 } from "@pmxforge/core";
 import type { TransformKind } from "./types.ts";
 
@@ -36,7 +37,8 @@ interface Options {
 const labels: Record<TransformKind, string> = { translate: "移動", rotate: "回転", scale: "大きさ" };
 const letters = ["X", "Y", "Z"];
 const degrees = 180 / Math.PI;
-const show = (v: number, digits: number) => String(Number(v.toFixed(digits)) + 0);
+/** カーソルで決めた量は読みやすい桁までにし、打った量はそのまま見せる */
+const show = (v: number, digits: number, typed: number | null) => (typed === null || v === 0 ? String(Number(v.toFixed(digits)) + 0) : numberText(v));
 
 /** 1回の変形。カーソルの位置か入力された数値から、移動・回転・拡縮の量を求める。 */
 export class Transform {
@@ -58,14 +60,14 @@ export class Transform {
       const amount = this.move(cursor, snap ? (fine ? 0.01 : 0.1) : 0, typed);
       const v = new THREE.Vector3();
       this.options.axes.forEach((axis, i) => v.addScaledVector(axis, amount[i]));
-      const shown = amount.flatMap((a, i) => (this.allows(i) ? [`${letters[i]} ${show(a, 4)}`] : []));
+      const shown = amount.flatMap((a, i) => (this.allows(i) ? [`${letters[i]} ${show(a, 4, typed)}`] : []));
       return { delta: new THREE.Matrix4().makeTranslation(v), factor: [1, 1, 1], text: `${labels.translate} ${shown.join("  ")}` };
     }
     if (kind === "rotate") {
       const axis = this.rotationAxis();
       let angle = typed === null ? this.turn(cursor, axis) : typed / degrees;
       if (snap && typed === null) { const step = (fine ? 1 : 5) / degrees; angle = Math.round(angle / step) * step; }
-      return { delta: about(new THREE.Matrix4().makeRotationAxis(axis, angle)), factor: [1, 1, 1], text: `${labels.rotate}${name} ${show(angle * degrees, 2)}°` };
+      return { delta: about(new THREE.Matrix4().makeRotationAxis(axis, angle)), factor: [1, 1, 1], text: `${labels.rotate}${name} ${show(typed ?? angle * degrees, 2, typed)}°` };
     }
     let factor = typed ?? this.ratio(cursor);
     if (snap && typed === null) { const step = fine ? 0.01 : 0.1; factor = Math.round(factor / step) * step; }
@@ -74,7 +76,7 @@ export class Transform {
     const factors = [0, 1, 2].map((i) => (this.allows(i) ? factor : 1)) as unknown as Vec3;
     const basis = new THREE.Matrix4().makeBasis(...this.options.axes);
     const scale = basis.clone().multiply(new THREE.Matrix4().makeScale(...factors)).multiply(basis.clone().invert());
-    return { delta: about(scale), factor: factors, text: `${labels.scale}${name} ×${show(factor, 4)}` };
+    return { delta: about(scale), factor: factors, text: `${labels.scale}${name} ×${show(factor, 4, typed)}` };
   }
 
   private allows(axis: number): boolean {
