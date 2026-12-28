@@ -62,6 +62,9 @@ definePlugin({
 | `choices` | 選んだ `value` の配列 | `default`、`options` |
 | `item` | 要素の番号。選ばなければ `-1` | `target`（`bones` など）。`from: "reference"` で、お手本モデルから選ぶ |
 | `items` | 要素の番号の配列。選ばなければ空 | `item` と同じ |
+| `pairs` | 対応表。選んだ要素のそれぞれに、お手本のどれをあてるか。`[{ index, from }]`（`from` が `-1` なら、なし） | `target`（道具の `target` と同じもの）。`by: "sway"` で、剛体を、髪の束やスカートのようなまとまりで組にする。`unless` に `item` の設定の名前を書くと、それが選ばれているあいだは表を出さない |
+
+`pairs` は、道具の `reference` を `true` にしたときに使えます。人が選ばなかった行は、名前などから決めて、`run` に渡すときに埋めます。どう決めたかは、行の `how`（`same`、`guess`、`chosen`、`none`）で分かります。
 
 ## `run` に渡されるもの
 

@@ -37,7 +37,7 @@ function Beside({ reference, scene }: { reference: Reference; scene: "dark" | "l
 
 /** これより小さい差は、目立たせない */
 const notable = { angle: 3, ratio: 0.05 };
-const copies = [["materials", "copy-materials"], ["rigidBodies", "copy-bodies"], ["joints", "copy-joints"]] as const;
+const copies = [["materials", "copy-materials", collectionLabels.materials], ["rigidBodies", "copy-sway", "揺れもの"], ["rigidBodies", "copy-bodies", collectionLabels.rigidBodies], ["joints", "copy-joints", collectionLabels.joints]] as const;
 
 const matches: readonly (readonly [MatchPart, string, string])[] = [
   ["arms", "腕の角度", "肩・腕・ひじ・手首の角度と、手のひらの向き"], ["fingers", "指の角度", "指の曲がり方と開き方"],
@@ -86,7 +86,7 @@ export function ReferenceWindow() {
       </div>
       <footer>
         <span className="note">値を写す:</span>
-        {copies.map(([target, tool]) => <button key={tool} type="button" onClick={() => { setReferenceOpen(false); setTab(target); openTool({ plugin: "standard", tool }); }}>{collectionLabels[target]}…</button>)}
+        {copies.map(([target, tool, label]) => <button key={tool} type="button" onClick={() => { setReferenceOpen(false); setTab(target); openTool({ plugin: "standard", tool }); }}>{label}…</button>)}
       </footer>
     </FloatingWindow>
   );

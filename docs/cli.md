@@ -49,10 +49,16 @@ pmxforge apply model.pmx --commands edit.json -o model2.pmx    別の名前で�
 pmxforge tool add-bones model.pmx --params "{\"bones\":[\"upper2\",\"legD\"]}" -o model2.pmx
 ```
 
-お手本のモデルから、同じ名前の材質の色と輪郭を写します。
+お手本のモデルから、同じ名前か、似た役割の材質の色と輪郭を写します。
 
 ```
 pmxforge tool copy-materials model.pmx --match . --reference other.pmx --params "{\"fields\":[\"color\",\"edge\"]}" -o model2.pmx
+```
+
+お手本のモデルから、髪やスカートの揺れ方を写します。名前や節の数が違ってもかまいません。推定した対応が番号付きで出るので、違うものは `pairs` で直します。`from` を -1 にすると写しません。
+
+```
+pmxforge tool copy-sway model.pmx --reference other.pmx --params "{\"pairs\":[{\"index\":12,\"from\":30}]}" -o model2.pmx
 ```
 
 お手本のモデルの頭に挿げ替えます。使うテクスチャも、保存先にコピーします。コマンドでは画像の色を読めないので、肌の色は合わせません。

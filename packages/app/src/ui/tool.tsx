@@ -1,20 +1,22 @@
 /** 道具の窓。設定の欄は、道具の説明（core の Param）から作る。設定を変えるたびに試し、結果を3Dビューに見せる。 */
-import { collectionLabels, defaultParams, getCollection, itemName } from "@pmxforge/core";
-import type { Param, ParamValue, ParamValues, PmxModel } from "@pmxforge/core";
-import { useEffect, useState } from "react";
+import { collectionLabels, defaultParams, getCollection, itemName, pairChoices, pairRows } from "@pmxforge/core";
+import type { Pair, PairRow, Param, ParamValue, ParamValues, PmxModel } from "@pmxforge/core";
+import { useEffect, useMemo, useState } from "react";
 import { applyTool, attempt, describeSelection, openTool, setDialog, setTrial, toastDone, useEditor } from "../editor.ts";
 import { findTool, missingFor, rememberedParams, rememberParams, tryTool } from "../plugins.ts";
 import type { ToolResult } from "../plugins.ts";
-import { FloatingWindow, RefAdder, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
+import { FloatingWindow, IconButton, RefAdder, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
 import { Icon } from "./icons.tsx";
 import { NumberInput, resolve } from "./number.tsx";
 
 export function ToolWindow() {
   const tool = useEditor((s) => s.tool), model = useEditor((s) => s.model);
+  // 別のお手本に替わると、選んだ番号が合わなくなるので、設定を初めからにする
+  const beside = useEditor((s) => s.reference && (s.reference.source.path ?? s.reference.source.name));
   // プラグインを読み直したら、道具も新しいものにする
   useEditor((s) => s.plugins);
   const found = tool && findTool(tool);
-  return found && model && <Body key={`${found.plugin}/${found.tool}`} tool={found} model={model} />;
+  return found && model && <Body key={`${found.plugin}/${found.tool}/${found.info.reference ? beside : ""}`} tool={found} model={model} />;
 }
 
 type State = { readonly on: PmxModel | null; readonly result: ToolResult | null; readonly error: string | null; readonly busy: boolean };
@@ -58,7 +60,12 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
         {info.help && <p className="note">{info.help}</p>}
         {needsReference && <button type="button" onClick={() => setDialog("openReference")}>お手本モデルを開く…</button>}
         {info.target && <p className={missing ? "warning" : ""}>{missing ?? (selection?.target === info.target && selection.indices.length > 0 ? `対象: ${describeSelection(selection)}` : `${collectionLabels[info.target]}は選ばれていません`)}</p>}
-        {names.map((key) => <ParamField key={key} param={info.params![key]} value={params[key]} model={model} reference={reference} onChange={(value) => setParams((p) => ({ ...p, [key]: value }))} />)}
+        {names.map((key) => {
+          const param = info.params![key], change = (value: ParamValue) => setParams((p) => ({ ...p, [key]: value }));
+          if (param.kind !== "pairs") return <ParamField key={key} param={param} value={params[key]} model={model} reference={reference} onChange={change} />;
+          const single = params[param.unless ?? ""];
+          return reference && !missing && !(typeof single === "number" && single >= 0) && <Pairs key={key} param={param} value={params[key] as readonly Pair[]} model={model} reference={reference} selection={selection && selection.target === info.target ? selection.indices : nothing} onChange={change} />;
+        })}
         {error && <p className="bad" role="alert">{error}</p>}
         {result && !missing && <section className={`result ${busy ? "old" : ""}`} aria-label="結果" aria-busy={busy}>
           {result.notes.length + result.problems.length > 0 && <ul>
@@ -79,7 +86,39 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
   );
 }
 
-function ParamField({ param: p, value, model, reference, onChange }: { param: Param; value: ParamValue; model: PmxModel; reference: PmxModel | null; onChange: (value: ParamValue) => void }) {
+const nothing: readonly number[] = [];
+type PairsParam = Extract<Param, { kind: "pairs" }>;
+/** 対応表。同じ名前どうしは畳み、推定したものと、相手のいないものを先に見せる */
+function Pairs({ param, value, model, reference, selection, onChange }: { param: PairsParam; value: readonly Pair[]; model: PmxModel; reference: PmxModel; selection: readonly number[]; onChange: (value: readonly Pair[]) => void }) {
+  const rows = useMemo(() => {
+    // 編集でなくなった番号は、除いて見せる
+    const alive = value.filter((p) => p.index < getCollection(model, param.target).length && p.from < getCollection(reference, param.target).length);
+    try { return pairRows(param, model, reference, selection, alive); } catch { return []; }
+  }, [param, model, reference, selection, value]);
+  const choices = useMemo(() => [[-1, "写さない"] as const, ...pairChoices(param, reference).map((c) => [c.index, c.name] as const)], [param, reference]);
+  const same = rows.filter((r) => r.how === "same"), rest = rows.filter((r) => r.how !== "same");
+  const set = (row: PairRow, from: number | null) => onChange([...value.filter((p) => p.index !== row.index), ...(from === null ? [] : [{ index: row.index, from }])]);
+  const table = (list: readonly PairRow[]) => (
+    <table>
+      <thead><tr><th scope="col">このモデル</th><th scope="col">お手本</th><th /></tr></thead>
+      <tbody>{list.map((r) => <tr key={r.index}>
+        <th scope="row" title={r.name}>{r.name || "（名前なし）"}</th>
+        <td>{param.by ? <select aria-label={`「${r.name}」の相手`} value={r.from} onChange={(e) => set(r, Number(e.target.value))}>{choices.map(([i, name]) => <option key={i} value={i}>{name}</option>)}</select>
+          : <RefPicker model={reference} to={param.target} label={`「${r.name}」の相手`} value={r.from} none="写さない" onChange={(from) => set(r, from)} />}</td>
+        <td>{r.how === "chosen" ? <IconButton icon="close" label="選んだ相手を取り消す" onClick={() => set(r, null)} /> : r.how === "guess" ? <span className="guess" title="名前や付いている所から推定した相手です。違えば選び直してください">推定</span> : null}</td>
+      </tr>)}</tbody>
+    </table>
+  );
+  if (rows.length === 0) return null;
+  return (
+    <fieldset className="pairs" title={param.help}><legend>{param.label}</legend>
+      {rest.length > 0 && <div className="scroll">{table(rest)}</div>}
+      {same.length > 0 && <details><summary>同じ名前どうし（{same.length}組）</summary><div className="scroll">{table(same)}</div></details>}
+    </fieldset>
+  );
+}
+
+function ParamField({ param: p, value, model, reference, onChange }: { param: Exclude<Param, PairsParam>; value: ParamValue; model: PmxModel; reference: PmxModel | null; onChange: (value: ParamValue) => void }) {
   if (p.kind === "choices") {
     const chosen = value as readonly string[];
     return (
@@ -105,7 +144,7 @@ function ParamField({ param: p, value, model, reference, onChange }: { param: Pa
       case "choice": return <Select label={p.label} value={p.options.findIndex((o) => o.value === value)} options={p.options.map((o, i) => [i, o.label])} onChange={(i) => onChange(p.options[i].value)} />;
       case "item": {
         const from = p.from === "reference" ? reference : model;
-        return from ? <RefPicker model={from} to={p.target} label={p.label} value={value as number} none={p.from === "reference" ? "選ばない（同じ名前）" : undefined} onChange={onChange} /> : <span className="note">お手本モデルを開くと選べます</span>;
+        return from ? <RefPicker model={from} to={p.target} label={p.label} value={value as number} none={p.from === "reference" ? "選ばない" : undefined} onChange={onChange} /> : <span className="note">お手本モデルを開くと選べます</span>;
       }
     }
   };
