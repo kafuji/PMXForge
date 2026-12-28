@@ -30,9 +30,9 @@ function mirrored(model: PmxModel, pose: Pose): Pose {
 const labelFor = (what: string) => `${describeSelection({ target: "bones", indices: chosenBones() })}の${what}`;
 
 let held: ReturnType<typeof holdBones> | null = null;
-export function onPoseGizmo({ phase, indices, pose: by }: GizmoChange): void {
+export function onPoseGizmo({ phase, chosen, pose: by }: GizmoChange): void {
   const model = getState().model!;
-  if (phase === "start") { endPose(); held = stage.study((runtime) => holdBones(runtime, getState().pose, indices)); return; }
+  if (phase === "start") { endPose(); held = stage.study((runtime) => holdBones(runtime, getState().pose, chosen.bones ?? [])); return; }
   if (phase === "cancel") cancelPose();
   else if (held) dragPose(mirrored(model, by!.rotation ? held.turn(by!.rotation) : by!.scale ? held.scale(by!.scale) : held.move(by!.translation!)), labelFor(by!.scale ? "大きさ" : "ポーズ"));
   if (phase === "end") endPose();

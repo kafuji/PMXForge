@@ -6,6 +6,7 @@ import { OrbitCamera, clipRange, isViewName } from "./camera.ts";
 import type { ViewCamera } from "./camera.ts";
 import { Extent } from "./extent.ts";
 import { Gizmo } from "./gizmo.ts";
+import type { GizmoPart } from "./gizmo.ts";
 import { LightHandles } from "./light-handles.ts";
 import { lightAngles, lightValues, shadowCasters, lightVector, onSphere, standardLighting, turned } from "./lights.ts";
 import type { Light, Lighting } from "./lights.ts";
@@ -27,6 +28,8 @@ import type {
 THREE.ColorManagement.enabled = false;
 
 const nothing: Marked = { selected: new Set(), mirrored: new Set() };
+/** 選んでいるもの。also は、一緒に選んでいるほかの種類 */
+export interface Chosen { readonly target: Collection; readonly indices: readonly number[]; readonly also?: Partial<MarkItems> }
 const none: ReadonlySet<number> = new Set();
 type Placed = { readonly id: number; readonly x: number; readonly y: number };
 /** 塗っている途中の1筆。視点は途中で変わらないので、見えている頂点の画面での位置を、始めに1度だけ調べる */
@@ -55,6 +58,8 @@ export class Viewport {
   onGizmo: ((change: GizmoChange) => void) | null = null;
   /** 範囲選択の枠を離したとき。中身は pickBox で調べる */
   onBox: ((area: BoxArea, event: PointerEvent) => void) | null = null;
+  /** 押して選べる種類。空なら、出ているものすべて。ポーズを付けているあいだは使わない */
+  pickable: readonly PickTarget[] = [];
   /** 右クリック */
   onMenu: ((event: PointerEvent) => void) | null = null;
   /** 変形中の値の表示。終わると null */
@@ -107,8 +112,8 @@ export class Viewport {
   private readonly overlayResolution = { value: new THREE.Vector2(1, 1) };
 
   private runtime: RuntimeView | null = null;
-  private selection: { target: Collection; indices: readonly number[] } | null = null;
-  private marked = nothing;
+  private selection: Chosen | null = null;
+  private marked: Readonly<Record<GizmoTarget, Marked>> = { bones: nothing, rigidBodies: nothing, joints: nothing };
   private hidden: Readonly<Record<PickTarget, ReadonlySet<number>>> = nothingHidden;
   private theme = sceneTheme("dark", null);
   private request = 0;
@@ -172,7 +177,7 @@ export class Viewport {
       brushSize: (factor) => { this.brushRadius = Math.min(400, Math.max(4, this.brushRadius * factor)); invalidate(); },
       hover: (at) => { this.brushAt = at; if (this.onBrush) invalidate(); },
       click: (event) => {
-        if (this.onPick) this.onPick(this.pickToSelect(event.clientX, event.clientY), event); },
+        if (this.onPick) this.onPick(this.pickToSelect(event.clientX, event.clientY, this.pickable), event); },
       menu: (event) => this.onMenu?.(event),
       box: (area, done, event) => {
         const { style } = this.boxFrame;
@@ -350,10 +355,11 @@ export class Viewport {
   }
 
   /** mirrored は、ミラー編集で一緒に変わる要素。選択にも入っていれば、ギズモでは動かさず従わせる */
-  setSelection(selection: { target: Collection; indices: readonly number[] } | null, mirrored: readonly number[] = []): void {
+  setSelection(selection: Chosen | null, mirrored: Partial<MarkItems> = {}): void {
     this.selection = selection;
-    this.marked = { selected: new Set(selection?.indices ?? []), mirrored: new Set(mirrored) };
-    this.gizmo.followers = this.marked.mirrored;
+    const mark = (target: GizmoTarget): Marked => ({ selected: new Set(selection?.target === target ? selection.indices : selection?.also?.[target]), mirrored: new Set(mirrored[target]) });
+    this.marked = { bones: mark("bones"), rigidBodies: mark("rigidBodies"), joints: mark("joints") };
+    this.gizmo.followers = { bones: this.marked.bones.mirrored, rigidBodies: this.marked.rigidBodies.mirrored, joints: this.marked.joints.mirrored };
     this.model.setSelection(selection?.target === "materials" ? selection.indices : null, performance.now() / 1000);
     this.updateGizmo();
     this.invalidate();
@@ -363,14 +369,20 @@ export class Viewport {
   setHidden(target: PickTarget, indices: ReadonlySet<number>): void {
     this.hidden = { ...this.hidden, [target]: indices };
     if (target === "materials") this.model.setHidden(indices);
-    else if (target === this.selection?.target) this.updateGizmo();
+    else if (this.chosenParts.some((part) => part.target === target)) this.updateGizmo();
     this.invalidate();
   }
 
   /** 隠しているものは、選択に入っていても画面上では動かさない */
   private updateGizmo(): void {
-    const { selection } = this, target = selection?.target;
-    this.gizmo.setSelection(selection && target && isGizmoTarget(target) ? { target, indices: selection.indices.filter((i) => !this.hidden[target].has(i)) } : null);
+    this.gizmo.setSelection(this.chosenParts.map(({ target, indices }) => ({ target, indices: indices.filter((i) => !this.hidden[target].has(i)) })).filter((part) => part.indices.length > 0));
+  }
+  /** 選んでいるボーン・剛体・ジョイント。一覧に出している種類が先頭 */
+  private get chosenParts(): GizmoPart[] {
+    const { selection } = this;
+    if (!selection || !isGizmoTarget(selection.target)) return [];
+    const { target, indices, also = {} } = selection;
+    return [{ target, indices }, ...gizmoTargets.flatMap((t) => (t !== target && also[t] ? [{ target: t, indices: also[t] }] : []))];
   }
 
   setGizmo(mode: GizmoMode, space: GizmoSpace): void {
@@ -389,8 +401,8 @@ export class Viewport {
   get transforming(): boolean { return this.gizmo.active !== null; }
   /** キー操作の変形（G・R・S）を始める。できなければ理由を返す */
   beginTransform(kind: TransformKind): string | null {
-    const { selection } = this, target = selection?.target;
-    if (selection?.indices.length && target && isGizmoTarget(target) && selection.indices.every((i) => this.hidden[target].has(i))) return "選んだものを隠しているため、画面上では動かせません";
+    const parts = this.chosenParts.filter((part) => part.indices.length > 0);
+    if (parts.length > 0 && parts.every(({ target, indices }) => indices.every((i) => this.hidden[target].has(i)))) return "選んだものを隠しているため、画面上では動かせません";
     return this.gizmo.begin(kind);
   }
   /** 変形か範囲選択の途中に押されたキー。使ったら true */
@@ -590,22 +602,23 @@ export class Viewport {
     this.request = requestAnimationFrame((time) => this.tick(time));
   }
 
-  /** 画面上の位置にあるものを調べる。補助表示はメッシュより優先する */
-  pick(clientX: number, clientY: number): PickResult | null {
+  /** 画面上の位置にあるものを調べる。補助表示はメッシュより優先する。only に種類を入れると、ほかは通り抜ける */
+  pick(clientX: number, clientY: number, only: readonly PickTarget[] = []): PickResult | null {
     const { runtime } = this;
     if (!runtime || this.lost || !this.width) return null;
     const rect = this.canvas.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const ray = this.ray(x, y);
+    const wanted = (target: PickTarget) => only.length === 0 || only.includes(target);
     // 小さいものほど優先する
     const small = [
-      this.bones.root.visible ? this.bones.pick(runtime, ray, this.hidden.bones) : null,
-      this.joints.root.visible ? this.joints.pick(runtime, ray, this.hidden.joints) : null,
+      wanted("bones") && this.bones.root.visible ? this.bones.pick(runtime, ray, this.hidden.bones) : null,
+      wanted("joints") && this.joints.root.visible ? this.joints.pick(runtime, ray, this.hidden.joints) : null,
     ].filter((hit) => hit !== null).sort((a, b) => a.distance - b.distance)[0];
     if (small) return { target: small.target, index: small.index };
-    const body = this.bodies.root.visible ? this.bodies.pick(runtime, ray, this.hidden.rigidBodies) : null;
-    return body ?? this.pickMaterial(x, y);
+    const body = wanted("rigidBodies") && this.bodies.root.visible ? this.bodies.pick(runtime, ray, this.hidden.rigidBodies) : null;
+    return body ?? (wanted("materials") ? this.pickMaterial(x, y) : null);
   }
 
   /** 画面上の位置に見えている材質の番号。手前の補助表示は通り抜ける。なければ null */
@@ -616,9 +629,9 @@ export class Viewport {
   }
 
   /** 押したときに選ぶもの。ポーズを付けているあいだは、体の上を押しても、そこを動かすボーンを選ぶ */
-  pickToSelect(clientX: number, clientY: number): PickResult | null {
+  pickToSelect(clientX: number, clientY: number, only: readonly PickTarget[] = []): PickResult | null {
     const { runtime } = this;
-    if (!this.gizmo.posing || !runtime || this.lost || !this.width) return this.pick(clientX, clientY);
+    if (!this.gizmo.posing || !runtime || this.lost || !this.width) return this.pick(clientX, clientY, only);
     const rect = this.canvas.getBoundingClientRect(), x = clientX - rect.left, y = clientY - rect.top;
     const near = this.bones.pick(runtime, this.ray(x, y), this.hidden.bones);
     if (near) return { target: "bones", index: near.index };
@@ -762,8 +775,7 @@ export class Viewport {
     if (this.runtime) {
       for (const [target, overlay] of [["bones", this.bones], ["rigidBodies", this.bodies], ["joints", this.joints]] as const) {
         if (!overlay.root.visible) continue;
-        const active = this.selection?.target === target;
-        overlay.sync(this.runtime, active ? this.marked : nothing, this.hidden[target], active ? this.gizmo.previews : null, this.theme);
+        overlay.sync(this.runtime, this.marked[target], this.hidden[target], this.gizmo.previews?.[target] ?? null, this.theme);
       }
     }
     this.overlayRoot.visible = this.runtime !== null;
@@ -916,9 +928,8 @@ export class Viewport {
     const box = new THREE.Box3();
     if (!runtime) return box;
     if (!selection?.indices.length) return this.modelBounds();
-    const { target, indices } = selection;
-    if (target === "materials") this.model.bounds(indices, box);
-    else {
+    if (selection.target === "materials") this.model.bounds(selection.indices, box);
+    else for (const { target, indices } of this.chosenParts) {
       const point = new THREE.Vector3();
       const matrix = new THREE.Matrix4();
       for (const i of indices) {
@@ -934,7 +945,7 @@ export class Viewport {
     }
     if (box.isEmpty()) return this.modelBounds();
     // 点だけの選択で寄りすぎないよう、周りも入れる
-    return toThree(box.expandByScalar(this.extent.size * (target === "materials" ? 0.01 : 0.16)));
+    return toThree(box.expandByScalar(this.extent.size * (selection.target === "materials" ? 0.01 : 0.16)));
   }
 }
 
@@ -955,7 +966,8 @@ function toThree(box: THREE.Box3): THREE.Box3 {
   return box;
 }
 
-const isGizmoTarget = (target: Collection): target is GizmoTarget => target === "bones" || target === "rigidBodies" || target === "joints";
+const gizmoTargets = ["bones", "rigidBodies", "joints"] as const;
+const isGizmoTarget = (target: Collection): target is GizmoTarget => (gizmoTargets as readonly Collection[]).includes(target);
 
 function unpremultiply(data: Uint8ClampedArray): void {
   for (let i = 0; i < data.length; i += 4) {

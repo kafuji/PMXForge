@@ -53,6 +53,10 @@ PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLI
 18. 隠す・選ぶなど、モデルを変えない操作は、設定（`undoScope`）に応じて `PmxDocument.note` で編集と同じ履歴に入れる。
     - a. 履歴には、変わった画面の状態だけを、その時点のモデルの番号で持つ。モデルは変わらないので、未保存の印、控え、AIに見せる履歴、AIの編集の取り消しには関わらせない（`isEdit` で見分ける）。
     - b. 利用者が押してから次に押すまでを1つの操作とし、その間の変化は1つにまとめる。編集のすぐあとに変わる選択（加えたものを選ぶなど）は、その編集と一緒に戻す。
+19. 選択（`app/src/selection.ts`）は、一覧とプロパティに出す1種類（`target` と `indices`）と、一緒に選んでいるほかの種類（`also`）で表す。混ぜられるのは、ボーン・剛体・ジョイントだけ。
+    - a. 値の編集と、1種類だけを対象にする道具は、`target` と `indices` だけを見る。画面で光っているもの全体に効く操作（動かす、隠す、削除、複製、コピー、写す）は `partsOf` で全部を見る。
+    - b. 3Dビューで選べる種類（`pickable`）は、表示（`overlays`）とは別に持つ。保存せず、起動時は空（制限なし）に戻す。
+    - c. ポーズを付けているあいだは、ボーンだけを選ぶ。
 
 ## 画面の言葉
 
@@ -172,7 +176,9 @@ class Viewport {
   /** 描く奥行きの範囲。null なら自動 */
   setClipRange(range: { near: number; far: number } | null): void;
   readonly depth: DepthInfo; // 今の範囲、深度のビット数、注視点での細かさ
-  setSelection(selection: { target: Collection; indices: readonly number[] } | null, mirrored?: readonly number[]): void; // mirrored は、ミラー編集で一緒に変わるもの
+  /** 押して選べる種類。空なら、出ているものすべて */
+  pickable: readonly PickTarget[];
+  setSelection(selection: { target: Collection; indices: readonly number[]; also?: Partial<MarkItems> } | null, mirrored?: Partial<MarkItems>): void; // also は、一緒に選んでいるほかの種類。mirrored は、ミラー編集で一緒に変わるもの
   /** 画面に出さず、選べないようにする。材質・ボーン・剛体・ジョイントのそれぞれで覚える */
   setHidden(target: PickTarget, indices: ReadonlySet<number>): void;
   /** 入れている間は、左ボタンで選ばずに、円形ブラシでAIに伝える所を塗る。どの印に足すかは app/src/focus.ts の paint が決める */

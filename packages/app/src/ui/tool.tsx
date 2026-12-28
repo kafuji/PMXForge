@@ -2,7 +2,7 @@
 import { collectionLabels, defaultParams, getCollection, itemName, pairChoices, pairRows } from "@pmxforge/core";
 import type { Pair, PairRow, Param, ParamValue, ParamValues, PmxModel } from "@pmxforge/core";
 import { useEffect, useMemo, useState } from "react";
-import { applyTool, attempt, describeSelection, openTool, setDialog, setTrial, toastDone, useEditor } from "../editor.ts";
+import { applyTool, attempt, describeSelection, leading, openTool, setDialog, setTrial, toastDone, useEditor } from "../editor.ts";
 import { findTool, missingFor, rememberedParams, rememberParams, tryTool } from "../plugins.ts";
 import type { ToolResult } from "../plugins.ts";
 import { FloatingWindow, IconButton, RefAdder, RefPicker, Select, TextInput, Toggle } from "./controls.tsx";
@@ -59,7 +59,7 @@ function Body({ tool, model }: { tool: NonNullable<ReturnType<typeof findTool>>;
       <div className="body" tabIndex={-1}>
         {info.help && <p className="note">{info.help}</p>}
         {needsReference && <button type="button" onClick={() => setDialog("openReference")}>お手本モデルを開く…</button>}
-        {info.target && <p className={missing ? "warning" : ""}>{missing ?? (selection?.target === info.target && selection.indices.length > 0 ? `対象: ${describeSelection(selection)}` : `${collectionLabels[info.target]}は選ばれていません`)}</p>}
+        {info.target && <p className={missing ? "warning" : ""}>{missing ?? (selection?.target === info.target && selection.indices.length > 0 ? `対象: ${describeSelection(leading(selection))}` : `${collectionLabels[info.target]}は選ばれていません`)}</p>}
         {names.map((key) => {
           const param = info.params![key], change = (value: ParamValue) => setParams((p) => ({ ...p, [key]: value }));
           if (param.kind !== "pairs") return <ParamField key={key} param={param} value={params[key]} model={model} reference={reference} onChange={change} />;
