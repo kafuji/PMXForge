@@ -92,14 +92,15 @@ test("頂点をまとめる", () => {
   const cut = { ...flat, vertices: { ...flat.vertices, positions: flat.vertices.positions.map((x, i) => (i >= 75 && i % 3 === 0 ? x + 0.002 : x)) } };
   assert.throws(() => edit(flat, { vertices: [0] }, { edit: "weld" }), /まとめられる頂点/);
   assert.equal(edit(flat, { all: true }, { edit: "weld" }).vertices.count, 45);
+  assert.equal(problem({ ...cut, bones: [], vertices: { ...cut.vertices, positions: Float32Array.from([...cut.vertices.positions].map((x, i) => (i >= 75 && i % 3 === 0 ? x - 0.0018 : x))) } }, "gap"), 10);
   assert.equal(edit(cut, { all: true }, { edit: "weld", distance: 0.01 }).vertices.count, 45);
   assert.equal(problem(edit(cut, { all: true }, { edit: "weld", distance: 0.01 }), "openEdge"), 24);
 });
 
 test("法線を調べて直す", () => {
   const broken = { ...flat, vertices: { ...flat.vertices, normals: flat.vertices.normals.map((x, i) => (i < 9 ? 0 : i < 75 ? x * 2 : x)) } };
-  assert.equal(problem(broken, "badNormal"), 25);
-  assert.equal(problem(edit(broken, { found: "badNormal" }, { edit: "repairNormals" }), "badNormal"), 0);
+  assert.deepEqual([problem(broken, "zeroNormal"), problem(broken, "longNormal")], [3, 22]);
+  assert.deepEqual(edit(broken, { all: true }, { edit: "repairNormals" }).vertices.normals, flat.vertices.normals);
   const back = edit(flat, { vertices: "0-24" }, { edit: "flipFaces" });
   assert.equal(problem(back, "againstFace"), 32);
   assert.ok(problem(back, "windingMismatch") > 0);

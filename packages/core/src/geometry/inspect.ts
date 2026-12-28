@@ -38,15 +38,14 @@ export interface InspectOptions {
   readonly where?: MeshSelector;
   /** 調べる問題。省くとすべて */
   readonly checks?: readonly (ProblemKind | "normals" | "shape" | "uv" | "weights")[];
-  /** 1種類につき返す、場所の数。省くと 4 */
+  /** 1種類につき返す、場所の数。省くと、checks があれば 4、なければ短くまとめる */
   readonly places?: number;
   /** 選んだ頂点の番号も返す */
   readonly numbers?: boolean;
 }
 
 const round = (v: number) => Number(v.toPrecision(4));
-const longest = 400;
-const cut = (text: string) => (text.length <= longest ? text : `${text.slice(0, text.lastIndexOf(",", longest))},…`);
+const cut = (text: string, longest: number) => (text.length <= longest ? text : `${text.slice(0, text.lastIndexOf(",", longest))},…`);
 
 /** where に合う頂点と面の番号。run_script から使う */
 export function selectMesh(model: PmxModel, where: MeshSelector): { vertices: number[]; faces: number[] } {
@@ -54,7 +53,7 @@ export function selectMesh(model: PmxModel, where: MeshSelector): { vertices: nu
   return { vertices: [...vertices].sort((a, b) => a - b), faces: [...faces] };
 }
 
-export function inspectMesh(model: PmxModel, { where = { all: true }, checks, places = 4, numbers = false }: InspectOptions = {}): MeshReport {
+export function inspectMesh(model: PmxModel, { where = { all: true }, checks, places, numbers = false }: InspectOptions = {}): MeshReport {
   const topology = new Topology(model), picked = pick(topology, where), { vertices, faces } = picked, { mesh: { island }, material } = topology, { uvs } = model.vertices;
   const kinds = problemNames.filter((k) => !checks || checks.includes(k) || checks.includes(problemKinds[k].group));
   for (const c of checks ?? []) if (!Object.hasOwn(problemKinds, c) && !["normals", "shape", "uv", "weights"].includes(c)) fail(`checks に「${c}」は使えません（normals, shape, uv, weights か、${problemNames.join(", ")}）`);
@@ -79,12 +78,12 @@ export function inspectMesh(model: PmxModel, { where = { all: true }, checks, pl
     ...(vertices.size > 0 ? { uv: { min: low.map(round), max: high.map(round), islands: uvParts.size } } : {}),
     materials: [...used].filter(([m]) => m >= 0).sort(([a], [b]) => a - b).map(([index, x]) => ({ index, name: model.materials[index].name, vertices: x.vertices.size, faces: x.faces })),
     weights: [...weighted].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([b, n]) => ({ bone: model.bones[b]?.name ?? `${b}`, vertices: n })),
-    problems: kinds.flatMap((kind) => readProblem(topology, picked, kind, places)).sort((a, b) => Number(a.level === "info") - Number(b.level === "info")),
+    problems: kinds.flatMap((kind) => readProblem(topology, picked, kind, places ?? (checks ? 4 : problemKinds[kind].level === "info" ? 1 : 3), checks || places ? 400 : 100)).sort((a, b) => Number(a.level === "info") - Number(b.level === "info")),
     ...(numbers ? { vertexNumbers: writeNumbers(vertices) } : {}),
   };
 }
 
-function readProblem(topology: Topology, picked: Picked, kind: ProblemKind, most: number): MeshProblem[] {
+function readProblem(topology: Topology, picked: Picked, kind: ProblemKind, most: number, longest: number): MeshProblem[] {
   const { model, mesh: { point, edges }, material } = topology, found = findProblem(topology, kind), byFace = found.faces !== undefined;
   const list = byFace ? found.faces.filter((f) => picked.faces.has(f)) : (found.vertices ?? []).filter((v) => picked.vertices.has(v));
   if (list.length === 0) return [];
@@ -97,7 +96,7 @@ function readProblem(topology: Topology, picked: Picked, kind: ProblemKind, most
   return [{
     kind, level, label, count: list.length, unit: byFace ? "faces" : "vertices", hint,
     places: sorted.slice(0, most).map((part) => ({
-      count: part.length, center: boundsOf(model.vertices.positions, byFace ? part.flatMap(corners) : part)!.center.map(round) as unknown as Vec3, numbers: cut(writeNumbers(part)),
+      count: part.length, center: boundsOf(model.vertices.positions, byFace ? part.flatMap(corners) : part)!.center.map(round) as unknown as Vec3, numbers: cut(writeNumbers(part), longest),
       materials: [...new Set((byFace ? part : part.flatMap((v) => [...topology.vertexFaces.of(v)])).map((f) => material[f]))].filter((m) => m >= 0).map((m) => model.materials[m].name).slice(0, 6),
     })),
     ...(sorted.length > most ? { morePlaces: sorted.length - most } : {}),

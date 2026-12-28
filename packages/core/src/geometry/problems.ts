@@ -2,7 +2,7 @@
 import type { Vec3 } from "../model.ts";
 import { weightsOf } from "../weights.ts";
 import { NormalMaker } from "./normals.ts";
-import { at3, cross, degrees, dot, faceNormal, heightOf, sub, unit } from "./topology.ts";
+import { at3, cross, degrees, dot, faceNormal, heightOf, plus, sub, unit } from "./topology.ts";
 import type { Topology } from "./topology.ts";
 import { crossed, mirroredFaces, outsideFaces, uvArea } from "./uv.ts";
 
@@ -14,7 +14,8 @@ interface Kind {
   readonly hint: string;
 }
 export const problemKinds = {
-  badNormal: { label: "法線が0か、長さが1でない頂点", level: "warning", group: "normals", hint: "repairNormals で直る" },
+  zeroNormal: { label: "法線が0か、数値でない頂点", level: "warning", group: "normals", hint: "repairNormals で直る。顔の陰影を消すために、わざと0にしたモデルもある" },
+  longNormal: { label: "法線の長さが1でない頂点", level: "info", group: "normals", hint: "MMDでは見た目は変わらない。ほかのアプリで明るさが狂うなら repairNormals" },
   againstFace: { label: "面の表と法線の向きが逆の面", level: "warning", group: "normals", hint: "裏返った面なら flipFaces、法線だけが逆なら recalcNormals。髪や顔でわざと傾けた法線もあるので、screenshot の shading: \"facing\" で見て決める" },
   normalSeam: { label: "なめらかな面の途中で、法線が分かれている所", level: "info", group: "normals", hint: "陰影に線が出るなら recalcNormals。服の縁や折り目は、そのままでよい" },
   windingMismatch: { label: "隣と表裏が食い違う面の境目", level: "warning", group: "shape", hint: "裏返っている側を選んで flipFaces" },
@@ -50,7 +51,8 @@ export function findProblem(topology: Topology, kind: ProblemKind): Found {
   const corners = (f: number) => [indices[f * 3], indices[f * 3 + 1], indices[f * 3 + 2]] as const;
   const flat = (f: number) => { const [a, b, c] = corners(f).map((i) => at3(positions, i)), n = Math.hypot(...cross(sub(b, a), sub(c, a))), long = Math.max(Math.hypot(...sub(b, a)), Math.hypot(...sub(c, a)), Math.hypot(...sub(c, b))); return !(n > long * long * 1e-6); };
   switch (kind) {
-    case "badNormal": return verticesWhere(topology, (i) => !(Math.abs(Math.hypot(...at3(normals, i)) - 1) < 0.02));
+    case "zeroNormal": return verticesWhere(topology, (i) => unit(at3(normals, i)) === null);
+    case "longNormal": return verticesWhere(topology, (i) => { const n = at3(normals, i); return unit(n) !== null && Math.abs(Math.hypot(...n) - 1) >= 0.02; });
     case "againstFace": return facesWhere(topology, (f) => {
       const n = flat(f) ? null : unit(faceNormal(positions, indices, f));
       return n !== null && corners(f).every((i) => { const m = unit(at3(normals, i)); return m !== null && dot(m, n) < -0.1; });
@@ -112,13 +114,15 @@ function gaps(topology: Topology): [number, number][] {
   }
   const cells = new Map<string, number[]>(), cell = (p: number) => at3(positions, p).map((x) => Math.floor(x / reach));
   for (const p of short.keys()) { const key = cell(p).join(), list = cells.get(key); if (list) list.push(p); else cells.set(key, [p]); }
+  // 縁から面のある側への向き。同じ側にあれば、すき間ではなく、重ねた薄い層（瞳のハイライトなど）
+  const inward = (p: number) => unit([...topology.around.of(p)].reduce<Vec3>((sum, q) => plus(sum, unit(sub(at3(positions, q), at3(positions, p))) ?? [0, 0, 0]), [0, 0, 0]));
   const out: [number, number][] = [];
   for (const p of short.keys()) {
     const [x, y, z] = cell(p);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const q of cells.get(`${x + dx},${y + dy},${z + dz}`) ?? []) {
       if (q <= p) continue;
       const d = Math.hypot(...sub(at3(positions, p), at3(positions, q)));
-      if (d < reach && d < Math.min(short.get(p)!, short.get(q)!) * 0.2) out.push([p, q]);
+      if (d < reach && d < Math.min(short.get(p)!, short.get(q)!) * 0.2) { const [a, b] = [inward(p), inward(q)]; if (a && b && dot(a, b) < 0.5) out.push([p, q]); }
     }
   }
   return out;

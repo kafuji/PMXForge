@@ -1,6 +1,6 @@
 # 構成
 
-PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は、画面では扱わない。AIのスクリプトと、Blenderから届いた編集だけが変える。
+PMXモデルのセットアップツール。人間は画面で、AIはMCPやCLIで、同じ編集コマンドを使って1つのモデルを編集する。形（頂点と面）の編集は、画面では扱わない。変えるのは、AIの道具（`editMesh`）とスクリプト、Blenderから届いた編集、ポーズの反映。
 
 | パッケージ | 役割 | 依存 |
 | --- | --- | --- |
@@ -264,7 +264,9 @@ class Viewport {
 | `undo` | `{}` → 直前がAIの編集のときだけ戻す |
 | `validate` | `{}` → Issue[] |
 | `select` | `{ target, indices }` → 画面の選択を変える |
-| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting?, shadows?, of?, sheet?, shots?, focus?, settle? }`（`lighting` は光の名前か `all`、`shots` は撮りたいポーズと表情の並び）→ `{ mimeType, base64, note? }` |
+| `screenshot` | `{ view?, width?, height?, shadingModel?, lighting?, shadows?, of?, sheet?, shots?, focus?, settle? }`（`lighting` は光の名前か `all`、`shots` は撮りたいポーズと表情の並び。形を見るときは `mesh`、`paint`、`alone`、`shading`、`wireframe` も）→ `{ mimeType, base64, note? }` |
+| `inspectMesh` | `{ where?, checks?, places?, numbers? }` → 範囲の要約と、見つけた問題の場所と番号 |
+| `uvMap` | `{ where?, checks?, … }` → UVをテクスチャに重ねた図（`screenshot` と同じ形） |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
 | `poseTest` | `{ only?, shots? }` → PoseReport。`shots` の書き方は `screenshot` と同じ |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
@@ -310,7 +312,17 @@ class Viewport {
 1. 形と動かし方は `core/src/plugin.ts`、標準の道具は `core/src/builtin/`。書く人向けの説明は [plugins.md](plugins.md)。公開した形なので、前からあるプラグインが動かなくなる変えかたをしない。やむを得ないときだけ `pluginApi` を上げる。
 2. 道具は、写しを書き換えて説明を残すだけ。画面、試し表示、履歴、AIへの公開は、道具の説明（`ToolInfo`）から作る。標準の道具だけの特別な画面は作らない。
 3. 標準の道具はその場で動かし、加えたプラグインは必ずAIのスクリプトと同じ囲いで動かす。結果はどちらも `replaceWith` で1つのコマンドになる。CLI には囲いがないので、加えたプラグインを断る。
-4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えと、番号で指定した所や継ぎ目だけを周りに合わせる `mend-weights` だけで、手で塗る機能は作らない。頂点の位置を変える操作は、ポーズの「今の形をモデルに反映」だけ（オーナーの決定）。
+4. 標準の道具も、頂点の位置と面は変えない。ウェイトは、ボーンを足すのに伴う自動の付け替えと、番号で指定した所や継ぎ目だけを周りに合わせる `mend-weights` だけで、手で塗る機能は作らない。画面で頂点の位置を変える操作は、ポーズの「今の形をモデルに反映」だけ。頂点・辺・面の編集モードを作らないのは、画面を複雑にしないため（オーナーの決定）。AIには、下の「形を扱うAIの道具」がある。
+
+### 形を扱うAIの道具
+
+1. 中身は `core/src/geometry/`。どの頂点と面か（`select.ts`）、何がおかしいか（`problems.ts`）、どう直すか（`edit.ts`）に分け、範囲の書き方は、調べる・撮る・直すで同じものを使う。
+2. 直すのは、編集コマンド `editMesh` の1つだけ。`propose_edit`、スクリプトの `apply`、CLI の `apply` で同じ書き方になる。AIに見せる説明は `help.ts` だけに書き、`get_schema` の `mesh` で渡す。
+3. 同じ位置の頂点（UVや法線のために分けたもの）は、いつも一緒に動かす。動かすと継ぎ目が開くため。
+4. 形を変えても、法線は計算し直さず、面の傾きが変わった分だけ回す。手で整えた法線（顔など）を壊さないため。作り直すのは、頼まれたときだけ。
+5. 頂点と面が増減したら、モーフ、SDEF、材質の面数も合わせる。ソフトボディのあるモデルでは断る。
+6. 点検の種類には、直すべきもの（warning）と、作りによってはわざとのもの（info）がある。どちらかの判断は、スキル `check-surface` に書く。
+7. 角度は、AIが書く `editMesh` だけ度。
 
 ### ポーズ
 

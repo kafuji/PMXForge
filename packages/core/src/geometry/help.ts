@@ -32,4 +32,4 @@ export const meshHelp = `# 頂点・面・法線・UV・ウェイトの編集
 - setWeights: bones [{ name, weight }], strength 1, falloff / smoothWeights: times 3, strength 0.5 / copyWeights: from, reach, strength いちばん近い面のウェイトを写す（服を体に合わせるなど）
 # 例
 [{ "op": "editMesh", "where": { "materials": { "names": ["服"] } }, "edit": "liftOff", "from": { "materials": { "names": ["肌"] } }, "gap": 0.03 }]
-[{ "op": "editMesh", "where": { "marks": [1], "grow": 1 }, "edit": "smooth" }, { "op": "editMesh", "where": { "found": "badNormal" }, "edit": "repairNormals" }]`;
+[{ "op": "editMesh", "where": { "marks": [1], "grow": 1 }, "edit": "smooth" }, { "op": "editMesh", "where": { "found": "zeroNormal" }, "edit": "repairNormals" }]`;

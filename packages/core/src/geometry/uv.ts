@@ -30,13 +30,14 @@ export function crossed({ model: { indices, materials, vertices: { uvs } }, face
     for (const f of list) {
       const area = uvArea(uvs, indices, f);
       if (Math.abs(area) < 1e-10) continue;
-      const p = [0, 1, 2].map((k) => { const i = indices[f * 3 + k] * 2; return [uvs[i] * grid, uvs[i + 1] * grid] as const; }), sign = Math.sign(area);
-      const [left, right] = [Math.min(...p.map((x) => x[0])), Math.max(...p.map((x) => x[0]))], [top, bottom] = [Math.min(...p.map((x) => x[1])), Math.max(...p.map((x) => x[1]))];
+      const [a, b, c] = [indices[f * 3] * 2, indices[f * 3 + 1] * 2, indices[f * 3 + 2] * 2], sign = Math.sign(area);
+      const ax = uvs[a] * grid, ay = uvs[a + 1] * grid, bx = uvs[b] * grid, by = uvs[b + 1] * grid, cx = uvs[c] * grid, cy = uvs[c + 1] * grid;
+      const left = Math.min(ax, bx, cx), right = Math.max(ax, bx, cx), top = Math.min(ay, by, cy), bottom = Math.max(ay, by, cy);
       // くり返しで何枚分も広がる面は、重なって当たり前なので見ない
       if (!(right - left <= grid && bottom - top <= grid)) continue;
       for (let y = Math.ceil(top - 0.5); y + 0.5 <= bottom; y++) for (let x = Math.ceil(left - 0.5); x + 0.5 <= right; x++) {
-        const within = p.every((a, k) => { const b = p[(k + 1) % 3]; return ((b[0] - a[0]) * (y + 0.5 - a[1]) - (b[1] - a[1]) * (x + 0.5 - a[0])) * sign > 1e-3; });
-        if (!within) continue;
+        const px = x + 0.5, py = y + 0.5;
+        if (!(((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * sign > 1e-3 && ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * sign > 1e-3 && ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * sign > 1e-3)) continue;
         const at = (((y % grid) + grid) % grid) * grid + (((x % grid) + grid) % grid);
         if (owner[at] >= 0 && owner[at] !== f) { out.add(f); out.add(owner[at]); }
         owner[at] = f;

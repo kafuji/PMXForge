@@ -669,9 +669,10 @@ export class Viewport {
         this.renderer.setRenderTarget(target);
         this.draw(camera, overlays);
       };
-      const plain = () => this.model.withoutHighlight(() => this.model.withLines(overlays, paint));
-      const draw = options.marks ? plain : () => this.model.withoutMarks(plain);
-      if (overlays) draw(); else this.model.withMaterials(options.shadingModel, draw);
+      const lines = overlays || options.wireframe === true || options.shading === "wireframe";
+      const plain = () => this.model.withoutHighlight(() => this.model.withLines(lines, paint));
+      const draw = options.marks || options.paint ? plain : () => this.model.withoutMarks(plain);
+      this.model.aside(options, () => { if (overlays) draw(); else this.model.withMaterials(options.shadingModel, draw, options.shading); });
       pixels = new Uint8Array(width * height * 4);
       this.renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
     } finally {
@@ -896,8 +897,8 @@ export class Viewport {
   }
 
   /** 今の姿勢での、見えている面の範囲（PMX座標）。bones を渡せば、おもにそのボーンに付いた頂点だけ。なければ null */
-  extentOf(bones: ReadonlySet<number> | null): Region | null {
-    const box = this.model.bounds(null, new THREE.Box3(), bones);
+  extentOf(bones: ReadonlySet<number> | null, vertices?: readonly number[]): Region | null {
+    const box = vertices ? this.model.boundsOfVertices(vertices, new THREE.Box3()) : this.model.bounds(null, new THREE.Box3(), bones);
     return box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() };
   }
   private modelBounds(): THREE.Box3 {
