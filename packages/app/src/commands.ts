@@ -12,7 +12,7 @@ import {
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
 import { copyItems, importCsv, paste } from "./csv.ts";
 import { facesOf, openSheet } from "./shots.ts";
-import { bake, chosenBones, clearChosen, flip, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
+import { bake, chosenBones, clearChosen, flip, matchReference, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
 import type { Keymap } from "./keymap.ts";
 import { isEditorShown } from "./layout.ts";
 import type { Editor } from "./layout.ts";
@@ -252,6 +252,7 @@ export const commands: readonly Command[] = [
   { id: "pose.clearTranslation", label: "ポーズ: 選んだボーンの移動を戻す", icon: "move", keys: ["alt+g"], enabled: posesChosen, run: () => clearChosen("translation") },
   { id: "pose.clearScale", label: "ポーズ: 選んだボーンの大きさを戻す", icon: "scale", keys: ["alt+s"], enabled: posesChosen, run: () => clearChosen("scale") },
   { id: "pose.bake", label: "ポーズ: 今の形をモデルに反映", icon: "check", enabled: posed, run: () => attempt(bake) },
+  { id: "pose.match", label: "ポーズ: 腕の角度をお手本に合わせる", icon: "pose", enabled: () => has() && getState().reference !== null, run: () => attempt(() => matchReference(["arms"], false)) },
   { id: "pose.reset", label: "ポーズ: すべて戻す", icon: "reset", enabled: posed, run: resetPose },
   { id: "pose.flip", label: "ポーズ: 左右を入れ替える", icon: "mirror", enabled: posed, run: flip },
   { id: "pose.sheet", label: "ポーズ: 定番のポーズを並べて見る…", icon: "camera", enabled: has, run: () => attempt(() => openSheet("poses")) },
