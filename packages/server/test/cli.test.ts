@@ -34,6 +34,7 @@ const commands = JSON.stringify([{ op: "update", target: "materials", where: { n
 test("CLI: 読み取りと適用", async () => {
   assert.match((await run(["inspect", file])).out, /材質 3/);
   assert.equal(JSON.parse((await run(["list", file, "bones", "--match", "頭", "--json"])).out).items[0].parentName, "上半身");
+  assert.ok(JSON.parse((await run(["mesh", file, "--json"])).out).problems);
   const out = join(dir, "out.pmx");
   const dry = await run(["apply", file, "--commands", "-", "--dry-run", "-o", out], commands);
   assert.match(dry.out, /材質「髪」: 輪郭の太さ 1 → 1.5/);
@@ -90,11 +91,11 @@ test("MCP: ツール一覧と、画面を通した編集の提案", async () => 
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [main, "mcp"], env }));
   try {
     assert.match(client.getInstructions() ?? "", /propose_edit/);
-    assert.equal((await client.listTools()).tools.length, 26);
+    assert.equal((await client.listTools()).tools.length, 28);
     const r = await client.callTool({ name: "propose_edit", arguments: { commands: JSON.parse(commands), label: "輪郭", waitSeconds: 1 } });
     assert.deepEqual(JSON.parse((r.content as any)[0].text), { status: "applied", proposalId: 7, diff: ["材質「髪」: 輪郭の太さ 1 → 1.5"], comment: "いいね" });
     const read = async (name: string, args = {}) => ((await client.callTool({ name, arguments: args })).content as any)[0].text as string;
-    assert.deepEqual(JSON.parse(await read("list_skills")).map((x: any) => x.name), ["after-conversion", "check-poses", "fix-physics", "release-check"]);
+    assert.deepEqual(JSON.parse(await read("list_skills")).map((x: any) => x.name), ["after-conversion", "check-poses", "check-surface", "fix-physics", "release-check", "reshape"]);
     assert.match(await read("read_skill", { name: "release-check" }), /^# 配布前の点検/);
     assert.match(await read("read_skill", { name: "none" }), /ありません/);
     const draft = { name: "my-work", title: "私の仕事", description: "説明", body: "手順" };

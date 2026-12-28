@@ -5,6 +5,8 @@
 import { calculate } from "./format.ts";
 import { BoneFlag, origin } from "./model.ts";
 import type { PmxBone, PmxMaterial, PmxModel, PmxMorph, Vec3 } from "./model.ts";
+import { editMesh } from "./geometry/edit.ts";
+import type { MeshCommand } from "./geometry/edit.ts";
 import { compactVertices, faceRanges, remapReferences, reorderMaterials } from "./references.ts";
 import { replaceParts } from "./script.ts";
 import { sjisSize } from "./sjis.ts";
@@ -44,7 +46,7 @@ export type Command =
   | { readonly op: "move"; readonly target: Collection; readonly where: Selector; readonly to: number }
   | { readonly op: "mergeMaterials"; readonly where: Selector }
   | {
-      /** 頂点ごとの輪郭の倍率。頂点のほかの値は、スクリプト（script.ts）で変える */
+      /** 頂点ごとの輪郭の倍率。頂点のほかの値と面は editMesh で変える */
       readonly op: "updateEdgeScale";
       /** 対象の頂点番号。省略時は materials で選んだ材質が使う頂点、どちらも省略なら全頂点 */
       readonly indices?: readonly number[];
@@ -53,6 +55,8 @@ export type Command =
       readonly value: number;
     }
   | { readonly op: "cleanup"; readonly remove: readonly ("vertices" | "textures")[] }
+  /** 頂点、面、法線、UV、ウェイト（geometry/edit.ts） */
+  | MeshCommand
   /** スクリプトの結果。JSONでは書けず、script.ts の replaceWith だけが作る */
   | { readonly op: "replace"; readonly from: PmxModel; readonly to: PmxModel };
 
@@ -110,6 +114,7 @@ function applyCommand(model: PmxModel, c: Command): PmxModel {
     }
     case "mergeMaterials": return mergeMaterials(model, select(model, "materials", c.where));
     case "updateEdgeScale": return updateEdgeScale(model, c);
+    case "editMesh": return editMesh(model, c);
     case "replace": return replaceParts(model, c);
     case "cleanup": {
       let m = model;
