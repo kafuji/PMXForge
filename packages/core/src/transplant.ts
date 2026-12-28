@@ -376,9 +376,9 @@ export async function addPart(given: PmxModel, part: PmxModel, options: AddOptio
   }
 
   const freshMorphs = new Set([...morphAt.values()].filter((i) => i >= host.morphs.length)), freshBones = new Set(added);
-  const frames: PmxDisplayFrame[] = [...host.displayFrames];
+  const frames: PmxDisplayFrame[] = [...host.displayFrames], shown = new Set<string>();
   part.displayFrames.forEach((f) => {
-    const items = f.items.flatMap((x): PmxDisplayFrame["items"] => (x.kind === "bone" ? (freshBones.has(x.index) ? [{ kind: x.kind, index: map[x.index] }] : []) : freshMorphs.has(morphAt.get(x.index) ?? -1) ? [{ kind: x.kind, index: morphAt.get(x.index)! }] : []));
+    const items = f.items.flatMap((x): PmxDisplayFrame["items"] => (x.kind === "bone" ? (freshBones.has(x.index) ? [{ kind: x.kind, index: map[x.index] }] : []) : freshMorphs.has(morphAt.get(x.index) ?? -1) ? [{ kind: x.kind, index: morphAt.get(x.index)! }] : [])).filter((x) => { const key = `${x.kind}${x.index}`, known = shown.has(key); shown.add(key); return !known; });
     if (items.length === 0) return;
     const at = frames.findIndex((y) => y.name === f.name);
     if (at >= 0) frames[at] = { ...frames[at], items: [...frames[at].items, ...items] }; else frames.push({ ...f, special: false, items });
@@ -407,5 +407,19 @@ function joinMorphs(a: PmxMorph, b: PmxMorph): PmxMorph {
 export function finish(model: PmxModel, before: PmxModel): PmxModel {
   const uses = (m: PmxModel) => new Set(m.materials.flatMap((x) => [x.texture, x.sphereTexture, ...(x.sharedToon ? [] : [x.toon])]));
   const was = uses(before), now = uses(model);
-  return compactVertices(drop(model, "textures", (i) => !now.has(i) && was.has(i)));
+  return compactVertices(sound(drop(model, "textures", (i) => !now.has(i) && was.has(i))));
+}
+/** 配布モデルにときどきある、範囲の外の値を直す。MMDの物理は、減衰を0〜1に収めて使うので、動きは変わらない */
+function sound(model: PmxModel): PmxModel {
+  const ratio = (x: number) => (x >= 0 ? Math.min(1, x) : 0), real = (v: Vec3): Vec3 => (v.every(Number.isFinite) ? v : v.map((x) => (Number.isFinite(x) ? x : 0)) as unknown as Vec3);
+  const { positions: p } = model.vertices, broken = (i: number) => !Number.isFinite(p[i * 3] + p[i * 3 + 1] + p[i * 3 + 2]);
+  const next = model.indices.some(broken) ? keepFaces(model, Uint8Array.from({ length: model.indices.length / 3 }, (_, f) => Number(!model.indices.subarray(f * 3, f * 3 + 3).some(broken)))) : model;
+  return {
+    ...next,
+    morphs: next.morphs.map((x) => (x.type === MorphType.Bone && x.offsets.some((o) => o.bone < 0) ? { ...x, offsets: x.offsets.filter((o) => o.bone >= 0) } : x)),
+    rigidBodies: next.rigidBodies.map((b) => {
+      const linearDamping = ratio(b.linearDamping), angularDamping = ratio(b.angularDamping), position = real(b.position), rotation = real(b.rotation);
+      return linearDamping === b.linearDamping && angularDamping === b.angularDamping && position === b.position && rotation === b.rotation ? b : { ...b, linearDamping, angularDamping, position, rotation };
+    }),
+  };
 }

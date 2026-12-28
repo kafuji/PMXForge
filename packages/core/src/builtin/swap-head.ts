@@ -10,11 +10,15 @@ import type { FaceMask } from "../transplant.ts";
 import { weightsOf } from "../weights.ts";
 import { boneMap, lerp, standardName } from "./skeleton.ts";
 
-interface Neck { readonly model: PmxModel; readonly head: number; readonly neck: number; readonly bones: ReadonlySet<number> }
+/** throat は首のボーン（首Dのような、首と頭の間のものも含む）、bones は頭とその先のボーン */
+interface Neck { readonly model: PmxModel; readonly head: number; readonly neck: number; readonly throat: ReadonlySet<number>; readonly bones: ReadonlySet<number> }
 function readNeck(model: PmxModel, whose: string): Neck {
   const known = boneMap(model), head = known.get("頭"), neck = known.get("首");
   if (head === undefined || neck === undefined) throw new Error(`${whose}に「首」と「頭」のボーンが必要です。先に「標準ボーンの点検と修復」で名前をそろえてください`);
-  const bones = descendants(model, head).add(head), { bones: all } = model;
+  const { bones: all } = model, throat = new Set([neck]), bones = new Set<number>();
+  if (descendants(model, neck).has(head)) for (let p = all[head].parent; p !== neck; p = all[p].parent) throat.add(p);
+  // 頭のウェイトを、頭の隣に置いた「頭D」に付けたモデルもある
+  all.forEach((b, i) => { if (i === head || (b.name === "頭D" && !throat.has(i))) for (const x of descendants(model, i).add(i)) bones.add(x); });
   // 頭より上から始まる髪などは、頭の子になっていなくても頭のものとみなす
   all.forEach((b, i) => {
     if (bones.has(i) || standardName(b.name) !== null) return;
@@ -22,34 +26,38 @@ function readNeck(model: PmxModel, whose: string): Neck {
     for (let p = b.parent; p >= 0 && p < all.length && standardName(all[p].name) === null && !chain.includes(p); p = all[p].parent) chain.push(p);
     if (all[chain.at(-1)!].position[1] > all[head].position[1] && [...known.values()].every((k) => !descendants(model, i).has(k))) for (const x of chain) bones.add(x);
   });
-  return { model, head, neck, bones };
+  return { model, head, neck, throat, bones };
 }
 
 interface Section { readonly ring: readonly RingPoint[]; readonly at: number; readonly radius: number }
-/** 首の皮膚の切り口。体や髪、襟ではなく、首の軸を囲む、いちばん内側の輪を選ぶ */
-function neckSections({ model, head, neck, bones }: Neck, weld: Int32Array, wish: number): Section[] {
+/** 首の軸を囲む切り口。体や襟ではなく、首や頭のボーンに付いたものを選ぶ */
+function neckRings({ model, head, neck, throat, bones }: Neck, weld: Int32Array): Section[] {
   const a = model.bones[neck].position, b = model.bones[head].position, smallest = b[1] * 0.008, found: Section[] = [];
   if (!(b[1] - a[1] > b[1] * 0.004)) return [];
-  const grip = (i: number) => weightsOf(model.vertices, i).reduce((n, [bone, w]) => n + (bone === neck || bones.has(bone) ? w : 0), 0);
+  const grip = (i: number) => weightsOf(model.vertices, i).reduce((n, [bone, w]) => n + (throat.has(bone) || bones.has(bone) ? w : 0), 0);
   for (let at = 0.05; at < 1; at += 0.05) {
     const [x, y, z] = lerp(a, b, at);
-    const rings = ringsAt(model, weld, y).flatMap((ring): Section[] => {
+    for (const ring of ringsAt(model, weld, y)) {
       const radius = radiusOf(ring);
-      if (radius < smallest || !encloses(ring, x, z) || ring.reduce((n, p) => n + grip(p.a) * (1 - p.t) + grip(p.b) * p.t, 0) < ring.length * 0.4) return [];
-      return [{ ring, at, radius }];
-    });
-    if (rings.length > 0) found.push(rings.reduce((best, r) => (r.radius < best.radius ? r : best)));
+      if (radius >= smallest && encloses(ring, x, z) && ring.reduce((n, p) => n + grip(p.a) * (1 - p.t) + grip(p.b) * p.t, 0) >= ring.length * 0.4) found.push({ ring, at, radius });
+    }
   }
-  // あごや肩まで入った切り口は、首ではない
-  const thin = Math.min(...found.map((x) => x.radius));
-  return found.filter((x) => x.radius < thin * 1.35).sort((p, q) => Math.abs(p.at - wish) - Math.abs(q.at - wish));
+  return found;
 }
-/** 首を切る。頭と体に分かれる所がなければ null */
+/** 首を切る。いちばん内側の輪から試し、頭と体に分かれる所がなければ null */
 function cutNeck(neck: Neck, wish: number): (Cut & Section) | null {
-  const weld = weldIds(neck.model.vertices);
-  for (const section of neckSections(neck, weld, wish)) {
-    const cut = cutAlong(neck.model, weld, section.ring);
-    if (cut.island[cut.upper[0].vertices[0]] !== cut.island[cut.lower[0].vertices[0]]) return { ...cut, ...section };
+  const weld = weldIds(neck.model.vertices), { vertices } = neck.model;
+  for (let rings = neckRings(neck, weld); rings.length > 0;) {
+    const thin = Math.min(...rings.map((x) => x.radius)), widest = thin * 1.35;
+    // あごや肩まで入った切り口は、首ではない
+    for (const section of rings.filter((x) => x.radius < widest).sort((p, q) => Math.abs(p.at - wish) - Math.abs(q.at - wish))) {
+      const cut = cutAlong(neck.model, weld, section.ring), below = cut.island[cut.lower[0].vertices[0]];
+      if (cut.island[cut.upper[0].vertices[0]] === below) continue;
+      // のどや歯のような、首の中で終わる管は、首ではない
+      if (!cut.island.some((x, i) => x === below && i < vertices.count && weightsOf(vertices, i).some(([bone, w]) => w > 0.3 && !neck.throat.has(bone) && !neck.bones.has(bone)))) break;
+      return { ...cut, ...section };
+    }
+    rings = rings.filter((x) => x.radius >= widest);
   }
   return null;
 }
@@ -58,7 +66,7 @@ function cutNeck(neck: Neck, wish: number): (Cut & Section) | null {
 function headFaces(neck: Neck, model: PmxModel, island: Int32Array, height: number, cut: Cut | null): FaceMask {
   const v = model.vertices, score = new Map<number, number>();
   for (const i of model.indices) {
-    const sum = weightsOf(v, i).reduce((n, [bone, w]) => n + (neck.bones.has(bone) || (bone === neck.neck && v.positions[i * 3 + 1] >= height) ? w : -w), 0);
+    const sum = weightsOf(v, i).reduce((n, [bone, w]) => n + (neck.bones.has(bone) || (neck.throat.has(bone) && v.positions[i * 3 + 1] >= height) ? w : -w), 0);
     score.set(island[i], (score.get(island[i]) ?? 0) + sum);
   }
   if (cut) { score.set(island[cut.lower[0].vertices[0]], -1); score.set(island[cut.upper[0].vertices[0]], 1); }
@@ -75,7 +83,7 @@ export const swapHead: Tool = {
   id: "swap-head", label: "頭部を挿げ替える", reference: true,
   help: "お手本モデルの頭（顔、髪、表情、揺れもの、テクスチャ）を、このモデルの体に付ける。首で切って高さと太さを合わせ、切り口をすき間なくつなぐ。体の形は変えない",
   params: {
-    size: { kind: "choice", label: "頭の大きさ", default: "auto", options: [{ value: "auto", label: "自動" }, { value: "keep", label: "お手本のまま" }, { value: "neck", label: "首の太さに合わせる" }], help: "自動は、首の太さが2割以上違うときだけ、首の太さに合わせる" },
+    size: { kind: "choice", label: "頭の大きさ", default: "auto", options: [{ value: "auto", label: "自動" }, { value: "keep", label: "お手本のまま" }, { value: "neck", label: "首の太さに合わせる" }], help: "自動は、首の太さが2割以上違うときだけ、その差が2割になるまで頭の大きさを変える" },
     ratio: { kind: "number", label: "さらに掛ける倍率", default: 1, min: 0.1, max: 10, step: 0.01 },
     up: { kind: "number", label: "頭を上げる", default: 0, min: -10, max: 10, step: 0.05, help: "首を長く、または短くする。PMXの単位" },
     front: { kind: "number", label: "頭を前へ出す", default: 0, min: -10, max: 10, step: 0.05 },
@@ -109,7 +117,7 @@ export const swapHead: Tool = {
 
     // 大きさと位置
     const thick = joined ? here!.radius / there!.radius : head.model.bones[head.head].position[1] > 0 ? before.bones[body.head].position[1] / reference!.bones[head.head].position[1] : 1;
-    const fit = params.size === "neck" || (params.size === "auto" && (thick < 0.8 || thick > 1.25)) ? thick : 1, scale = fit * params.ratio;
+    const fit = params.size === "keep" ? 1 : params.size === "neck" ? thick : thick > 1.25 ? thick / 1.25 : thick < 0.8 ? thick / 0.8 : 1, scale = fit * params.ratio;
     const from = joined ? middle(there!.upper) : reference!.bones[head.head].position, center = joined ? middle(here!.lower) : before.bones[body.head].position;
     const move = { scale, from, to: [center[0], center[1] + params.up, center[2] - params.front] as Vec3 };
 
