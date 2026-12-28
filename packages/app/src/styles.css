@@ -56,7 +56,7 @@ code, kbd { font: calc(11 * var(--u))/1.4 ui-monospace, Consolas, monospace; bac
 .area { position: absolute; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border-radius: 6px; container: area / inline-size; }
 .area-header { flex: none; display: flex; align-items: center; gap: 4px; min-height: calc(27 * var(--u)); padding: 0 6px; overflow: hidden; background: var(--bar); touch-action: none; cursor: grab; user-select: none; }
 /* 3Dビューの操作は、幅が足りなければ、まとめて次の行へ送る */
-.area-view > .area-header { flex-wrap: wrap; gap: 2px 4px; } .view-tools { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.area-view > .area-header { flex-wrap: wrap; gap: 2px 4px; } .view-tools { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 2px 4px; margin-left: auto; } .filters { display: flex; align-items: center; gap: 4px; margin-left: 4px; } .filters .caption { color: var(--dim); font-size: calc(11 * var(--u)); }
 .area-title { white-space: nowrap; padding: 0 4px; } .area-header > .tiny:last-child { align-self: flex-start; margin: calc(4.5 * var(--u)) -2px 0 auto; }
 /* タブは、余った幅を分け合って広がる。plain は印を省いて1列に入れたとき、wrapped はそれでも入らないとき（areas.tsx の Tabs） */
 .area-list .tabs { max-width: calc(345 * var(--u)); } .area-info .tabs { max-width: calc(260 * var(--u)); }

@@ -1,4 +1,4 @@
-import { appName } from "@pmxforge/core";
+import { appName, collectionLabels } from "@pmxforge/core";
 import { isLight, rgb } from "@pmxforge/render";
 import type { GizmoMode, Overlay, ViewAxes, ViewName } from "@pmxforge/render";
 import { isRest, shakeKinds, shakes } from "@pmxforge/runtime";
@@ -22,7 +22,7 @@ const shadings = (["mmd", "revivr", "texture", "solid", "normals", "zebra", "fac
 const shakeItems = shakeKinds.map((kind) => `shake.${kind}`);
 const menus: readonly (readonly [string, () => readonly MenuItem[]])[] = [
   ["ビュー", () => ["view.front", "view.back", "view.right", "view.left", "view.top", "view.bottom", "view.opposite", null, "view.projection", "view.selected", "view.all", "view.clip", "view.background", null, "show.shadows", "light.open", "light.spin", "light.compare", "light.reset", null, "reference.open", "reference.compare", "reference.close", null, "show.bones", "show.rigidBodies", "show.joints", "show.wireframe", "show.normals", "show.grid"]],
-  ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "select.linked", "select.joints", "select.bodies", "select.bones"]],
+  ["選択", () => ["select.toggle", "select.all", "select.none", "select.invert", "select.box", null, "pick.bones", "pick.rigidBodies", "pick.joints", "pick.materials", null, "select.related", "select.linked", "select.joints", "select.bodies", "select.bones"]],
   ["操作", () => ["transform.translate", "transform.rotate", "transform.scale", "tool.space", "tool.mirror", null, "edit.duplicate", "edit.mirror", "edit.addPhysics", "edit.merge", "edit.rename", null, "hide.selected", "hide.others", "hide.none", null, "ai.ask", "ai.point", "ai.shot", null, "edit.delete"]],
   ["物理", () => ["physics.toggle", "physics.shake", "physics.reset", "physics.test", "physics.settings", null, ...shakeItems, null, "motion.toggle", "physics.play", "motion.open", "motion.clear"]],
   ["ポーズ", () => ["pose.toggle", null, "pose.clearRotation", "pose.clearTranslation", "pose.clearScale", "pose.reset", null, "pose.bake", "morph.make", null, "pose.flip", "pose.match", "pose.fromMotion", null, "pose.sheet", "morph.sheet", null, "pose.open", "pose.save"]],
@@ -52,7 +52,8 @@ export function ViewArea() {
           <ShadingButton />
           <LightButton />
           <IconButton icon="shadow" label={withKey("show.shadows", "影: 床に落ちる影と、モデル自身に落ちる影")} text="影" active={shadows} disabled={!model} onClick={() => runCommand(command("show.shadows"))} />
-          <span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
+          <span className="filters"><span className="caption">表示</span><span className="joined">{overlays.map(([o, label, icon]) => <IconButton key={o} icon={icon} label={`${label}を表示`} active={shown[o]} onClick={() => toggleOverlay(o)} />)}</span>
+            <PickButtons /></span>
         </span>
       </AreaHeader>
       <div className="views"><main {...dropped.drop}>
@@ -79,6 +80,15 @@ export function ViewArea() {
       </main>{model && <ReferenceView scene={scene} />}</div>
     </>
   );
+}
+
+/** 「表示」のボタンと同じ並び */
+const pickOrder = ["bones", "rigidBodies", "joints", "materials"] as const;
+/** 3Dビューで選べる種類。表示とは別に決める */
+function PickButtons() {
+  const model = useEditor((s) => s.model), pickable = useEditor((s) => s.pickable);
+  return <><span className="divider" /><span className="caption" title="3Dビューで押したり囲んだりして選べる種類。何も入れなければ、押したものを選び、囲むと今の一覧の種類を選ぶ">選択</span>
+    <span className="joined" role="group" aria-label="3Dビューで選べるもの">{pickOrder.map((t) => <IconButton key={t} icon={t} label={`${collectionLabels[t]}を選べるようにする${pickable.length === 0 ? "（入れると、入れた種類だけを選ぶ）" : ""}`} active={pickable.includes(t)} disabled={!model} onClick={() => runCommand(command(`pick.${t}`))} />)}</span></>;
 }
 
 /** 今のシェーディングの名前を出し、押すと一覧から選べるボタン。確認用の表示のあいだは色を付ける */

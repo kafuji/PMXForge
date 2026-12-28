@@ -6,6 +6,7 @@ import { Box3, Matrix4, Ray, Vector2, Vector3 } from "three";
 import { clipRange, OrbitCamera } from "../src/camera.ts";
 import { decodeDds, decodeTga } from "../src/decode.ts";
 import { Extent } from "../src/extent.ts";
+import { Gizmo } from "../src/gizmo.ts";
 import { edgeLength } from "../src/model-view.ts";
 import { applyWorldDelta, mirrorMatrix, poseMatrix, scaleSize } from "../src/gizmo-math.ts";
 import { sceneTheme, themes } from "../src/theme.ts";
@@ -17,7 +18,9 @@ import { shadowView } from "../src/shadows.ts";
 import { SurfaceSlot, discContrast, emissionOf, fillSurface, irisFrames, metresPerUv, surfaceFlow, surfaceLook, surfaceRoughness } from "../src/surface.ts";
 import { Transform } from "../src/transform.ts";
 import type { Constraint, Projector } from "../src/transform.ts";
-import type { TransformKind } from "../src/types.ts";
+import type { GizmoChange, RuntimeView, TransformKind } from "../src/types.ts";
+import { ModelRuntime } from "@pmxforge/runtime";
+import { makeModel } from "../../core/test/fixture.ts";
 
 const near = (actual: readonly number[], expected: readonly number[], tolerance = 1e-5) =>
   actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < tolerance, `${actual} != ${expected}`));
@@ -310,4 +313,38 @@ test("ポーズのローカル軸: 書かれた軸、なければ腕は先の向
   near(axis(1, 0), [1, 0, 0]);
   near(axis(2, 0), [0, 1, 0]); near(axis(2, 2), [0, 0, -1]);
   near(axis(3, 0), [0, 0, 1]);
+});
+
+test("ギズモ: ボーン・剛体・ジョイントを混ぜて、まとめて動かし、回し、拡大する", () => {
+  const front: Projector = {
+    ray: (x, y) => ({ origin: new Vector3(x / 100, -y / 100, -50), direction: new Vector3(0, 0, 1) }), project: (p) => new Vector2(p.x * 100, -p.y * 100),
+    right: new Vector3(1, 0, 0), up: new Vector3(0, 1, 0), back: new Vector3(0, 0, -1),
+  };
+  const base = makeModel(), model: PmxModel = {
+    ...base, bones: base.bones.map((b, i) => (i === 0 ? { ...b, position: [0, 0, 0] } : b)),
+    rigidBodies: base.rigidBodies.map((b, i) => (i === 0 ? { ...b, bone: 0, shape: 0, position: [2, 0, 0], rotation: [0, 0, 0], size: [1, 1, 1] } : b)),
+    joints: base.joints.map((j, i) => (i === 0 ? { ...j, bodyA: 0, bodyB: 0, position: [4, 0, 0], rotation: [0, 0, 0] } : j)),
+  };
+  const runtime = new ModelRuntime(model);
+  runtime.evaluate(0);
+  const run = (kind: TransformKind, typed: string): GizmoChange => {
+    const gizmo = new Gizmo(front, () => {}), changes: GizmoChange[] = [];
+    gizmo.setMode("all", "world");
+    gizmo.setSelection([{ target: "rigidBodies", indices: [0] }, { target: "bones", indices: [0] }, { target: "joints", indices: [0] }]);
+    gizmo.sync(runtime as unknown as RuntimeView);
+    gizmo.onChange = (change) => changes.push(change);
+    assert.equal(gizmo.begin(kind), null);
+    for (const key of [...typed, "Enter"]) gizmo.key({ key, shiftKey: false, ctrlKey: false });
+    return changes.at(-1)!;
+  };
+  const read = ({ items }: GizmoChange) => Object.fromEntries(items.map(({ target, position }) => [target, position!.map((v) => Math.round(v * 1e4) / 1e4 + 0)]));
+  const moved = run("translate", "y3");
+  assert.deepEqual(moved.chosen, { rigidBodies: [0], bones: [0], joints: [0] });
+  assert.deepEqual(read(moved), { rigidBodies: [2, 3, 0], bones: [0, 3, 0], joints: [4, 3, 0] });
+  const turned = run("rotate", "z180");
+  assert.deepEqual(read(turned), { rigidBodies: [2, 0, 0], bones: [4, 0, 0], joints: [0, 0, 0] });
+  assert.ok(turned.items.every((x) => (x.rotation === undefined) === (x.target === "bones")));
+  const grown = run("scale", "2");
+  assert.deepEqual(read(grown), { rigidBodies: [2, 0, 0], bones: [-2, 0, 0], joints: [6, 0, 0] });
+  near(grown.items.find((x) => x.target === "rigidBodies")!.size!, [2, 1, 1]);
 });

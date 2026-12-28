@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCommands, jointsBetween, physicsForBones, validateModel } from "@pmxforge/core";
+import { readFileSync } from "node:fs";
+import { applyCommands, jointsBetween, physicsForBones, readPmx, validateModel } from "@pmxforge/core";
 import { makeModel } from "../../core/test/fixture.ts";
-import { connectedBodies, gradientCommands, neutralOffset, newItem, renamed, withOperation } from "../src/tools.ts";
+import { connectedBodies, duplicateRig, gradientCommands, neutralOffset, newItem, relatedRig, renamed, withOperation } from "../src/tools.ts";
 
 test("段階的な変更は両端を含み、つながりは物理演算の剛体だけをたどる", () => {
   const m = makeModel();
@@ -39,4 +40,26 @@ test("剛体をジョイントでつなぎ、選んだものの隣に加え、�
 test("材質モーフの乗算と加算を切り替えると、何も変えない値だけが置き換わる", () => {
   const add = withOperation({ material: 1, ...neutralOffset(0), diffuse: [1, 0.5, 1, 1], edgeSize: 2 }, 1);
   assert.deepEqual(add, { material: 1, ...neutralOffset(1), diffuse: [0, 0.5, 0, 0], edgeSize: 2 });
+});
+
+test("髪のどれか1種類を選べば、毛先のボーンとジョイントまで一揃いになり、体は入らない", () => {
+  const sample = readPmx(readFileSync(new URL("../../../samples/stickman/stickman.pmx", import.meta.url))), end = sample.bones.findIndex((b) => b.name === "後ろ髪5");
+  const m = applyCommands(sample, [{ op: "insert", target: "bones", items: [{ name: "後ろ髪先", parent: end }] }]); // 剛体のない毛先
+  const hair = m.rigidBodies.flatMap((b, i) => (b.name.startsWith("後ろ髪") ? [i] : [])), none = { bones: [], rigidBodies: [], joints: [] };
+  const all = relatedRig(m, { ...none, rigidBodies: hair }), names = all.bones.map((i) => m.bones[i].name);
+  assert.ok(names.length === hair.length + 1 && names.every((n) => n.startsWith("後ろ髪")), names.join());
+  assert.deepEqual([...all.rigidBodies].sort((a, b) => a - b), hair);
+  assert.equal(all.joints.length, hair.length); // 頭につなぐ根元のジョイントも動かす
+  const sorted = (rig: typeof all) => [rig.bones, rig.rigidBodies, rig.joints].map((x) => [...x].sort((a, b) => a - b));
+  assert.deepEqual(sorted(relatedRig(m, { ...none, bones: all.bones })), sorted(all));
+  assert.deepEqual(sorted(relatedRig(m, { ...none, joints: all.joints })), sorted(all));
+
+  // 複製したものは、複製どうしでつながり、選んでいない頭には元と同じようにつながる
+  const next = applyCommands(m, duplicateRig(m, all)), copy = { bones: next.bones.slice(m.bones.length), rigidBodies: next.rigidBodies.slice(m.rigidBodies.length), joints: next.joints.slice(m.joints.length) };
+  assert.deepEqual(Object.values(copy).map((x) => x.length), [all.bones.length, hair.length, hair.length]);
+  assert.ok(copy.rigidBodies.every((b) => next.bones[b.bone].name === `${m.bones[m.rigidBodies.find((x) => `${x.name}+` === b.name)!.bone].name}+`));
+  assert.equal(copy.joints.filter((j) => j.bodyA < m.rigidBodies.length).length, 1);
+  assert.ok(copy.joints.every((j) => j.bodyB >= m.rigidBodies.length));
+  assert.equal(copy.bones.filter((b) => b.parent < m.bones.length).length, 1);
+  assert.deepEqual(validateModel(next).filter((i) => i.severity === "error"), []);
 });

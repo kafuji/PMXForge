@@ -9,7 +9,9 @@ import { Transform } from "./transform.ts";
 import type { AxisIndex, Constraint, Projector } from "./transform.ts";
 import type { GizmoChange, GizmoItem, GizmoMode, GizmoSpace, GizmoTarget, RuntimeView, TransformKind } from "./types.ts";
 
-interface Held extends RestItem { readonly index: number; readonly size: Vec3 | null; readonly shape: number; /** 表示中の大きさの、size に対する比 */ readonly shown?: Vec3 }
+interface Held extends RestItem { readonly target: GizmoTarget; readonly index: number; readonly size: Vec3 | null; readonly shape: number; /** 表示中の大きさの、size に対する比 */ readonly shown?: Vec3 }
+/** 選んでいる、1種類のもの */
+export interface GizmoPart { readonly target: GizmoTarget; readonly indices: readonly number[] }
 type Axes = readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3];
 
 interface Handle {
@@ -49,9 +51,9 @@ export class Gizmo {
   onChange: ((change: GizmoChange) => void) | null = null;
   /** 変形中の値。終わると null */
   onStatus: ((text: string | null) => void) | null = null;
-  previews: Map<number, Preview> | null = null;
+  previews: Readonly<Record<GizmoTarget, Map<number, Preview>>> | null = null;
   /** 選択に入っていても、反対側に従って動くもの */
-  followers: ReadonlySet<number> = new Set();
+  followers: Partial<Record<GizmoTarget, ReadonlySet<number>>> = {};
   /** ボーンの初期位置ではなく、ポーズを動かすか */
   posing = false;
 
@@ -59,7 +61,8 @@ export class Gizmo {
   private readonly invalidate: () => void;
   private mode: GizmoMode = "none";
   private space: GizmoSpace = "world";
-  private selection: { target: GizmoTarget; indices: readonly number[] } | null = null;
+  /** 動かすもの。初めの種類の1つ目が、ローカル軸の向きを決める */
+  private selection: readonly GizmoPart[] = [];
   private runtime: RuntimeView | null = null;
 
   private readonly moveGroup = new THREE.Group();
@@ -109,10 +112,10 @@ export class Gizmo {
     this.space = space;
     for (const part of this.layoutParts) part.place(mode);
   }
-  setSelection(selection: { target: GizmoTarget; indices: readonly number[] } | null): void {
+  setSelection(selection: readonly GizmoPart[]): void {
     // 変形で編集するたびに、同じ選択がもう一度届く
-    const now = this.selection;
-    if (now?.target === selection?.target && now?.indices.join() === selection?.indices.join()) return;
+    const key = (parts: readonly GizmoPart[]) => parts.map(({ target, indices }) => `${target}${indices.join()}`).join("/");
+    if (key(this.selection) === key(selection)) return;
     if (this.transform) this.commit();
     this.selection = selection;
   }
@@ -294,18 +297,18 @@ export class Gizmo {
   /** できない変形なら、その理由を返す */
   available(kind: TransformKind): string | null {
     const { selection } = this;
-    if (!selection || this.count === 0) return "ボーン・剛体・ジョイントを選んでください";
+    if (this.count === 0) return "ボーン・剛体・ジョイントを選んでください";
     if (this.posesBones) {
       if (kind === "scale") return null;
       const flag = kind === "rotate" ? BoneFlag.Rotatable : BoneFlag.Movable, bones = this.runtime?.model.bones;
-      return selection.indices.some((i) => (bones?.[i]?.flags ?? 0) & flag) ? null : `選んだボーンは${kind === "rotate" ? "回転" : "移動"}できません（ボーンの「${kind === "rotate" ? "回転" : "移動"}」がオフです）`;
+      return selection[0].indices.some((i) => (bones?.[i]?.flags ?? 0) & flag) ? null : `選んだボーンは${kind === "rotate" ? "回転" : "移動"}できません（ボーンの「${kind === "rotate" ? "回転" : "移動"}」がオフです）`;
     }
-    if (kind === "rotate" && selection.target === "bones" && this.count < 2) return "ボーン1つには向きがないため、回転できません";
-    if (kind === "scale" && selection.target !== "rigidBodies" && this.count < 2) return "大きさを変えられるのは、剛体か、複数を選んだときの間隔です";
+    if (kind === "rotate" && this.count < 2 && selection[0].target === "bones") return "ボーン1つには向きがないため、回転できません";
+    if (kind === "scale" && this.count < 2 && selection[0].target !== "rigidBodies") return "大きさを変えられるのは、剛体か、複数を選んだときの間隔です";
     return null;
   }
 
-  private get posesBones(): boolean { return this.posing && this.selection?.target === "bones"; }
+  private get posesBones(): boolean { return this.posing && this.selection[0]?.target === "bones"; }
 
   // ---- 操作 ----
 
@@ -430,53 +433,57 @@ export class Gizmo {
   }
 
   private collect(runtime: RuntimeView): Held[] {
-    const { selection } = this;
-    if (!selection) return [];
-    const list = runtime.model[selection.target];
-    return selection.indices.filter((i) => list[i]).map((index) => {
+    // ポーズを変えるのはボーンだけ
+    const parts = this.posesBones ? this.selection.slice(0, 1) : this.selection;
+    return parts.flatMap(({ target, indices }) => indices.filter((i) => runtime.model[target][i]).map((index): Held => {
       const carry = new THREE.Matrix4();
       if (this.posesBones) {
         carry.fromArray(runtime.boneWorldMatrices, index * 16).multiply(new THREE.Matrix4().makeBasis(...boneAxes(runtime.model, index).map((v) => new THREE.Vector3(...v)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]));
-        return { index, carry, position: [0, 0, 0], rotation: [0, 0, 0], size: null, shape: 0 };
+        return { target, index, carry, position: [0, 0, 0], rotation: [0, 0, 0], size: null, shape: 0 };
       }
-      if (selection.target === "bones") {
+      if (target === "bones") {
         const position = runtime.model.bones[index].position;
         carry.fromArray(runtime.skinMatrices, index * 16);
         // 行列が使えないときは表示位置とのずれだけを見る
         if (Math.abs(carry.determinant()) < 1e-9 || !carry.elements.every(Number.isFinite)) {
           carry.identity().setPosition(boneHead(runtime, index, null, new THREE.Vector3()).sub(new THREE.Vector3(...position)));
         }
-        return { index, carry, position, rotation: [0, 0, 0], size: null, shape: 0 };
+        return { target, index, carry, position, rotation: [0, 0, 0], size: null, shape: 0 };
       }
-      if (selection.target === "rigidBodies") {
+      if (target === "rigidBodies") {
         const body = runtime.model.rigidBodies[index];
         bodyMatrix(runtime, index, carry).multiply(poseMatrix(body.position, body.rotation).invert());
         const shown = runtime.shaped.rigidBodies[index].size.map((v, i) => (body.size[i] ? v / body.size[i] : 1)) as unknown as Vec3;
-        return { index, carry, position: body.position, rotation: body.rotation, size: body.size, shape: body.shape, shown };
+        return { target, index, carry, position: body.position, rotation: body.rotation, size: body.size, shape: body.shape, shown };
       }
       const joint = runtime.model.joints[index];
       jointMatrix(runtime, index, carry).multiply(poseMatrix(joint.position, joint.rotation).invert());
-      return { index, carry, position: joint.position, rotation: joint.rotation, size: null, shape: 0 };
-    });
+      return { target, index, carry, position: joint.position, rotation: joint.rotation, size: null, shape: 0 };
+    }));
   }
 
   private emit(phase: GizmoChange["phase"]): void {
-    const { held, selection, transform } = this;
-    if (!held.length || !selection || !transform) return;
+    const { held, transform } = this;
+    if (!held.length || !transform) return;
     const { kind, constraint, axes } = transform.options;
     const number = this.typed === "" || this.typed === "-" || this.typed === "." ? null : Number(this.typed);
     const { delta, factor, text } = transform.at(this.virtual, this.modifiers.ctrl, this.modifiers.shift, Number.isFinite(number) ? number : null);
-    const previews = new Map<number, Preview>(), poses = this.posesBones;
-    const items = phase === "cancel" || poses ? [] : held.filter((item) => !this.followers.has(item.index)).map((item): GizmoItem => {
+    const previews = { bones: new Map<number, Preview>(), rigidBodies: new Map<number, Preview>(), joints: new Map<number, Preview>() }, poses = this.posesBones;
+    // 種類を混ぜたときは、全体を1つの形として拡大縮小する。剛体だけなら、その場で大きさを変える
+    const mixed = held.some((x) => x.target !== held[0].target);
+    const items = phase === "cancel" || poses ? [] : held.filter((item) => !this.followers[item.target]?.has(item.index)).map((item): GizmoItem => {
+      const { target, index } = item, shown = previews[target];
       if (kind === "scale" && item.size) {
         const size = scaleSize(item.shape, item.size, factor);
-        previews.set(item.index, { matrix: displayOf(item), size: size.map((v, i) => v * item.shown![i]) as unknown as Vec3 });
-        return { index: item.index, size };
+        const matrix = displayOf(item), spread = mixed ? applyWorldDelta(item, delta).position : null;
+        if (spread) matrix.setPosition(new THREE.Vector3().setFromMatrixPosition(matrix).applyMatrix4(delta));
+        shown.set(index, { matrix, size: size.map((v, i) => v * item.shown![i]) as unknown as Vec3 });
+        return { target, index, size, ...(spread ? { position: spread } : {}) };
       }
       const { position, rotation, display } = applyWorldDelta(item, delta);
-      previews.set(item.index, { matrix: kind === "scale" ? display.copy(displayOf(item)).setPosition(new THREE.Vector3().setFromMatrixPosition(displayOf(item)).applyMatrix4(delta)) : display });
-      if (kind !== "rotate" || selection.target === "bones") return { index: item.index, position };
-      return held.length > 1 ? { index: item.index, position, rotation } : { index: item.index, rotation };
+      shown.set(index, { matrix: kind === "scale" ? display.copy(displayOf(item)).setPosition(new THREE.Vector3().setFromMatrixPosition(displayOf(item)).applyMatrix4(delta)) : display });
+      if (kind !== "rotate" || target === "bones") return { target, index, position };
+      return held.length > 1 ? { target, index, position, rotation } : { target, index, rotation };
     });
     this.previews = poses ? null : previews;
     this.root.position.copy(this.pivot);
@@ -490,7 +497,9 @@ export class Gizmo {
       });
     }
     this.onStatus?.(`${text}${this.swapped ? (this.space === "local" ? "（グローバル）" : "（ローカル）") : ""}${this.typed ? `  入力: ${this.typed}` : ""}`);
-    this.onChange?.({ phase, target: selection.target, indices: held.map((i) => i.index), items, ...(poses ? { pose: kind === "scale" ? { scale: factor } : kind === "rotate" ? { rotation: new THREE.Quaternion().setFromRotationMatrix(delta).toArray() as Vec4 } : { translation: new THREE.Vector3().setFromMatrixPosition(delta).toArray() as Vec3 } } : {}) });
+    const chosen: Partial<Record<GizmoTarget, number[]>> = {};
+    for (const { target, index } of held) (chosen[target] ??= []).push(index);
+    this.onChange?.({ phase, chosen, items, ...(poses ? { pose: kind === "scale" ? { scale: factor } : kind === "rotate" ? { rotation: new THREE.Quaternion().setFromRotationMatrix(delta).toArray() as Vec4 } : { translation: new THREE.Vector3().setFromMatrixPosition(delta).toArray() as Vec3 } } : {}) });
     this.invalidate();
   }
 

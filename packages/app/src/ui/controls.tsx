@@ -227,7 +227,8 @@ interface Drop { readonly at: number | null; readonly count: number }
  * 戻り値の list は VirtualList にそのまま渡す。
  */
 export function useRows(shown: readonly number[], selected: ReadonlySet<number>, actions: {
-  readonly select: (indices: Iterable<number>) => void;
+  /** extend は、Ctrl か Shift を押しながら選んだか */
+  readonly select: (indices: Iterable<number>, extend: boolean) => void;
   /** すべて選択の対象。省くと、出ている行のすべて */
   readonly all?: () => Iterable<number>;
   readonly move: (to: number) => void;
@@ -250,10 +251,10 @@ export function useRows(shown: readonly number[], selected: ReadonlySet<number>,
     const grabbed = !e.shiftKey && selected.has(item), base = many ? [...selected] : [];
     const selectTo = (k: number) => {
       const [a, b] = [anchor.current, k].sort((x, y) => x - y);
-      latest.current.actions.select([...base, ...latest.current.shown.slice(a, b + 1)]);
+      latest.current.actions.select([...base, ...latest.current.shown.slice(a, b + 1)], many || e.shiftKey);
     };
     if (!grabbed) selectTo(first);
-    else if (many) { actions.select(base.filter((i) => i !== item)); return; }
+    else if (many) { actions.select(base.filter((i) => i !== item), true); return; }
 
     let y = e.clientY, last = first, dragging = false, timer = 0, to: number | null = null, at = 0;
     const follow = () => {
@@ -293,7 +294,7 @@ export function useRows(shown: readonly number[], selected: ReadonlySet<number>,
       if (u.pointerId !== e.pointerId) return;
       end();
       if (!grabbed) return;
-      if (!dragging) { latest.current.actions.select([item]); return; }
+      if (!dragging) { latest.current.actions.select([item], false); return; }
       if (to === null) return;
       const { shown, selected, actions } = latest.current;
       anchor.current = at - shown.slice(0, at).filter((i) => selected.has(i)).length;
@@ -305,13 +306,13 @@ export function useRows(shown: readonly number[], selected: ReadonlySet<number>,
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "a") { e.preventDefault(); e.stopPropagation(); actions.select(actions.all?.() ?? shown); }
+    if ((e.ctrlKey || e.metaKey) && e.key === "a") { e.preventDefault(); e.stopPropagation(); actions.select(actions.all?.() ?? shown, false); }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const from = anchor.current >= 0 ? anchor.current : lead;
       const k = Math.max(0, Math.min(shown.length - 1, from + (e.key === "ArrowDown" ? 1 : -1)));
       anchor.current = k;
-      actions.select(e.shiftKey ? [...selected, shown[k]] : [shown[k]]);
+      actions.select(e.shiftKey ? [...selected, shown[k]] : [shown[k]], e.shiftKey);
     }
   };
   return { onPointerDown, onKeyDown, drop };

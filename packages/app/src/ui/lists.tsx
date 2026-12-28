@@ -45,7 +45,7 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
   // 加えたものや、3Dビューで選んだものが、検索で隠れたままにならないようにする
   useEffect(() => { if (selected.size > 0 && reveal.length === 0) setQuery(""); }, [selected]);
   const ordered = useMemo(() => [...selected].sort((a, b) => a - b), [selected]);
-  const list = useRows(shown, selected, { select: (indices) => setSelection(target, indices), all: () => visibleOf(target, shown), move: (to) => attempt(() => moveItems(target, ordered, to)) });
+  const list = useRows(shown, selected, { select: (indices, extend) => setSelection(target, indices, extend && selection?.target === target ? selection.also : undefined), all: () => visibleOf(target, shown), move: (to) => attempt(() => moveItems(target, ordered, to)) });
 
   return (
     <>
@@ -88,8 +88,8 @@ function ListPanel({ model, target, tabs }: { model: PmxModel; target: EditTarge
 }
 
 const special: Partial<Record<EditTarget, readonly string[]>> = {
-  materials: ["run.standard/move-parts", "run.standard/mirror-parts", "run.standard/duplicate-parts", "run.standard/split-material", "edit.merge", "run.standard/merge-same", "run.standard/remove-parts"], bones: ["edit.addPhysics", "run.standard/add-bones", "edit.mirror", "select.bodies"],
-  rigidBodies: ["edit.connect", "edit.mirror", "select.linked", "select.joints", "select.bones"], joints: ["edit.mirror", "select.bodies"],
+  materials: ["run.standard/move-parts", "run.standard/mirror-parts", "run.standard/duplicate-parts", "run.standard/split-material", "edit.merge", "run.standard/merge-same", "run.standard/remove-parts"], bones: ["edit.addPhysics", "run.standard/add-bones", "edit.mirror", "select.related", "select.bodies"],
+  rigidBodies: ["edit.connect", "edit.mirror", "select.related", "select.linked", "select.joints", "select.bones"], joints: ["edit.mirror", "select.related", "select.bodies"],
   morphs: ["run.standard/split-morphs"], displayFrames: ["run.standard/tidy-frames"],
 };
 /** 一覧の行の右クリックで出すメニュー */

@@ -1,5 +1,5 @@
 /** 操作の一覧。ショートカット、パイメニュー、F3の検索、ボタンは、どれもここの操作を呼ぶ。 */
-import { builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemName, jointsBetween, mirrorToOpposite, repository } from "@pmxforge/core";
+import { applyCommands, builtinPlugin, collectionLabels, getCollection, isMirrorTarget, itemName, jointsBetween, mirrorName, mirrorToOpposite, repository } from "@pmxforge/core";
 import type { Collection, Command as Edit } from "@pmxforge/core";
 import type { GizmoMode, Overlay, PickTarget, Shading, ShadingModel, TransformKind, ViewName } from "@pmxforge/render";
 import { isRest, shakeKinds, shakes } from "@pmxforge/runtime";
@@ -7,10 +7,10 @@ import {
   attempt, beginTransform, canHide, clearMotion, edit, getHistory, getState, hideTargets, insert, openDropped, openPie, redo, reloadTextures, save, selectAll, setAbout, setBlenderOpen, setCsvDialog, setDialog, setGizmo,
   setHidden, setMirror, setShakeKind, setMotionOn, setPhysics, setPlaying, setPosing, setDisplay, setPreferences, setSearchOpen, setSelection, setShading, setShadingModel, setTab, setTheme, setView, setWatching, shake, stage, stepScale, swapShading, testPhysics, toast, toastDone, toggleOverlay, undo,
   compareLights, isStandardLight, resetLight, setLightOpen, setLightSpin, setShadows, resetPhysics, setReference, setReferenceOpen, setMorphOpen,
-  isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing,
+  isPageShown, maximize, resetLayout, showEditor, showPage, togglePanel, attachShot, openTool, setPointing, describeSelection, togglePickable,
 } from "./editor.ts";
 import type { EditTarget, InfoPage, OpenTool, PieName, PluginEntry } from "./editor.ts";
-import { copyItems, importCsv, paste } from "./csv.ts";
+import { copyParts, importCsv, paste } from "./csv.ts";
 import { facesOf, openSheet } from "./shots.ts";
 import { bake, chosenBones, clearChosen, flip, matchReference, openPose, resetPose, savePose, takeMotionPose } from "./pose.ts";
 import type { Keymap } from "./keymap.ts";
@@ -21,7 +21,8 @@ import { showKey } from "./keys.ts";
 import { usableTools } from "./plugins.ts";
 import { openDroppedReference } from "./reference.ts";
 import { chooseFolder, desktop, serverAvailable } from "./server.ts";
-import { bodiesOfJoints, connectedBodies, jointsOfBodies } from "./tools.ts";
+import { chosenOf, movables, partsOf } from "./selection.ts";
+import { bodiesOfJoints, connectedBodies, duplicateRig, jointsOfBodies, relatedRig } from "./tools.ts";
 import type { IconName } from "./ui/icons.tsx";
 
 export interface Command {
@@ -50,7 +51,9 @@ const chosenToHide = chosen("materials", "bones", "rigidBodies", "joints");
 /** ポーズを付けているあいだにボーンを選んでいるか。モデルのボーンを、うっかり消さないようにする */
 const posesChosen = () => getState().posing && chosenBones().length > 0;
 const posed = () => !isRest(getState().pose);
-const picked = () => { const { model, selection } = getState(); return { model: model!, target: selection!.target, indices: selection!.indices }; };
+const picked = () => { const { model, selection } = getState(); return { model: model!, target: selection!.target, indices: selection!.indices, selection: selection! }; };
+/** 種類ごとに選んだもの。混ぜて選んでいなければ、1つだけ入る */
+const rig = () => { const s = getState().selection; return { bones: chosenOf(s, "bones"), rigidBodies: chosenOf(s, "rigidBodies"), joints: chosenOf(s, "joints") }; };
 
 /** 隠したものを表示する対象。隠せないもの（モーフなど）を見ているときは、すべて */
 const toReveal = (): readonly PickTarget[] => {
@@ -64,12 +67,15 @@ function showAllHidden(): void {
   if (targets[0] === (selection?.target ?? now) && !selection?.indices.length) setSelection(targets[0], hidden[targets[0]]);
 }
 
+const removing: readonly EditTarget[] = movables;
 export function removeSelected(): void {
-  const { model, target, indices } = picked();
+  const { model, target, indices, selection } = picked();
   if (target === "displayFrames" && indices.some((i) => model.displayFrames[i].special)) throw new Error("「Root」と「表情」の枠は、MMDがモデルを読むのに必要なため、削除できません");
-  edit([{ op: "remove", target, where: { indices } }], `${collectionLabels[target]}${indices.length}個を削除`);
+  const what = selection.also ? describeSelection(selection) : `${collectionLabels[target]}${indices.length}個`;
+  // 剛体を消すと、つながるジョイントも消えて番号がずれるので、ジョイントから先に消す
+  edit(partsOf(selection).toSorted(([a], [b]) => removing.indexOf(b) - removing.indexOf(a)).map(([target, indices]) => ({ op: "remove", target, where: { indices } })), `${what}を削除`);
   setSelection(target, []);
-  toastDone(`${collectionLabels[target]}${indices.length}個を削除しました`);
+  toastDone(`${what}を削除しました`);
 }
 /** 選んだものと関係のある要素へ、選択を移す */
 function jump(target: EditTarget, indices: readonly number[]): void {
@@ -83,7 +89,13 @@ function connect(): void {
   toastDone(`ジョイント${made}個でつなぎました`);
 }
 export function duplicateSelected(): void {
-  const { model, target, indices } = picked();
+  const { model, target, indices, selection } = picked();
+  if (selection.also) {
+    const chosen = rig(), added = (t: "bones" | "rigidBodies" | "joints") => chosen[t].map((_, i) => model[t].length + i);
+    edit(duplicateRig(model, chosen), `${describeSelection(selection)}を複製`);
+    setSelection(target, added(target as "bones"), { bones: added("bones"), rigidBodies: added("rigidBodies"), joints: added("joints") });
+    return;
+  }
   // 面ごと複製するので、ふくらませるかなどを窓で選ぶ
   if (target === "materials") { openTool({ plugin: builtinPlugin.id, tool: "duplicate-parts" }); return; }
   const copies = indices.map((i) => ({ ...(getCollection(model, target)[i] as object), name: `${itemName(target, getCollection(model, target)[i])}+` }));
@@ -114,6 +126,8 @@ const page = (id: InfoPage, label: string, key: string): Command =>
   ({ id: `tab.${id}`, label: `情報: ${label}`, icon: id, keys: [key], run: ({ x, y }) => showPage(id, areaAt(x, y)), checked: () => isPageShown(id) });
 const overlay = (id: Overlay, label: string, icon: IconName, keys?: string[]): Command =>
   ({ id: `show.${id}`, label: `表示: ${label}`, icon, keys, enabled: has, run: () => toggleOverlay(id), checked: () => getState().overlays[id] });
+const pickable = (id: PickTarget, label: string): Command =>
+  ({ id: `pick.${id}`, label: `3Dビューで選べるもの: ${label}`, icon: id, enabled: has, run: () => togglePickable(id), checked: () => getState().pickable.includes(id) });
 const shading = (id: Shading, label: string, icon: IconName): Command =>
   ({ id: `shading.${id}`, label: `シェーディング: ${label}`, icon, enabled: has, run: () => setShading(id), checked: () => getState().shading === id });
 const shadingModel = (id: ShadingModel, label: string): Command =>
@@ -131,7 +145,7 @@ export const commands: readonly Command[] = [
   { id: "file.saveAs", label: "名前を付けて保存", icon: "copy", keys: ["ctrl+shift+s"], enabled: () => getState().source !== null && serverAvailable, run: () => setDialog("saveAs") },
   { id: "edit.undo", label: "元に戻す", icon: "undo", keys: ["ctrl+z"], repeat: true, enabled: () => getHistory().past.length > 0, run: undo },
   { id: "edit.redo", label: "やり直す", icon: "redo", keys: ["ctrl+shift+z", "ctrl+y"], repeat: true, enabled: () => getHistory().future.length > 0, run: redo },
-  { id: "edit.copy", label: "コピー", icon: "copy", keys: ["ctrl+c"], enabled: chosenInList, run: () => { const { target, indices } = picked(); attempt(() => copyItems(target, indices)); } },
+  { id: "edit.copy", label: "コピー", icon: "copy", keys: ["ctrl+c"], enabled: chosenInList, run: () => { const { selection } = picked(); attempt(() => copyParts(selection)); } },
   { id: "edit.copyFields", label: "項目を選んでコピー…", icon: "copy", keys: ["ctrl+shift+c"], enabled: has, run: () => setCsvDialog({ all: false }) },
   { id: "edit.paste", label: "貼り付け（同じ名前は上書き、なければ追加）", icon: "paste", keys: ["ctrl+v"], enabled: has, run: () => attempt(() => paste("merge")) },
   { id: "edit.pasteNew", label: "貼り付け（すべて新しく追加）", icon: "paste", keys: ["ctrl+shift+v"], enabled: has, run: () => attempt(() => paste("add")) },
@@ -148,8 +162,18 @@ export const commands: readonly Command[] = [
   } },
   { id: "edit.delete", label: "削除", icon: "trash", keys: ["x", "delete"], enabled: () => !posesChosen() && chosen()(), run: removeSelected },
   { id: "edit.mirror", label: "反対側へ写す", icon: "mirror", keys: ["ctrl+m"], enabled: chosen("bones", "rigidBodies", "joints"), run: () => {
-    const { model, target, indices } = picked();
-    if (isMirrorTarget(target)) edit(mirrorToOpposite(model, target, indices), `${collectionLabels[target]}を反対側へ写す`);
+    const { model, target, indices, selection } = picked();
+    if (!isMirrorTarget(target)) return;
+    // ボーン、剛体、ジョイントの順に写し、あとのものが、先に作った反対側につながるようにする
+    let now = model;
+    const made = movables.flatMap((t) => {
+      const list = selection.also ? chosenOf(selection, t).filter((i) => mirrorName(model[t][i].name) !== null) : t === target ? indices : [];
+      const commands = list.length > 0 ? mirrorToOpposite(now, t, list) : [];
+      now = applyCommands(now, commands);
+      return commands;
+    });
+    if (made.length === 0) throw new Error("名前に左右（左/右、.L/.R など）が付いた要素を選んでください");
+    edit(made, `${partsOf(selection).map(([t]) => collectionLabels[t]).join("・")}を反対側へ写す`);
   } },
   { id: "edit.addPhysics", label: "揺れものにする（剛体とジョイントを作る）…", icon: "chain", enabled: chosen("bones"), run: () => openTool({ plugin: builtinPlugin.id, tool: "add-sway" }) },
   { id: "edit.connect", label: "ジョイントでつなぐ", icon: "joints", enabled: () => chosen("rigidBodies")() && getState().selection!.indices.length > 1, run: connect },
@@ -185,15 +209,20 @@ export const commands: readonly Command[] = [
     jump("bones", indices.map((i) => model.rigidBodies[i].bone).filter((i) => i >= 0));
   } },
 
+  { id: "select.related", label: "関係するボーン・剛体・ジョイントもまとめて選ぶ", icon: "transform", keys: ["shift+l"], enabled: () => !getState().posing && chosen("bones", "rigidBodies", "joints")(), run: () => {
+    const { model, target } = picked(), all = relatedRig(model, rig());
+    setSelection(target, all[target as "bones"], all);
+  } },
+  pickable("materials", "材質"), pickable("bones", "ボーン"), pickable("rigidBodies", "剛体"), pickable("joints", "ジョイント"),
+
   { id: "hide.selected", label: "選んだものを隠す", icon: "eyeOff", keys: ["h"], enabled: chosenToHide, run: () => {
-    const { target, indices } = picked();
-    if (!canHide(target)) return;
-    setHidden(target, [...getState().hidden[target], ...indices]);
+    const { target, selection } = picked();
+    for (const [t, indices] of partsOf(selection)) if (canHide(t)) setHidden(t, [...getState().hidden[t], ...indices]);
     setSelection(target, []);
   } },
   { id: "hide.others", label: "選んだものだけを表示", icon: "eye", keys: ["shift+h", "numpad/"], enabled: chosenToHide, run: () => {
-    const { model, target, indices } = picked(), keep = new Set(indices);
-    if (canHide(target)) setHidden(target, [...model[target].keys()].filter((i) => !keep.has(i)));
+    const { model, selection } = picked();
+    for (const [t, indices] of partsOf(selection)) if (canHide(t)) { const keep = new Set(indices); setHidden(t, [...model[t].keys()].filter((i) => !keep.has(i))); }
   } },
   { id: "hide.none", label: "隠したものをすべて表示", icon: "eye", keys: ["alt+h"], enabled: () => toReveal().length > 0, run: showAllHidden },
 

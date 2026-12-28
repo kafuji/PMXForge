@@ -2,8 +2,9 @@ import { collectionLabels, getCollection, isMirrorTarget, itemFields, itemName, 
 import type { Change, Field, PmxBone, PmxDisplayFrame, PmxModel, PmxMorph } from "@pmxforge/core";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { attempt, edit, editSelection, endEdit, reveal, setSelection, setShadingModel, useEditor } from "../editor.ts";
+import { attempt, edit, editSelection, endEdit, reveal, setSelection, setShadingModel, setTab, useEditor } from "../editor.ts";
 import type { EditTarget, Selection } from "../editor.ts";
+import { partsOf } from "../selection.ts";
 import { copyItems, pasteFields } from "../csv.ts";
 import { assignImage, browseImage } from "../textures.ts";
 import type { TextureSlot } from "../textures.ts";
@@ -52,6 +53,7 @@ function ItemInspector({ model, selection }: { model: PmxModel; selection: Selec
   return (
     <aside className="inspector">
       <header><span className="kind">{collectionLabels[target]}{single && ` ${indices[0]}`}</span><h2 title={title}>{title}</h2></header>
+      <Together selection={selection} />
       <MirrorNote model={model} selection={selection} />
       <Actions target={target} />
       {[...groups].map(([name, entries]) => (
@@ -270,6 +272,13 @@ function RenameMany({ target, indices, items, path, field }: Omit<RowProps, "mod
 }
 const noChange: Renaming = { name: "", find: "", replace: "", before: "", after: "" };
 
+/** 一緒に選んでいるほかの種類。押すと、その種類を一覧とプロパティに出す */
+function Together({ selection }: { selection: Selection }) {
+  const [, ...others] = partsOf(selection);
+  if (others.length === 0) return null;
+  return <div className="mirror-note"><span>一緒に選択中: {others.map(([target, { length }], i) => <span key={target}>{i > 0 && "、"}<button type="button" className="link" title={`選択はそのままで、${collectionLabels[target]}の値を出す`} onClick={() => setTab(target)}>{collectionLabels[target]}{length}個</button></span>)}</span></div>;
+}
+
 /** ミラー編集のときに、一緒に変わる相手を知らせる */
 function MirrorNote({ model, selection: { target, indices } }: { model: PmxModel; selection: Selection }) {
   const mirror = useEditor((s) => s.mirror);
@@ -288,9 +297,9 @@ function MirrorNote({ model, selection: { target, indices } }: { model: PmxModel
 /** 項目欄の上に出す、選んだものに合わせた操作 */
 const actions: Partial<Record<EditTarget, readonly [string, string][]>> = {
   materials: [["run.standard/move-parts", "動かす"], ["run.standard/mirror-parts", "反対側へコピー"], ["run.standard/split-material", "分ける"], ["run.standard/remove-parts", "削除して掃除"]],
-  rigidBodies: [["select.linked", "つながりを選択"], ["select.joints", "ジョイントへ"], ["edit.connect", "ジョイントでつなぐ"], ["edit.mirror", "反対側へ写す"]],
-  joints: [["select.bodies", "剛体へ"], ["edit.mirror", "反対側へ写す"]],
-  bones: [["select.bodies", "剛体へ"], ["edit.addPhysics", "揺れものにする"], ["edit.mirror", "反対側へ写す"]],
+  rigidBodies: [["select.related", "関連も選ぶ"], ["select.linked", "つながりを選択"], ["select.joints", "ジョイントへ"], ["edit.connect", "ジョイントでつなぐ"], ["edit.mirror", "反対側へ写す"]],
+  joints: [["select.related", "関連も選ぶ"], ["select.bodies", "剛体へ"], ["edit.mirror", "反対側へ写す"]],
+  bones: [["select.related", "関連も選ぶ"], ["select.bodies", "剛体へ"], ["edit.addPhysics", "揺れものにする"], ["edit.mirror", "反対側へ写す"]],
   morphs: [["run.standard/split-morphs", "左右に分ける"]],
 };
 function Actions({ target }: { target: EditTarget }) {

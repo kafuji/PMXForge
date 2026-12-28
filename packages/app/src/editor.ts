@@ -30,14 +30,15 @@ import { forgetHeld, heldWritten, withHeld, writeHeld } from "./borrowed.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
+import { boxed, chosenOf, isMovable, leadBy, makeSelection, movables, partsOf, sameSelection, toggled } from "./selection.ts";
+import type { EditTarget, Movable, Parts, Selection } from "./selection.ts";
 import { areasIn, defaultLayout, editorOf, isEditTarget, isEditorShown, readLayout, shownAreas, showTab, toggleEditor } from "./layout.ts";
 import type { Editor, Part } from "./layout.ts";
 
-export type EditTarget = Exclude<Collection, "textures">;
+export type { EditTarget, Selection };
 export type InfoPage = "textures" | "info" | "check" | "history";
 /** 一覧に出す編集の対象か、情報のパネルに出すページ */
 export type Tab = EditTarget | InfoPage;
-export interface Selection { readonly target: EditTarget; readonly indices: readonly number[] }
 
 /** 3D画面から隠せるもの */
 export const hideTargets: readonly PickTarget[] = ["materials", "bones", "rigidBodies", "joints"];
@@ -117,6 +118,8 @@ export interface EditorState {
   /** 画面から隠しているもの。編集画面だけの状態で、モデルの値（ボーンの「表示」など）とは別 */
   readonly hidden: Hidden;
   readonly overlays: Readonly<Record<Overlay, boolean>>;
+  /** 3Dビューで押したり囲んだりして選べる種類。表示とは別に決める。空なら、押したものは何でも、囲んだときは今の一覧の種類 */
+  readonly pickable: readonly PickTarget[];
   readonly shading: Shading;
   readonly shadingModel: ShadingModel;
   /** 3Dビューの光。PMXには保存せず、開くたびに標準に戻す */
@@ -258,7 +261,7 @@ let state: EditorState = {
   layout, maximized: null, closedPanels: stored<string[]>("closed-panels", [], allText),
   model: null, source: null, dirty: false, revision: 0, steps: 0, undoScope: stored<UndoScope>("undo-scope", "edits", oneOf<UndoScope>("edits", "hide", "select")), tab: listedIn(layout)[0] ?? "materials", selection: null, textures: [], watching: stored("watch-textures", true), checkLevel: stored<Severity>("check-level", "warning", oneOf(...severities)), textureRevision: 0, hidden: nothingHidden,
   overlays: { bones: false, rigidBodies: false, joints: false, grid: true, wireframe: false, normals: false },
-  shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
+  pickable: [], shading: "material", shadingModel: stored<ShadingModel>("shading-model", "mmd", oneOf<ShadingModel>("mmd", "revivr")),
   shadows: stored<boolean>("shadows", true, (x) => typeof x === "boolean"), lighting: standardLighting, lightName: lightPresets[0].name, savedLights: readSavedLights(), lightOpen: false, lightIndex: 0, lightSpin: false, sheet: null,
   gizmo: stored<GizmoMode>("gizmo", "all", oneOf<GizmoMode>("none", "translate", "rotate", "scale", "all")), gizmoSpace: stored<GizmoSpace>("gizmo-space", "world", oneOf<GizmoSpace>("local", "world")), mirror: stored("mirror", false), view: { view: null, orthographic: false }, transform: null,
   pie: null, searchOpen: false, physics: false, physicsSettings: physicsSettings(stored("physics-settings", physicsPresets.mmd)), shakeKind: stored<ShakeKind>("shake-kind", "body", oneOf(...shakeKinds)), preferences: null, playing: false, motionOn: true, motion: null, morphWeights: {}, pose: restPose, posing: false,
@@ -330,8 +333,8 @@ export function startStage(container: HTMLElement): () => void {
     if (state.pointing) { setPointing(false); return; }
     if (!state.model) return;
     // 選んでいないものの上なら、それを選んでからメニューを出す。何もない所では、今の選択のまま
-    const hit = pickedNow(v.pickToSelect(event.clientX, event.clientY)), s = state.selection;
-    if (hit && !(s?.target === hit.target && s.indices.includes(hit.index))) setSelection(hit.target, [hit.index]);
+    const hit = pickedNow(v.pickToSelect(event.clientX, event.clientY, state.pickable)), s = state.selection;
+    if (hit) selectParts(chosenOf(s, hit.target).includes(hit.index) ? leadBy(s, hit.target)! : makeSelection(hit.target, { [hit.target]: [hit.index] }));
     openPie("action", event.clientX, event.clientY, null);
   };
   v.onTransform = (transform) => set({ transform });
@@ -830,7 +833,7 @@ function onDocumentChange(): void {
 
 /** 追加や並べ替えで番号がずれても、同じ要素を選んだまま、隠したままにする。 */
 function remapSelection(before: PmxModel, after: PmxModel, s: Selection | null): Selection | null {
-  return s && { target: s.target, indices: followItems(before, after, s.target, s.indices) };
+  return s && makeSelection(s.target, Object.fromEntries(partsOf(s).map(([target, indices]) => [target, followItems(before, after, target, indices)])));
 }
 const followHidden = (before: PmxModel, after: PmxModel, hidden: Hidden): Hidden =>
   mapHidden((target) => (before[target] === after[target] || hidden[target].size === 0 ? hidden[target] : new Set(followItems(before, after, target, hidden[target]))));
@@ -861,7 +864,7 @@ function syncStage(): void {
 }
 /** 提案を試しに表示している間は、番号をそのモデルに合わせる */
 function showHidden(targets: readonly PickTarget[]): void {
-  const model = displayedModel()!, hidden = followHidden(state.model!, model, state.hidden), chosen = new Set(state.selection?.target === "bones" ? state.selection.indices : []);
+  const model = displayedModel()!, hidden = followHidden(state.model!, model, state.hidden), chosen = new Set(chosenOf(state.selection, "bones"));
   // ポーズを付けているあいだは、MMDで操作できるボーンだけを出す
   const aids = posesBones() ? new Set([...hidden.bones, ...model.bones.flatMap((b, i) => (canPose(b) || chosen.has(i) ? [] : [i]))]) : hidden.bones;
   for (const target of targets) stage.viewport.setHidden(target, target === "bones" ? aids : hidden[target]);
@@ -871,10 +874,10 @@ function showHidden(targets: readonly PickTarget[]): void {
 const posesBones = () => state.posing && state.tab === "bones" && shown === state.model;
 
 /** ミラー編集で、選択に合わせて一緒に変わる要素。両方が選ばれている組では、従う側 */
-export function mirroredItems({ model, selection: s, mirror } = state): number[] {
-  if (!mirror || !model || !s || !isMirrorTarget(s.target)) return [];
-  const { target } = s, pairs = sidePairs(model, target), chosen = new Set(s.indices);
-  return s.indices.filter((i) => pairs[i] >= 0 && (!chosen.has(pairs[i]) || leadsPair(model, target, i, pairs[i]))).map((i) => pairs[i]);
+export function mirroredItems({ model, selection: s, mirror } = state, target = s?.target): number[] {
+  if (!mirror || !model || !s || !target || !isMovable(target)) return [];
+  const indices = chosenOf(s, target), pairs = sidePairs(model, target), chosen = new Set(indices);
+  return indices.filter((i) => pairs[i] >= 0 && (!chosen.has(pairs[i]) || leadsPair(model, target, i, pairs[i]))).map((i) => pairs[i]);
 }
 /** 画像を落とす先の材質を、選んだときと同じように目立たせる。null で元に戻す */
 export function showDropTarget(material: number | null): void {
@@ -892,7 +895,7 @@ function showSelection(): void {
   stage.viewport.setGizmo(apart ? "none" : gizmo, gizmoSpace);
   stage.viewport.setPosing(posesBones());
   if (state.posing) showHidden(["bones"]);
-  if (!apart) { stage.viewport.setSelection(selection, mirroredItems()); return; }
+  if (!apart) { stage.viewport.setSelection(selection, Object.fromEntries(movables.map((target) => [target, mirroredItems(state, target)]))); return; }
   const chosen = trial && shown === trial.model && trial.select && trial.select.target !== "textures" ? { target: trial.select.target, indices: trial.select.indices } : remapSelection(model, shown!, selection);
   stage.viewport.setSelection(chosen);
 }
@@ -937,7 +940,7 @@ function apply(commands: readonly Command[], label: string, mergeKey?: string, a
 let together: { label: string; mergeKey: string } | null = null;
 /** run の中で行う選択中の要素への編集を、1つの履歴にまとめる。 */
 export function editTogether(label: string, mergeKey: string, run: () => void): void {
-  together = { label: `${state.selection ? `${describeSelection(state.selection)}: ` : ""}${label}`, mergeKey };
+  together = { label: `${state.selection ? `${describeSelection(leading(state.selection))}: ` : ""}${label}`, mergeKey };
   try { run(); } finally { together = null; }
 }
 export const endEdit = () => doc?.endMerge();
@@ -972,8 +975,6 @@ function watchGestures(): void {
   addEventListener("keydown", (e) => { if (!e.repeat) gesture++; }, true);
 }
 const sameItems = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a === b || (a.size === b.size && [...a].every((i) => b.has(i)));
-const sameSelection = (a: Selection | null, b: Selection | null) =>
-  (!a?.indices.length && !b?.indices.length) || (a?.target === b?.target && sameItems(new Set(a?.indices), new Set(b?.indices)));
 
 /** 隠す・選ぶの変化を、設定に応じて履歴に入れる。before は変える前の画面 */
 function noteView(label: () => string, before: EditorState): void {
@@ -1061,9 +1062,12 @@ const leavePosing = () => { if (stage.motionOn && state.posing) setPosing(false)
 export function editSelection(changes: Extract<Command, { op: "update" }>["changes"], label: string, mergeKey?: string): void {
   const s = state.selection;
   if (!s || s.indices.length === 0) return;
-  edit([{ op: "update", target: s.target, where: { indices: s.indices }, changes }], `${describeSelection(s)}: ${label}`, mergeKey);
+  edit([{ op: "update", target: s.target, where: { indices: s.indices }, changes }], `${describeSelection(leading(s))}: ${label}`, mergeKey);
 }
+/** 一覧とプロパティに出している種類だけの選択 */
+export const leading = ({ target, indices }: Selection): Selection => ({ target, indices });
 export function describeSelection(s: Selection): string {
+  if (s.also) return partsOf(s).map(([target, { length }]) => `${collectionLabels[target]}${length}個`).join("・");
   const label = collectionLabels[s.target];
   if (s.indices.length !== 1) return `${label}${s.indices.length}個`;
   return `${label}「${itemName(s.target, getCollection(state.model!, s.target)[s.indices[0]])}」`;
@@ -1082,13 +1086,13 @@ export function moveItems(target: Collection, indices: readonly number[], to: nu
   edit([{ op: "move", target, where: { indices: [...indices] }, to }], `${collectionLabels[target]}${indices.length}個を移動`);
   const moved = indices.map((_, i) => to + i);
   if (target === "textures") selectTextures(moved);
-  else setSelection(target, moved);
+  else setSelection(target, moved, state.selection?.target === target ? state.selection.also : undefined);
 }
 
 /** ギズモをつかんだときのモデル */
 let grabbedModel: PmxModel | null = null;
 /** 動いた軸だけを取り出す。姿勢の換算で他の軸に漏れるごくわずかな値を、編集とみなして反対側に移さない。 */
-function movedAxes(target: GizmoChange["target"], index: number, path: string, value: readonly number[]): { path: string; value: number }[] {
+function movedAxes(target: Movable, index: number, path: string, value: readonly number[]): { path: string; value: number }[] {
   const read = (m: PmxModel) => readPath(m[target][index], itemFields[target], path) as readonly number[];
   const now = read(state.model!), start = read(grabbedModel ?? state.model!), least = Math.max(1e-5, ...value.map((v, i) => Math.abs(v - start[i]) * 1e-3));
   return value.flatMap((v, i) => {
@@ -1101,11 +1105,11 @@ function onGizmo(change: GizmoChange): void {
   if (change.phase === "start") grabbedModel = state.model;
   if (change.phase === "cancel") { doc?.cancelMerge(); return; }
   if (change.phase !== "start" && change.items.length > 0) {
-    const commands = change.items.flatMap(({ index, ...values }): Command[] => {
-      const changes = Object.entries(values).flatMap(([path, value]) => (value === undefined ? [] : movedAxes(change.target, index, path, value)));
-      return changes.length > 0 ? [{ op: "update", target: change.target, where: { indices: [index] }, changes }] : [];
+    const commands = change.items.flatMap(({ target, index, ...values }): Command[] => {
+      const changes = Object.entries(values).flatMap(([path, value]) => (value === undefined ? [] : movedAxes(target, index, path, value)));
+      return changes.length > 0 ? [{ op: "update", target, where: { indices: [index] }, changes }] : [];
     });
-    if (commands.length > 0) attempt(() => edit(commands, `${describeSelection({ target: change.target, indices: change.indices })}を画面上で調整`, "gizmo"));
+    if (commands.length > 0) attempt(() => edit(commands, `${describeSelection(makeSelection(state.selection?.target ?? "bones", change.chosen))}を画面上で調整`, "gizmo"));
   }
   if (change.phase === "end") endEdit();
 }
@@ -1142,23 +1146,25 @@ export function togglePanelBody(name: string, only: readonly string[] | null = n
 // ---- 選択と表示 ----
 
 /** 選択に合わせて自動で出した重ね描き。別の対象に移ったら消す */
-let autoOverlay: Overlay | null = null;
-function overlaysFor(target: EditTarget): EditorState["overlays"] {
+const autoOverlays = new Set<Movable>();
+function overlaysFor(targets: readonly EditTarget[]): EditorState["overlays"] {
   const overlays = { ...state.overlays };
   const show = (name: Overlay, on: boolean) => { overlays[name] = on; for (const v of viewports()) v.setOverlay(name, on); };
-  if (autoOverlay && autoOverlay !== target) { show(autoOverlay, false); autoOverlay = null; }
-  if ((target === "bones" || target === "rigidBodies" || target === "joints") && !overlays[target]) {
-    show(target, true);
-    autoOverlay = target;
-  }
+  for (const target of [...autoOverlays]) if (!targets.includes(target)) { show(target, false); autoOverlays.delete(target); }
+  for (const target of targets) if (isMovable(target) && !overlays[target]) { show(target, true); autoOverlays.add(target); }
   return overlays;
 }
 
 const inOrder = (indices: Iterable<number>) => [...new Set(indices)].sort((a, b) => a - b);
-export function setSelection(target: EditTarget, indices: Iterable<number>): void {
+/** also は、一緒に選ぶほかの種類。省くと、ほかの種類の選択は外れる */
+export const setSelection = (target: EditTarget, indices: Iterable<number>, also: Parts = {}): void => selectParts(makeSelection(target, { ...also, [target]: indices }));
+/** ポーズを付けるあいだは、ボーンだけを選ぶ。ほかのものはポーズでは動かせない */
+const forPosing = (s: Selection): Selection => (state.posing && s.target === "bones" ? leading(s) : s);
+const kindsOf = (s: Selection) => partsOf(s).map(([target]) => target);
+export function selectParts(next: Selection): void {
   commitBefore();
-  const selection = { target, indices: inOrder(indices) }, before = state;
-  set({ selection, ...onTab(target), overlays: overlaysFor(target), without: { ...state.without, selection: false } });
+  const selection = forPosing(next), { target } = selection, before = state;
+  set({ selection, ...onTab(target), overlays: overlaysFor(kindsOf(selection)), without: { ...state.without, selection: false } });
   showSelection();
   noteView(() => selection.indices.length > 0 ? `${describeSelection(selection)}を選択` : "選択を外す", before);
 }
@@ -1170,7 +1176,7 @@ function commitBefore(): void {
 }
 /** 履歴の選択に戻す。何も選んでいなかったときは、一覧はそのままにする */
 function showChosen(selection: Selection | null): void {
-  set(selection?.indices.length ? { selection, ...onTab(selection.target), overlays: overlaysFor(selection.target), without: { ...state.without, selection: false } } : { selection: null });
+  set(selection?.indices.length ? { selection, ...onTab(selection.target), overlays: overlaysFor(kindsOf(selection)), without: { ...state.without, selection: false } } : { selection: null });
   showSelection();
 }
 export function selectTextures(indices: Iterable<number>): void {
@@ -1184,15 +1190,19 @@ export function showTextures(indices: Iterable<number>): void {
 }
 /** 要素を選ぶ。テクスチャは編集の対象ではないので、情報のパネルに出す */
 export const reveal = (target: Collection, indices: Iterable<number>) => (target === "textures" ? showTextures(indices) : setSelection(target, indices));
-/** 編集する対象を変える。list を渡すと、その一覧に出す。 */
+/** 編集する対象を変える。一緒に選んでいる種類なら、選択はそのまま残す。list を渡すと、その一覧に出す。 */
 export function setTab(tab: EditTarget, list: string | null = null): void {
   commitBefore();
   if (state.selection?.target !== tab) {
-    const before = state;
-    set({ ...onTab(tab, list), selection: null, overlays: overlaysFor(tab) });
+    const before = state, led = leadBy(state.selection, tab), selection = led && forPosing(led);
+    set({ ...onTab(tab, list), selection, overlays: overlaysFor(selection ? kindsOf(selection) : [tab]) });
     showSelection();
     noteView(() => "選択を外す", before);
-  } else set(onTab(tab, list));
+  } else {
+    set(onTab(tab, list));
+    // ポーズを付け始めたら、一緒に選んでいたものは外す
+    if (state.selection.also && forPosing(state.selection) !== state.selection) selectParts(state.selection);
+  }
 }
 /** 対象を変え、どれかの一覧に出す */
 function onTab(tab: EditTarget, list: string | null = null): Pick<EditorState, "tab" | "layout"> {
@@ -1205,7 +1215,7 @@ function pickedNow(picked: PickResult | null): PickResult | null {
   const [index] = picked ? fromView(picked.target, [picked.index]) : [];
   if (index === undefined || !picked) return null;
   // 体の上を押したときは、操作できるボーンまでたどる
-  const to = posesBones() && !(state.selection?.target === "bones" && state.selection.indices.includes(index)) ? posableBone(state.model!, index) : index;
+  const to = posesBones() && !chosenOf(state.selection, "bones").includes(index) ? posableBone(state.model!, index) : index;
   return to < 0 ? null : { ...picked, index: to };
 }
 function onPick(picked: PickResult | null, event: PointerEvent): void {
@@ -1216,26 +1226,47 @@ function onPick(picked: PickResult | null, event: PointerEvent): void {
     if (!extend && s) setSelection(s.target, []);
     return;
   }
-  if (extend && s?.target === hit.target) {
-    setSelection(hit.target, s.indices.includes(hit.index) ? s.indices.filter((i) => i !== hit.index) : [...s.indices, hit.index]);
-  } else setSelection(hit.target, [hit.index]);
+  const mixes = isMovable(hit.target), started = s !== null && s.indices.length > 0;
+  // ボーンなどを集めている途中で、外れて体の上を押しても、集めたものを失わない
+  if (extend && started && !mixes && isMovable(s.target)) return;
+  if (extend && started && (s.target === hit.target || (mixes && isMovable(s.target)))) selectParts(toggled(s, hit.target, hit.index));
+  else setSelection(hit.target, [hit.index]);
 }
 type Extend = { ctrlKey: boolean; shiftKey: boolean };
 function onBox(area: { x: number; y: number; width: number; height: number }, event: Extend): void {
   if (!state.model) return;
-  const now = state.selection?.target ?? state.tab, target = now === "bones" || now === "rigidBodies" || now === "joints" ? now : "materials";
-  const found = fromView(target, stage.viewport.pickBox(area, target)), before = state.selection?.target === target ? state.selection.indices : [];
-  const inside = new Set(found);
-  setSelection(target, event.ctrlKey ? before.filter((i) => !inside.has(i)) : event.shiftKey ? [...before, ...found] : found);
+  const now = state.selection?.target ?? state.tab, { pickable, overlays } = state, inside = (target: PickTarget) => fromView(target, stage.viewport.pickBox(area, target));
+  const how = event.ctrlKey ? "remove" : event.shiftKey ? "add" : "replace";
+  if (pickable.length === 0 || posesBones()) {
+    const target = isMovable(now) ? now : "materials";
+    selectParts(boxed(state.selection, target, { [target]: inside(target) }, how));
+    return;
+  }
+  // 出ていない種類は、選べることにしてあっても、見えないまま選ばれないようにする
+  const kinds = movables.filter((t) => pickable.includes(t) && overlays[t]), found = Object.fromEntries(kinds.map((t) => [t, inside(t)]));
+  const lead = kinds.find((t) => t === now) ?? kinds[0];
+  // 材質も選べるときは、ボーンなどが枠に入っていなければ、材質を選ぶ
+  if (pickable.includes("materials") && kinds.every((t) => found[t].length === 0)) selectParts(boxed(state.selection, "materials", { materials: inside("materials") }, how));
+  else if (lead) selectParts(boxed(state.selection, lead, found, how));
 }
-/** 今の一覧の要素を、すべて選ぶ・選択を外す・反転する。toggle は、すべて選んであれば外す。隠しているものは選ばない。 */
+/** 3Dビューで選べる種類に入れる・外す。入れた種類が出ていなければ、出す */
+export function togglePickable(target: PickTarget): void {
+  const on = !state.pickable.includes(target), pickable = on ? [...state.pickable, target] : state.pickable.filter((t) => t !== target);
+  set({ pickable });
+  stage.viewport.pickable = pickable;
+  if (!on || !isMovable(target)) return;
+  autoOverlays.delete(target);
+  if (!state.overlays[target]) toggleOverlay(target);
+}
+/** 今の一覧の要素（種類を混ぜて選べるようにしていれば、その全部）を、すべて選ぶ・選択を外す・反転する。toggle は、すべて選んであれば外す。隠しているものは選ばない。 */
 export function selectAll(how: "all" | "none" | "invert" | "toggle"): void {
-  const { model, tab, selection } = state;
+  const { model, tab, selection, pickable } = state;
   if (!model) return;
-  const chosen = new Set(selection?.target === tab ? selection.indices : []);
-  const every = visibleOf(tab, getCollection(model, tab).keys());
-  const none = how === "none" || (how === "toggle" && every.every((i) => chosen.has(i)));
-  setSelection(tab, none ? [] : how === "invert" ? every.filter((i) => !chosen.has(i)) : every);
+  // 3Dビューで選べる種類を決めていれば、その全部
+  const kinds: readonly EditTarget[] = isMovable(tab) && pickable.includes(tab) && !posesBones() ? movables.filter((t) => pickable.includes(t)) : [tab];
+  const every = kinds.map((t) => ({ t, all: visibleOf(t, getCollection(model, t).keys()), chosen: new Set(chosenOf(selection, t)) }));
+  const none = how === "none" || (how === "toggle" && every.every(({ all, chosen }) => all.every((i) => chosen.has(i))));
+  selectParts(makeSelection(tab, none ? {} : Object.fromEntries(every.map(({ t, all, chosen }) => [t, how === "invert" ? all.filter((i) => !chosen.has(i)) : all]))));
 }
 export const visibleOf = (target: EditTarget, indices: Iterable<number>): number[] => {
   const hidden = canHide(target) ? state.hidden[target] : null;
@@ -1253,7 +1284,7 @@ export function setHidden(target: PickTarget, indices: Iterable<number>): void {
 }
 export function toggleOverlay(name: Overlay): void {
   const on = !state.overlays[name];
-  if (autoOverlay === name) autoOverlay = null;
+  autoOverlays.delete(name as Movable);
   set({ overlays: { ...state.overlays, [name]: on } });
   for (const v of viewports()) v.setOverlay(name, on);
 }
@@ -1758,8 +1789,8 @@ let assistantSession: string | undefined, assistantAbort: AbortController | null
 function selectionContext(): { summary: string; selection: unknown } {
   const { selection: s, model, source } = state;
   if (!model || !s || s.indices.length === 0) return { summary: "", selection: null };
-  const items = s.indices.slice(0, 50).map((index) => ({ index, name: itemName(s.target, getCollection(model, s.target)[index]) }));
-  return { summary: describeSelection(s), selection: { target: s.target, count: s.indices.length, items, model: source?.name } };
+  const [first, ...also] = partsOf(s).map(([target, indices]) => ({ target, count: indices.length, items: indices.slice(0, 50).map((index) => ({ index, name: itemName(target, getCollection(model, target)[index]) })) }));
+  return { summary: describeSelection(s), selection: { ...first, ...(also.length > 0 ? { also } : {}), model: source?.name } };
 }
 
 /** 頼む相手。選んでいなければ、入っているもののうち最初の1つ */

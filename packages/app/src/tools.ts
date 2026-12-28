@@ -1,6 +1,8 @@
 /** まとめて変える操作の計算。編集コマンドや新しい値を作るだけで、モデルには触らない。 */
 import { itemDefaults, tailOf } from "@pmxforge/core";
 import type { Collection, Command, PmxMaterialOffset, PmxModel } from "@pmxforge/core";
+import { movables } from "./selection.ts";
+import type { Movable } from "./selection.ts";
 
 /** ジョイントでつながった剛体を、物理演算の剛体だけをたどって集める。 */
 export function connectedBodies(model: PmxModel, start: readonly number[]): number[] {
@@ -72,3 +74,39 @@ export const withOperation = (o: PmxMaterialOffset, operation: number): PmxMater
   const parts = Object.entries(o).map(([key, v]) => [key, key === "material" ? v : Array.isArray(v) ? v.map(swap) : swap(v)]);
   return { ...Object.fromEntries(parts), operation } as PmxMaterialOffset;
 };
+
+type Rig = Readonly<Record<Movable, readonly number[]>>;
+/** 選んだものと一緒に動く、ボーン・剛体・ジョイントの一揃い。どれか1種類だけを選んでいても、残りを足す。 */
+export function relatedRig(model: PmxModel, { bones, rigidBodies, joints }: Rig): Rig {
+  const dynamic = (i: number) => (model.rigidBodies[i]?.mode ?? 0) !== 0, exists = (i: number) => i in model.rigidBodies;
+  // ジョイントは、つながれる側（B）の剛体のもの。体の側の剛体を選んでも、そこから下がる髪までは含めない
+  const bodies = new Set([...rigidBodies, ...joints.map((i) => model.joints[i].bodyB).filter(exists)]);
+  const chosen = new Set([...bones, ...[...bodies].map((i) => model.rigidBodies[i].bone).filter((i) => i in model.bones)]);
+  model.rigidBodies.forEach((b, i) => { if (chosen.has(b.bone)) bodies.add(i); });
+  // 剛体のない毛先のボーンも、物理で動くボーンに続くものなら一緒に動かす
+  const swinging = new Set([...bodies].filter(dynamic).map((i) => model.rigidBodies[i].bone)), owned = new Set(model.rigidBodies.map((b) => b.bone));
+  const children = new Map<number, number[]>();
+  model.bones.forEach((b, i) => { if (!owned.has(i)) children.set(b.parent, [...children.get(b.parent) ?? [], i]); });
+  const queue = [...swinging].filter((i) => chosen.has(i)), seen = new Set(queue);
+  for (const bone of queue) for (const child of children.get(bone) ?? []) if (!seen.has(child)) { seen.add(child); chosen.add(child); queue.push(child); }
+  const linked = model.joints.flatMap(({ bodyA: a, bodyB: b }, i) => (bodies.has(b) || (bodies.has(a) && dynamic(a) && exists(b) && !dynamic(b)) ? [i] : []));
+  return { bones: [...chosen], rigidBodies: [...bodies], joints: [...new Set([...joints, ...linked])] };
+}
+
+/** 種類を混ぜて選んだものを、互いのつながりを保って末尾に複製する。選んでいない相手には、元と同じようにつながる。 */
+export function duplicateRig(model: PmxModel, chosen: Rig): Command[] {
+  const own = (target: Movable, i: number) => { const at = chosen[target].indexOf(i); return at < 0 ? i : model[target].length + at; };
+  const bone = (i: number) => own("bones", i), body = (i: number) => own("rigidBodies", i);
+  const items: Record<Movable, object[]> = {
+    bones: chosen.bones.map((i) => {
+      const b = model.bones[i];
+      return {
+        ...b, name: `${b.name}+`, parent: bone(b.parent), tailBone: b.tailBone === null ? null : bone(b.tailBone), inherit: b.inherit && { ...b.inherit, parent: bone(b.inherit.parent) },
+        ik: b.ik && { ...b.ik, target: bone(b.ik.target), links: b.ik.links.map((l) => ({ ...l, bone: bone(l.bone) })) },
+      };
+    }),
+    rigidBodies: chosen.rigidBodies.map((i) => { const b = model.rigidBodies[i]; return { ...b, name: `${b.name}+`, bone: bone(b.bone) }; }),
+    joints: chosen.joints.map((i) => { const j = model.joints[i]; return { ...j, name: `${j.name}+`, bodyA: body(j.bodyA), bodyB: body(j.bodyB) }; }),
+  };
+  return movables.flatMap((target): Command[] => (items[target].length > 0 ? [{ op: "insert", target, items: items[target] }] : []));
+}

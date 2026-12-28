@@ -95,12 +95,12 @@ export type ViewAxes = readonly [Vec3, Vec3, Vec3];
 export interface ViewState { readonly view: ViewName | null; readonly orthographic: boolean }
 export type GizmoTarget = "bones" | "rigidBodies" | "joints";
 
-export interface GizmoItem { index: number; position?: Vec3; rotation?: Vec3; size?: Vec3 }
+export interface GizmoItem { target: GizmoTarget; index: number; position?: Vec3; rotation?: Vec3; size?: Vec3 }
 export interface GizmoChange {
   /** cancel は、始める前の状態に戻すこと */
   phase: "start" | "move" | "end" | "cancel";
-  target: GizmoTarget;
-  indices: readonly number[];
+  /** つかんでいるもの。種類を混ぜて動かせる */
+  chosen: Partial<MarkItems>;
   items: GizmoItem[];
   /** ポーズを付けているときの、始めてからの動き（PMX座標、画面で見た向き）。items は空になる */
   pose?: { readonly rotation?: Vec4; readonly translation?: Vec3; /** ボーンごとのローカル軸に掛ける倍率 */ readonly scale?: Vec3 };
