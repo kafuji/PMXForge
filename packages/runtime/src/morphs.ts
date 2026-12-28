@@ -105,6 +105,9 @@ export class Morphs {
     }
   }
 
+  /** グループを展開した後の、モーフごとの強さ。グループ自身は0 */
+  get leafWeights(): Float64Array { return this.#weights; }
+
   #active(list: number[]): boolean {
     return list.some((i) => this.#applied[i] !== 0);
   }

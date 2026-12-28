@@ -22,6 +22,7 @@ import { ReferenceWindow } from "./reference.tsx";
 import { LightWindow } from "./light.tsx";
 import { SheetWindow } from "./sheet.tsx";
 import { MenuBar } from "./menus.tsx";
+import { MorphWindow } from "./morph.tsx";
 import { PoseWindow } from "./pose.tsx";
 import type { MenuItem } from "./menus.tsx";
 import { PieMenu } from "./pie.tsx";
@@ -72,6 +73,7 @@ export function App() {
       <SkillDraftDialog />
       <LightWindow />
       <PoseWindow />
+      <MorphWindow />
       <ReferenceWindow />
       <SheetWindow />
       <About />

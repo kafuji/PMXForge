@@ -2,9 +2,10 @@
 import { anglesToQuaternion, applyCommands, bridgeCommand, diffModels, isUnder, summarizeDiff } from "@pmxforge/core";
 import type { PmxModel, Vec3 } from "@pmxforge/core";
 import type { Region, ScreenshotOptions } from "@pmxforge/render";
-import { bakePose, freeIks, keepScales, matchPose, morphCases, poseCases, restPose, runPoseTest, standardPose, standardPoseIds, standardPoses, withBones } from "@pmxforge/runtime";
+import { bakePose, freeIks, keepScales, makeMorph, makeMorphCommands, matchPose, morphCases, poseCases, restPose, runPoseTest, standardPose, standardPoseIds, standardPoses, withBones } from "@pmxforge/runtime";
 import type { BonePose, MatchPart, Pose, PoseReport, StandardPoseId } from "@pmxforge/runtime";
 import { changePose, displayedModel, getState, needModel, propose, resetMorphs, setMorphWeight, showSheet, stage } from "./editor.ts";
+import { shownMorphs } from "./pose.ts";
 
 /** pose がなければ画面の姿勢、morphs がなければ画面の表情のまま撮る */
 export interface Shot { readonly name: string; readonly pose?: Pose; readonly morphs?: readonly (readonly [index: number, weight: number])[] }
@@ -72,6 +73,17 @@ export function remoteBake(p: { match?: readonly MatchPart[]; preset?: ShotReque
   if (p.dryRun) return { ...about, status: "dryRun", diff: summarizeDiff(diffModels(model, applyCommands(model, [command]))) };
   return { ...about, ...propose({ commands: [command], label: p.label || (matched ? "お手本に形を合わせる" : "ポーズの形をモデルに反映"), reason: p.reason, whole: true }) };
 }
+
+/** AIが書いた姿か、書かなければ人間が見ている姿から、モーフを作る変更案 */
+export function remoteMorph(p: ShotRequest & { name: string; nameEn?: string; panel?: number; asVertex?: boolean; reason?: string; dryRun?: boolean }): unknown {
+  const model = needModel(), { pose, morphWeights } = getState(), given = p.preset !== undefined || p.bones || p.morphs ? read(model, { preset: p.preset, bones: p.bones, morphs: p.morphs }, 0) : null;
+  const morphs = given ? given.morphs ?? [] : shownMorphs(model, morphWeights);
+  const made = makeMorph(model, { pose: given ? given.pose ?? restPose : pose, morphs, asVertex: p.asVertex }, { name: p.name, nameEn: p.nameEn, panel: p.panel ?? (model.morphs[morphs[0]?.[0]]?.panel || 4) });
+  const commands = makeMorphCommands(model, made), about = { made: made.morphs.map(({ name, type, panel, offsets }) => ({ name, type: morphKinds[type], panel, count: "indices" in offsets ? offsets.indices.length : offsets.length })), ...(made.lost.length > 0 ? { lost: made.lost } : {}) };
+  if (p.dryRun) return { ...about, status: "dryRun" };
+  return { ...about, ...propose({ commands, label: p.label || `モーフ「${p.name}」を作る`, reason: p.reason, whole: true }) };
+}
+const morphKinds = ["group", "vertex", "bone", "uv", "uv1", "uv2", "uv3", "uv4", "material", "flip", "impulse"];
 
 /** 頼まれたとおりに撮る。複数なら、名前を付けて1枚に並べる */
 export async function shootRequest(shots: readonly ShotRequest[] | undefined, sheet: "poses" | "faces" | undefined, options: ShotOptions): Promise<{ image: Blob; note?: string }> {

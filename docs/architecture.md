@@ -135,6 +135,7 @@ function holdBones(runtime: ModelRuntime, pose: Pose, indices: readonly number[]
 function setIk(runtime: ModelRuntime, pose: Pose, iks: readonly number[], on: boolean): Pose;  // 見た目が飛ばないように値を移す。runtime の姿勢を書き換える
 function shapeModel(model: PmxModel, scales: Scales): Shaped;  // 大きさを当てた初期の形（ボーン・剛体・ジョイントだけ）。shape.ts
 function bakePose(model: PmxModel, pose: Pose): PmxModel;      // 見えている形を、モデルの初期の形にする。bake.ts
+function makeMorph(model: PmxModel, source: MorphSource, look: MorphLook): MadeMorph; // 今のポーズと混ぜた表情から、モーフを作る。make-morph.ts
 function readVpd(bytes: Uint8Array): Vpd;
 function writeVpd(vpd: Vpd): Uint8Array;
 
@@ -269,6 +270,7 @@ class Viewport {
 | `uvMap` | `{ where?, checks?, … }` → UVをテクスチャに重ねた図（`screenshot` と同じ形） |
 | `physicsTest` | runPhysicsTest の options → PhysicsReport |
 | `bakePose` | `{ match?, preset?, bones?, label?, reason?, dryRun? }` → `propose` と同じ形に、合わせた角度と長さを足したもの |
+| `makeMorph` | `{ name, nameEn?, panel?, preset?, bones?, morphs?, asVertex?, label?, reason?, dryRun? }` → `propose` と同じ形に、できたモーフ（`made`）と入れられなかったもの（`lost`）を足したもの。姿を省くと、画面の姿から作る |
 | `poseTest` | `{ only?, shots? }` → PoseReport。`shots` の書き方は `screenshot` と同じ |
 | `runScript` | `{ code, label?, reason?, dryRun?, timeoutMs? }` → `{ status: "unchanged" \| "dryRun" \| "applied" \| "pending", result, logs?, newWarnings?, proposalId?, diff? }` |
 | `openReference` | `{ path }` → お手本モデルを開く |
@@ -347,6 +349,8 @@ class Viewport {
    - b. IK のボーンは、届く先の動いた分だけ一緒に動かす。
 7. `bakePose` の結果は、ポーズなしで表示したときに、反映する前と同じに見えること。頂点の動かし方は、シェーダー（`render/src/shaders.ts` の `skin`）と `bake.ts` の2か所にあるので、必ず一緒に直す。動いていないボーンだけの頂点と項目は、値を1ビットも変えない。
 8. 反映は `applyPosed` で、モデルの編集とポーズを初めに戻すことを、1つの履歴にする。
+   - a. `makeMorph` の結果は、強さ1で、作ったときと同じに見えること（ボーンの大きさと、`asVertex` のときの材質の変化は除く）。回転と材質を重ねる順は `morphs.ts` と `skeleton.ts` に合わせてあるので、一緒に直す。
+   - b. モーフを作っても、画面のポーズと表情は残す。強さは履歴に入らず、消すと混ぜ直しになるため。
 9. 画面と違う姿で撮るときは `Stage.aside` を通す。ポーズ、表情、物理を一時だけ替えて描き、必ず元に戻す。画面の揺れも止まらない。中で待つと、途中の姿が画面に出るので、描くところまでを一度に済ませる。
 10. 定番のポーズは `runtime/src/standard-poses.ts` に置く。腕の下がり具合がモデルごとに違うので、角度ではなく向きで決める。足すときは、AIに見せる名前（`server/src/physics.ts` の `poseHelp`）にも足す。足し忘れると型の検査で分かる。
 11. ポーズの点検（`runtime/src/pose-test.ts` の `runPoseTest`）は、次の4つを測る。長さの目安は、モデルの高さに対する割合にする。面のつながりと近い面の探し方は `core/src/mesh.ts`。

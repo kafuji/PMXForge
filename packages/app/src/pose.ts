@@ -2,9 +2,9 @@
 import { BoneFlag, followItems, sidePairs } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
 import type { GizmoChange } from "@pmxforge/render";
-import { bakePose, matchPose, blockingIks, clearBones, flipPose, holdBones, ikGroup, isRest, keepScales, mirrorBone, poseFromVpd, readPose, readVpd, restBone, restPose, setIk, vpdFromPose, withBones, writeVpd } from "@pmxforge/runtime";
-import type { BonePose, MatchPart, Pose, PosePart } from "@pmxforge/runtime";
-import { applyPosed, cancelPose, changePose, describeSelection, download, dragPose, endPose, getState, mirroredItems, needModel, setDialog, setMorphWeight, stage, toast, undo } from "./editor.ts";
+import { bakePose, makeMorph, makeMorphCommands, matchPose, blockingIks, clearBones, flipPose, holdBones, ikGroup, isRest, keepScales, mirrorBone, poseFromVpd, readPose, readVpd, restBone, restPose, setIk, vpdFromPose, withBones, writeVpd } from "@pmxforge/runtime";
+import type { BonePose, MatchPart, MorphLook, Pose, PosePart } from "@pmxforge/runtime";
+import { addMorph, applyPosed, cancelPose, changePose, describeSelection, download, dragPose, endPose, getState, mirroredItems, needModel, resetMorphs, setDialog, setMorphWeight, stage, toast, undo } from "./editor.ts";
 import { desktop, serverAvailable, writeFile } from "./server.ts";
 
 /** 追加や並べ替えで番号がずれても、同じボーンのポーズのままにする */
@@ -90,6 +90,25 @@ export function matchReference(parts: readonly MatchPart[], reflect: boolean): v
   }
   changePose(next.pose, label);
   toast(`お手本に合わせたポーズを付けました${lost}`, "info", { label: "モデルに反映", run: bake });
+}
+
+/** 強さを上げているモーフ。強さは名前で覚えている */
+export const shownMorphs = ({ morphs }: PmxModel, weights: Readonly<Record<string, number>>): [index: number, weight: number][] =>
+  Object.entries(weights).flatMap(([name, w]): [number, number][] => { const i = w === 0 ? -1 : morphs.findIndex((m) => m.name === name); return i < 0 ? [] : [[i, w]]; });
+
+/** 今のポーズと表情から、モーフを作る。混ぜた強さをやり直せるように、画面の姿はそのまま残す */
+export function createMorph(use: { pose: boolean; faces: boolean; asVertex: boolean }, look: MorphLook): void {
+  const model = needModel(), { pose, morphWeights } = getState();
+  const made = makeMorph(model, { pose: use.pose ? pose : restPose, morphs: use.faces ? shownMorphs(model, morphWeights) : [], asVertex: use.asVertex }, look);
+  addMorph(makeMorphCommands(model, made), `モーフ「${look.name}」を作る`);
+  const alone = () => {
+    const { model: now, pose: worn } = getState(), i = now?.morphs.findIndex((m) => m.name === look.name) ?? -1;
+    if (i < 0) return;
+    if (use.pose) changePose(use.asVertex ? restPose : keepScales(worn, restPose), "ポーズを戻して、モーフだけで見る");
+    resetMorphs();
+    setMorphWeight(i, look.name, 1);
+  };
+  toast(`モーフ「${look.name}」を作りました${made.lost.length > 0 ? `\n入れられなかったもの: ${made.lost.join("、")}` : ""}`, "info", { label: "これだけで見る", run: alone });
 }
 
 // ---- VPD ----
