@@ -30,23 +30,27 @@ export const takeParts: Tool = {
     materials: { kind: "items", from: "reference", target: "materials", label: "取り込む材質" },
     replace: { kind: "items", target: "materials", label: "代わりに消す材質", help: "このモデルの材質。その材質だけが使っていたボーン、剛体、モーフも消す" },
     place: { kind: "choice", label: "位置", default: "bone", options: [{ value: "bone", label: "支えるボーンに合わせる" }, { value: "keep", label: "お手本のまま" }], help: "髪なら頭のように、部品をいちばん強く支えているボーンの位置に合わせる" },
+    body: { kind: "boolean", label: "体つきに合わせる", default: true, help: "お手本の腕、指、足の向きと骨の長さを、このモデルに合わせてから取り込む。太さは変えないので、「大きさの倍率」で合わせる" },
     ratio: { kind: "number", label: "大きさの倍率", default: 1, min: 0.01, max: 100, step: 0.01 },
     physics: { kind: "boolean", label: "剛体とジョイントも取り込む", default: true },
     morphs: { kind: "boolean", label: "モーフも取り込む", default: true },
   },
-  async run({ model, reference, params, note, select, images }) {
+  async run({ model, reference, params, note, select, host }) {
     const before = model as PmxModel, part = reference!;
     if (params.materials.length === 0) throw new Error("お手本から取り込む材質を選んでください");
     for (const [list, from, whose] of [[params.materials, part, "お手本"], [params.replace, before, "このモデル"]] as const) for (const m of list) if (!(m in from.materials)) throw new Error(`${whose}に材質 ${m} はありません`);
     const faces = facesOf(part, params.materials), gone = facesOf(before, params.replace);
     const removed = params.replace.length > 0 ? removePart(before, gone.map((x) => 1 - x)) : null, base = removed?.model ?? before;
-    const anchor = params.place === "bone" ? anchorOf(before, part, faces) : null, origin: Vec3 = [0, 0, 0];
-    const added = await addPart(base, moveModel(part, { scale: params.ratio, from: anchor?.there ?? origin, to: anchor?.here ?? origin }), { faces, physics: params.physics, morphs: params.morphs, place: images.place });
+    const origin: Vec3 = [0, 0, 0], sized = params.ratio === 1 ? part : moveModel(part, { scale: params.ratio, from: origin, to: origin }), fitted = params.body ? host.match(sized, before) : sized;
+    const anchor = params.place === "bone" ? anchorOf(before, fitted, faces) : null;
+    const added = await addPart(base, anchor ? moveModel(fitted, { scale: 1, from: anchor.there, to: anchor.here }) : fitted, { faces, physics: params.physics, morphs: params.morphs, place: host.place });
     Object.assign(model, finish(added.model, before));
     note(`材質${added.materials.length}個、ボーン${added.counts.bones}本、剛体${added.counts.bodies}個、ジョイント${added.counts.joints}個、モーフ${added.counts.morphs}個を取り込んだ`);
     if (removed) note(`材質${params.replace.length}個と、それだけが使っていたボーン${removed.bones}本、剛体${removed.bodies}個、モーフ${removed.morphs}個を除いた`);
     if (anchor) note(`「${anchor.name}」の位置に合わせた`);
     else if (params.place === "bone") note("支えている標準ボーンが両方にないので、位置はお手本のまま", "warning");
+    const tall = [before, sized].map((x) => x.bones[boneMap(x).get("頭") ?? -1]?.position[1] ?? 0), size = tall[0] / tall[1];
+    if (tall.every((y) => y > 0) && (size < 0.8 || size > 1.25)) note(`体の大きさが違う。部品の大きさや太さが合わないときは、「大きさの倍率」を${Math.round(params.ratio * size * 100) / 100}くらいにする`, "warning");
     for (const text of added.notes) note(text);
     select("materials", added.materials);
   },

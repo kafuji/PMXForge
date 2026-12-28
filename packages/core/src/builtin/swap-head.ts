@@ -2,7 +2,7 @@
 import { cutAlong, encloses, islands, ringsAt, weldIds } from "../boundary.ts";
 import type { Cut, RingNode, RingPoint } from "../boundary.ts";
 import type { PmxMaterial, PmxModel, Vec3 } from "../model.ts";
-import type { Tool, ToolImages } from "../plugin.ts";
+import type { Tool, ToolHost } from "../plugin.ts";
 import { faceRanges } from "../references.ts";
 import { joinSeam, matchRings, middle, radiusOf } from "../seam.ts";
 import { addPart, descendants, drop, finish, moved, moveModel, removePart } from "../transplant.ts";
@@ -95,7 +95,7 @@ export const swapHead: Tool = {
     keep: { kind: "items", target: "materials", label: "体に残す材質", help: "自動で消える、このモデルの材質のうち、残すもの。今の髪型を残すときなど" },
     remove: { kind: "items", target: "materials", label: "加えて消す材質" },
   },
-  async run({ model, reference, params, note, select, images }) {
+  async run({ model, reference, params, note, select, host }) {
     const before = model as PmxModel, body = readNeck(before, "このモデル"), head = readNeck(reference!, "お手本");
     if (before.tail.length > 0) throw new Error("ソフトボディを含むPMX 2.1のモデルには使えません");
     let there = cutNeck(head, params.cut), here = cutNeck(body, params.cut);
@@ -131,7 +131,7 @@ export const swapHead: Tool = {
     const removed = removePart(base, goneNow.map((x) => 1 - x), body.head), bodyHead = removed.model.bones.findIndex((b) => b.name === before.bones[body.head].name);
     // 頭の剛体は、お手本のものに替える。残した髪がつながっているものは残す
     const rest = part.rigidBodies.some((b) => b.bone === head.head) ? withoutLoose(removed.model, bodyHead) : removed.model;
-    const added = await addPart(rest, part, { faces: takenNow, own: new Set([...head.bones].filter((i) => i !== head.head)), over: new Map([[head.head, bodyHead]]), place: images.place });
+    const added = await addPart(rest, part, { faces: takenNow, own: new Set([...head.bones].filter((i) => i !== head.head)), over: new Map([[head.head, bodyHead]]), place: host.place });
     let result = added.model;
     if (rings) result = joinSeam(result, rings.a.ring.map((n) => ({ ...n, vertices: n.vertices.map((i) => i + added.offset) })), rings.b.ring, Math.max(0.001, params.blend * here!.radius));
 
@@ -140,7 +140,7 @@ export const swapHead: Tool = {
     else note(`${lacksNeck ? "体" : "お手本"}の首に、1周つながった切り口がないので、つながずに重ねた。すき間やはみ出しがないかを見てください`, "warning");
     if (scale !== 1 && !joined) note(`頭は${percent(scale)}の大きさ`);
     for (const text of added.notes) note(text);
-    if (rings && params.skin) result = await matchSkin(result, before, rings.a.ring.map((n) => n.vertices[0] + added.offset), rings.b.ring.map((n) => n.vertices[0]), added.materials, images, note);
+    if (rings && params.skin) result = await matchSkin(result, before, rings.a.ring.map((n) => n.vertices[0] + added.offset), rings.b.ring.map((n) => n.vertices[0]), added.materials, host, note);
     Object.assign(model, finish(result, before));
     select("materials", added.materials);
   },
@@ -154,7 +154,7 @@ function withoutLoose(model: PmxModel, bone: number): PmxModel {
 
 type Rgb = [number, number, number];
 /** 頭の肌を、体の肌の材質に合わせる。首のテクスチャの色の差は、材質の色で補う */
-async function matchSkin(model: PmxModel, before: PmxModel, head: readonly number[], body: readonly number[], added: readonly number[], images: ToolImages, note: (text: string, level?: "warning") => void): Promise<PmxModel> {
+async function matchSkin(model: PmxModel, before: PmxModel, head: readonly number[], body: readonly number[], added: readonly number[], host: ToolHost, note: (text: string, level?: "warning") => void): Promise<PmxModel> {
   const owner = new Map<number, number>(), ranges = faceRanges(model), wanted = new Set([...head, ...body]);
   ranges.forEach(([start, end], m) => { for (let i = start; i < end; i++) if (wanted.has(model.indices[i]) && !owner.has(model.indices[i])) owner.set(model.indices[i], m); });
   const v = model.vertices;
@@ -162,7 +162,7 @@ async function matchSkin(model: PmxModel, before: PmxModel, head: readonly numbe
   const average = async (material: number, vertices: readonly number[]): Promise<Rgb | null> => {
     const path = model.textures[model.materials[material].texture];
     if (path === undefined || vertices.length === 0) return [1, 1, 1];
-    const got = await images.colors(before.textures.includes(path) && !added.includes(material) ? "model" : "reference", path, vertices.flatMap((i) => [v.uvs[i * 2], v.uvs[i * 2 + 1]]));
+    const got = await host.colors(before.textures.includes(path) && !added.includes(material) ? "model" : "reference", path, vertices.flatMap((i) => [v.uvs[i * 2], v.uvs[i * 2 + 1]]));
     if (!got) return null;
     const sum: Rgb = [0, 0, 0];
     got.forEach((x, i) => { sum[i % 3] += x / vertices.length; });

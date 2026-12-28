@@ -1,6 +1,7 @@
 /** プラグインの読み込みと、道具の実行。標準の道具は画面の中で、利用者が加えたものは囲い（sandbox.ts）の中で動かす。 */
 import { applyCommands, borrowImages, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, needsReference, newProblems, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
-import type { Command, ParamValues, PmxModel, Selector, ToolImages, ToolInfo, ToolNote, ToolSelection } from "@pmxforge/core";
+import type { Command, ParamValues, PmxModel, Selector, ToolHost, ToolInfo, ToolNote, ToolSelection } from "@pmxforge/core";
+import { matchBody } from "@pmxforge/runtime";
 import { decode, hold } from "./borrowed.ts";
 import { getState, needModel, openTool, propose, setPlugins, stage, toast, toolSelection } from "./editor.ts";
 import type { OpenTool, PluginEntry } from "./editor.ts";
@@ -86,8 +87,8 @@ export interface ToolResult {
 }
 /** 道具を使うのに足りないもの。使えるなら null */
 export const missingFor = (info: ToolInfo, selection: ToolSelection | null): string | null => (info.reference && !getState().reference ? needsReference : missingSelection(info, selection));
-/** 道具が、お手本の画像を写したり、色を調べたりする口 */
-function toolImages(): ToolImages & { readonly done: () => Promise<void> } {
+/** 道具が、お手本の画像を写したり、色や体つきを調べたりする口 */
+function toolHost(): ToolHost & { readonly done: () => Promise<void> } {
   const { source, reference } = getState(), theirs = reference!.source, borrowed = borrowImages((path) => theirs.read(path), (path) => source!.read(path));
   const pictures = new Map<string, Promise<ImageData | null>>();
   const picture = (from: "model" | "reference", path: string) => {
@@ -112,6 +113,7 @@ function toolImages(): ToolImages & { readonly done: () => Promise<void> } {
       for (let i = 0; i + 1 < uvs.length; i += 2) { const at = (wrap(uvs[i + 1], height) * width + wrap(uvs[i], width)) * 4; out.push(data[at] / 255, data[at + 1] / 255, data[at + 2] / 255); }
       return out;
     },
+    match: matchBody,
     async done() { const again = hold(borrowed.files); if (again.length > 0) await stage.viewport.reloadTextures(again); },
   };
 }
@@ -121,16 +123,16 @@ export async function tryTool(t: Usable, model: PmxModel, selection: ToolSelecti
   const missing = missingFor(t.info, selection), params = fillParams(t.info, given);
   if (missing) throw new Error(missing);
   const indices = t.info.target && selection?.target === t.info.target ? selection.indices : [];
-  const images = reference && t.entry.file === null ? toolImages() : undefined;
+  const host = reference && t.entry.file === null ? toolHost() : undefined;
   let run: { draft: unknown; materials: Parameters<typeof replaceWith>[2]; notes: readonly ToolNote[]; select: unknown };
-  if (t.entry.file === null) run = await runTool(builtinPlugin.tools.find((x) => x.id === t.tool)!, cloneModel(model), indices, params, reference, images);
+  if (t.entry.file === null) run = await runTool(builtinPlugin.tools.find((x) => x.id === t.tool)!, cloneModel(model), indices, params, reference, host);
   else {
     const done = await runPluginTool(t.entry.code, { tool: t.tool, model, reference, selection: indices, params }, 60_000, signal);
     const notes = Array.isArray(done.notes) ? done.notes.map((n): ToolNote => ({ text: String(n?.text), level: n?.level === "warning" ? "warning" : "info" })) : [];
     run = { draft: done.model, materials: done.materials, notes: done.logs ? [...notes, { text: done.logs.trimEnd(), level: "info" }] : notes, select: done.select };
   }
   signal.throwIfAborted();
-  await images?.done();
+  await host?.done();
   const command = replaceWith(model, run.draft, run.materials), after = command ? applyCommands(model, [command]) : model;
   return {
     command, model: after, notes: run.notes, select: checkSelection(after, run.select), diff: command ? summarizeDiff(diffModels(model, after), 200) : [],

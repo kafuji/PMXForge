@@ -82,17 +82,19 @@ export interface ToolContext {
   readonly note: (text: string, level?: ToolNote["level"]) => void;
   /** 適用した後に選ぶもの。番号は、処理が終わった時点のもの */
   readonly select: (target: Collection, indices: readonly number[]) => void;
-  /** 画像のファイルに触れる口。標準の道具だけに渡す */
-  readonly images: ToolImages;
+  /** 画像のファイルやポーズの計算に触れる口。標準の道具だけに渡す */
+  readonly host: ToolHost;
 }
-/** core はファイルにも画像にも触れないので、道具を動かす側が用意する */
-export interface ToolImages {
+/** core はファイルにも画像にも触れず、ポーズも計算しないので、道具を動かす側が用意する */
+export interface ToolHost {
   /** お手本のテクスチャを、モデルで使うときのパスを決める。写すのは、適用した後。ファイルがなければ、同じパスを返す */
   readonly place: (path: string) => Promise<string>;
   /** 画像の、UV（2つずつ）の所の色（0〜1のRGBを3つずつ）。読めなければ null */
   readonly colors: (from: "model" | "reference", path: string, uvs: readonly number[]) => Promise<readonly number[] | null>;
+  /** part の腕、指、足の向きと骨の長さを、to に合わせた形にする */
+  readonly match: (part: PmxModel, to: PmxModel) => PmxModel;
 }
-const noImages: ToolImages = { place: async (path) => path, colors: async () => null };
+const noHost: ToolHost = { place: async (path) => path, colors: async () => null, match: (part) => part };
 
 // ---- 形の確認 ----
 
@@ -264,7 +266,7 @@ const maxNotes = 500;
 export const needsReference = "お手本モデルを開いてください";
 
 /** 道具を、モデルの写しに対して動かす。 */
-export async function runTool(tool: Tool, copied: PmxModel, selection: readonly number[], given: Readonly<Record<string, unknown>>, reference: PmxModel | null = null, images: ToolImages = noImages): Promise<ToolRun> {
+export async function runTool(tool: Tool, copied: PmxModel, selection: readonly number[], given: Readonly<Record<string, unknown>>, reference: PmxModel | null = null, host: ToolHost = noHost): Promise<ToolRun> {
   const params = fillParams(tool, given), missing = missingSelection(tool, tool.target ? { target: tool.target, indices: selection } : null);
   if (missing) fail(missing);
   if (tool.reference && !reference) fail(needsReference);
@@ -275,7 +277,7 @@ export async function runTool(tool: Tool, copied: PmxModel, selection: readonly 
     model: draft.model as unknown as ToolContext["model"], reference: tool.reference ? reference : null, selection: tool.target ? [...selection] : [], params: { ...params },
     apply: draft.apply, query: draft.query, validate: draft.validate,
     note: (value, level = "info") => { if (notes.length < maxNotes) notes.push({ text: String(value).slice(0, limits.long), level: level === "warning" ? "warning" : "info" }); },
-    select: (target, indices) => { select = { target, indices: [...indices] }; }, images,
+    select: (target, indices) => { select = { target, indices: [...indices] }; }, host,
   });
   return { draft: draft.model, materials: draft.claims(), notes, select };
 }

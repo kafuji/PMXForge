@@ -2,8 +2,8 @@
 import { BoneFlag, followItems, sidePairs } from "@pmxforge/core";
 import type { PmxModel } from "@pmxforge/core";
 import type { GizmoChange } from "@pmxforge/render";
-import { bakePose, blockingIks, clearBones, flipPose, holdBones, ikGroup, isRest, keepScales, mirrorBone, poseFromVpd, readPose, readVpd, restBone, restPose, setIk, vpdFromPose, withBones, writeVpd } from "@pmxforge/runtime";
-import type { BonePose, Pose, PosePart } from "@pmxforge/runtime";
+import { bakePose, matchPose, blockingIks, clearBones, flipPose, holdBones, ikGroup, isRest, keepScales, mirrorBone, poseFromVpd, readPose, readVpd, restBone, restPose, setIk, vpdFromPose, withBones, writeVpd } from "@pmxforge/runtime";
+import type { BonePose, MatchPart, Pose, PosePart } from "@pmxforge/runtime";
 import { applyPosed, cancelPose, changePose, describeSelection, download, dragPose, endPose, getState, mirroredItems, needModel, setDialog, setMorphWeight, stage, toast, undo } from "./editor.ts";
 import { desktop, serverAvailable, writeFile } from "./server.ts";
 
@@ -73,6 +73,23 @@ export function bake(): void {
   applyPosed(next, label);
   const faces = Object.values(morphWeights).some((w) => w !== 0);
   toast(`今の形をモデルに反映しました${faces ? "\n表情は反映していません" : ""}`, "info", { label: "元に戻す", run: undo });
+}
+
+/** 腕の角度などを、お手本モデルに合わせる。reflect なら、そのままモデルの初期の形にする */
+export function matchReference(parts: readonly MatchPart[], reflect: boolean): void {
+  const model = needModel(), { reference, pose } = getState();
+  if (!reference) throw new Error("先に「ビュー」→「お手本モデルを開く…」で、お手本を開いてください");
+  const next = matchPose(model, reference.model, parts, pose), { turned, resized, missing } = next;
+  const lost = missing.length > 0 ? `\n合わせられなかったボーン（どちらかのモデルにないもの）: ${missing.slice(0, 8).join("、")}${missing.length > 8 ? ` ほか${missing.length - 8}個` : ""}` : "";
+  if (turned.length + resized.length === 0) { toast(`もうお手本とそろっています${lost}`); return; }
+  const label = "お手本に形を合わせる";
+  if (reflect) {
+    applyPosed(bakePose(model, next.pose), label);
+    toast(`お手本に合わせて、モデルに反映しました${lost}`, "info", { label: "元に戻す", run: undo });
+    return;
+  }
+  changePose(next.pose, label);
+  toast(`お手本に合わせたポーズを付けました${lost}`, "info", { label: "モデルに反映", run: bake });
 }
 
 // ---- VPD ----
