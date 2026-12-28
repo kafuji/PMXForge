@@ -25,7 +25,8 @@ npm run app
 | `npm run build` | `dist` に、アプリの中身（`dist/desktop`）と、ブラウザで使う版（`dist/pmxforge.mjs`、`dist/app`）を作る |
 | `npm run package` | `dist` に Windows 用のアプリを作る。Linux でも作れる |
 | `npm run dev` | 画面だけをブラウザで動かす。保存先の指定と AI は使えない |
-| `node tools/make-sample.mjs` | サンプルモデルを作り直す |
+| `node tools/make-sample.mjs` | サンプルモデル「てるてるちゃん」を作り直す |
+| `node tools/make-stickman.mjs` | サンプルモデル「棒人間ちゃん」を作り直す |
 
 ブラウザで使う版は、`node dist/pmxforge.mjs open model.pmx` で開きます。コマンドは、ビルドせずに `node packages/server/src/main.ts --help` でも動きます。
 
