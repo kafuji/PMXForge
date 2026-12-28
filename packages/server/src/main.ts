@@ -3,11 +3,11 @@ import { access, copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/p
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, EffectsError, MetaError, applyCommands, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
+  CommandError, EffectsError, MetaError, applyCommands, borrowImages, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
-import { checkReadable, saveFile } from "./files.ts";
+import { checkReadable, resolveTexture, saveFile, writeTexture } from "./files.ts";
 import { openEditor, serve } from "./launch.ts";
 import { runMcp } from "./mcp.ts";
 import { formatReport, shakeNames, testPhysics } from "./physics.ts";
@@ -96,7 +96,8 @@ const exists = (path: string) => (e: unknown): never => {
 function describeParam(p: Param): string {
   switch (p.kind) {
     case "choice": case "choices": return `${p.options.map((o) => `"${o.value}"（${o.label}）`).join(" ")}${p.kind === "choices" ? " の配列" : ""}。初めは ${JSON.stringify(p.default)}`;
-    case "item": return `${collectionLabels[p.target]}の番号。-1 はなし`;
+    case "item": return `${p.from ? "お手本の" : ""}${collectionLabels[p.target]}の番号。-1 はなし`;
+    case "items": return `${p.from ? "お手本の" : ""}${collectionLabels[p.target]}の番号の配列。初めは []`;
     default: return `初めは ${JSON.stringify(p.default)}`;
   }
 }
@@ -122,10 +123,10 @@ async function run(argv: string[]): Promise<number> {
   if (port !== undefined && port > 65535) usage("--port は 0〜65535 です");
 
   /** モデルを読み、make で変え、違いを見せてから -o へ書く */
-  const change = async (file: string, make: (before: PmxModel) => Promise<{ after: PmxModel; notes: readonly ToolNote[] }>): Promise<number> => {
+  const change = async (file: string, make: (before: PmxModel) => Promise<{ after: PmxModel; notes: readonly ToolNote[]; images?: ReadonlyMap<string, Uint8Array> }>): Promise<number> => {
     if (opt.out === undefined && !opt["dry-run"]) usage("-o で出力先を指定するか、--dry-run を付けてください");
     const source = resolve(file), out = opt.out === undefined ? null : resolve(opt.out);
-    const before = await loadModel(source, true), { after, notes } = await make(before);
+    const before = await loadModel(source, true), { after, notes, images = new Map<string, Uint8Array>() } = await make(before);
     const diff = summarizeDiff(diffModels(before, after), 200);
     const known = new Set(validateModel(before).map((x) => `${x.target}${x.message}`));
     const newIssues = validateModel(after).filter((x) => !known.has(`${x.target}${x.message}`));
@@ -145,12 +146,14 @@ async function run(argv: string[]): Promise<number> {
       }
       saved = await saveFile(out, writePmx(after), options).catch(exists(out));
       for (const { name, path, bytes } of plans) savedBesides.push({ name, path: (await saveFile(path, bytes, options).catch(exists(path))).path });
+      for (const [path, bytes] of images) await writeTexture(out, path, bytes);
     }
     show({ ...(notes.length > 0 ? { notes } : {}), diff, newIssues, saved, ...(savedBesides.length > 0 ? { savedBesides } : {}) }, () => [
       ...notes.map((n) => `${n.level === "warning" ? "注意: " : ""}${n.text}`),
       ...(diff.length === 0 ? ["変更はありません"] : diff),
       ...newIssues.map((x) => `新しい問題: ${issueLine(x)}`),
       ...(saved ? [`保存しました: ${saved.path}${saved.backup ? `（元のファイル: ${saved.backup}）` : ""}`] : ["保存していません（--dry-run）"]),
+      ...(saved && images.size > 0 ? [`お手本のテクスチャ${images.size}個をコピーしました`] : []),
       ...savedBesides.map((x) => `${x.name}を保存しました: ${x.path}`),
       ...(saved && dirname(saved.path) !== dirname(source) ? ["注意: 別のフォルダーに保存したため、テクスチャも同じ配置でコピーしてください"] : []),
     ].join("\n"));
@@ -266,8 +269,11 @@ async function run(argv: string[]): Promise<number> {
       const reference = opt.reference === undefined ? null : await loadModel(opt.reference);
       return change(file, async (before) => {
         const selection = tool.target && (where || opt.match !== undefined) ? select(before, tool.target, { ...where, ...(opt.match === undefined ? {} : { match: opt.match }) }) : [];
-        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference), command = replaceWith(before, draft, materials);
-        return { after: command ? applyCommands(before, [command]) : before, notes };
+        const read = (from: string) => async (path: string) => readFile(await resolveTexture(from, path)).catch(() => null);
+        const near = [file, ...(opt.out === undefined ? [] : [opt.out])].map((x) => read(resolve(x)));
+        const borrowed = borrowImages(opt.reference === undefined ? async () => null : read(resolve(opt.reference)), async (path) => await near.at(-1)!(path) ?? await near[0](path));
+        const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference, { place: borrowed.place, colors: async () => null }), command = replaceWith(before, draft, materials);
+        return { after: command ? applyCommands(before, [command]) : before, notes, images: borrowed.files };
       });
     }
     case "convert": {

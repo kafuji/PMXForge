@@ -32,8 +32,10 @@ export type Param =
   /** いくつでも選ぶ */
   | ParamBase & { readonly kind: "choices"; readonly options: readonly Option[]; readonly default: readonly string[] }
   /** 要素を1つ選ぶ。値は番号で、選ばなければ -1。from が "reference" なら、お手本モデルから選ぶ */
-  | ParamBase & { readonly kind: "item"; readonly target: Collection; readonly from?: "reference" };
-export type ParamValue = number | boolean | string | readonly string[];
+  | ParamBase & { readonly kind: "item"; readonly target: Collection; readonly from?: "reference" }
+  /** 要素をいくつでも選ぶ。値は番号の配列で、初めは空 */
+  | ParamBase & { readonly kind: "items"; readonly target: Collection; readonly from?: "reference" };
+export type ParamValue = number | boolean | string | readonly string[] | readonly number[];
 export type ParamValues = Readonly<Record<string, ParamValue>>;
 
 /** 道具の説明。画面とAIに渡すので、処理（run）を含まない */
@@ -80,7 +82,17 @@ export interface ToolContext {
   readonly note: (text: string, level?: ToolNote["level"]) => void;
   /** 適用した後に選ぶもの。番号は、処理が終わった時点のもの */
   readonly select: (target: Collection, indices: readonly number[]) => void;
+  /** 画像のファイルに触れる口。標準の道具だけに渡す */
+  readonly images: ToolImages;
 }
+/** core はファイルにも画像にも触れないので、道具を動かす側が用意する */
+export interface ToolImages {
+  /** お手本のテクスチャを、モデルで使うときのパスを決める。写すのは、適用した後。ファイルがなければ、同じパスを返す */
+  readonly place: (path: string) => Promise<string>;
+  /** 画像の、UV（2つずつ）の所の色（0〜1のRGBを3つずつ）。読めなければ null */
+  readonly colors: (from: "model" | "reference", path: string, uvs: readonly number[]) => Promise<readonly number[] | null>;
+}
+const noImages: ToolImages = { place: async (path) => path, colors: async () => null };
 
 // ---- 形の確認 ----
 
@@ -126,10 +138,10 @@ function readParam(given: unknown, where: string): Param {
       param = { ...base, kind, options, default: given.default as never };
       break;
     }
-    case "item": param = { ...base, kind, target: collections.includes(given.target as Collection) ? given.target as Collection : fail(`${where}.target は ${collections.join(", ")} のどれかです`), from: given.from === undefined || given.from === "reference" ? given.from : fail(`${where}.from に書けるのは "reference" だけです`) }; break;
-    default: return fail(`${where}.kind は number, boolean, text, choice, choices, item のどれかです`);
+    case "item": case "items": param = { ...base, kind, target: collections.includes(given.target as Collection) ? given.target as Collection : fail(`${where}.target は ${collections.join(", ")} のどれかです`), from: given.from === undefined || given.from === "reference" ? given.from : fail(`${where}.from に書けるのは "reference" だけです`) }; break;
+    default: return fail(`${where}.kind は number, boolean, text, choice, choices, item, items のどれかです`);
   }
-  if (param.kind !== "item") checkParam(param, param.default, `${where}.default`);
+  if (param.kind !== "item" && param.kind !== "items") checkParam(param, param.default, `${where}.default`);
   return without(param);
 }
 
@@ -182,9 +194,10 @@ function checkParam(param: Param, value: unknown, where: string): ParamValue {
     case "choice": return param.options.some((o) => o.value === value) ? value as string : fail(`${where} は ${param.options.map((o) => o.value).join(", ")} のどれかです`);
     case "choices": return Array.isArray(value) && value.every((v) => param.options.some((o) => o.value === v)) ? value as string[] : fail(`${where} は ${param.options.map((o) => o.value).join(", ")} を並べた配列にしてください`);
     case "item": return Number.isInteger(value) && (value as number) >= -1 ? value as number : fail(`${where} は番号にしてください`);
+    case "items": return Array.isArray(value) && value.every((v) => Number.isInteger(v) && v >= 0) ? [...new Set(value as number[])] : fail(`${where} は番号を並べた配列にしてください`);
   }
 }
-export const defaultParams = (tool: ToolInfo): ParamValues => Object.fromEntries(Object.entries(tool.params ?? {}).map(([key, p]) => [key, p.kind === "item" ? -1 : p.default]));
+export const defaultParams = (tool: ToolInfo): ParamValues => Object.fromEntries(Object.entries(tool.params ?? {}).map(([key, p]) => [key, p.kind === "item" ? -1 : p.kind === "items" ? [] : p.default]));
 
 /** 省いた項目を初めの値で埋め、値の種類と範囲を確かめる */
 export function fillParams(tool: ToolInfo, given: Readonly<Record<string, unknown>> = {}): ParamValues {
@@ -251,7 +264,7 @@ const maxNotes = 500;
 export const needsReference = "お手本モデルを開いてください";
 
 /** 道具を、モデルの写しに対して動かす。 */
-export async function runTool(tool: Tool, copied: PmxModel, selection: readonly number[], given: Readonly<Record<string, unknown>>, reference: PmxModel | null = null): Promise<ToolRun> {
+export async function runTool(tool: Tool, copied: PmxModel, selection: readonly number[], given: Readonly<Record<string, unknown>>, reference: PmxModel | null = null, images: ToolImages = noImages): Promise<ToolRun> {
   const params = fillParams(tool, given), missing = missingSelection(tool, tool.target ? { target: tool.target, indices: selection } : null);
   if (missing) fail(missing);
   if (tool.reference && !reference) fail(needsReference);
@@ -262,7 +275,7 @@ export async function runTool(tool: Tool, copied: PmxModel, selection: readonly 
     model: draft.model as unknown as ToolContext["model"], reference: tool.reference ? reference : null, selection: tool.target ? [...selection] : [], params: { ...params },
     apply: draft.apply, query: draft.query, validate: draft.validate,
     note: (value, level = "info") => { if (notes.length < maxNotes) notes.push({ text: String(value).slice(0, limits.long), level: level === "warning" ? "warning" : "info" }); },
-    select: (target, indices) => { select = { target, indices: [...indices] }; },
+    select: (target, indices) => { select = { target, indices: [...indices] }; }, images,
   });
   return { draft: draft.model, materials: draft.claims(), notes, select };
 }

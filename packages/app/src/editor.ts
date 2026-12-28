@@ -25,6 +25,7 @@ import type { Focus, NumberedMark } from "./focus.ts";
 import { remoteTool, toolList } from "./plugins.ts";
 import { shootRequest, tile } from "./shots.ts";
 import { followPose, loadPose, onPoseGizmo, poseText } from "./pose.ts";
+import { forgetHeld, heldWritten, withHeld, writeHeld } from "./borrowed.ts";
 import { openDroppedReference, openReference, referenceContext, remoteCompare, shootWithReference, watchReference } from "./reference.ts";
 import { runScript } from "./script.ts";
 import { Stage } from "./stage.ts";
@@ -537,7 +538,8 @@ async function loadModel(name: string, read: () => Promise<Opened>, agreed = fal
     if (!restored) syncRecovery();
     document.title = `${source.name} - ${appName}`;
     shown = model;
-    const loading = stage.load(model, source);
+    forgetHeld();
+    const loading = stage.load(model, withHeld(source));
     useClip(clipOf(source));
     syncWatch();
     if (state.motion) set({ motion: { ...state.motion, duration: stage.duration } });
@@ -656,6 +658,7 @@ export async function saveAddon(): Promise<void> {
   download(file, await got.arrayBuffer());
 }
 async function saveNow(path: string | undefined, existing: "ask" | "overwrite" | "refuse"): Promise<string | null> {
+  await heldWritten();
   const { source } = state, now = doc;
   if (!now || !source) return null;
   const model = now.model, target = path ?? source.path, same = target === source.path;
@@ -815,7 +818,11 @@ function onDocumentChange(): void {
   syncStage();
   syncWatch();
   const { source } = state, known = new Set(before.textures);
-  if (source && before.textures !== model.textures) void Promise.all(model.textures.filter((path) => !known.has(path)).map((path) => source.load(path))).then(() => syncMissing(source));
+  if (source && before.textures !== model.textures) void writeHeld(model, source).then(async (errors) => {
+    if (errors.length > 0) toast(`お手本のテクスチャを、モデルのフォルダーに書けませんでした。${errors[0]}${errors.length > 1 ? `（ほか${errors.length - 1}個）` : ""}`, "error");
+    await Promise.all(model.textures.filter((path) => !known.has(path)).map((path) => source.load(path)));
+    syncMissing(source);
+  });
 }
 
 /** 追加や並べ替えで番号がずれても、同じ要素を選んだまま、隠したままにする。 */

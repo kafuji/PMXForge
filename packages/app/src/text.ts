@@ -25,8 +25,7 @@ export function imageFolder(lists: readonly (readonly string[])[]): string {
   }
   return "tex\\";
 }
-/** 2つめからは、名前の後ろに番号を付ける */
-export const numbered = (name: string, n: number): string => (n < 2 ? name : name.replace(/(\.[^.]*)?$/, (ext) => `_${n}${ext}`));
+export { numbered } from "@pmxforge/core";
 
 /** エフェクトの割り当てに書くパス。モデルのフォルダーの中ならそこから、外なら絶対パス（.emd は、モデルと同じフォルダーに置くため） */
 export const effectPathFrom = (modelPath: string | null, path: string): string => (modelPath === null ? null : relativeTo(folderOf(modelPath), path)) ?? path.replaceAll("/", "\\");
