@@ -3,7 +3,7 @@ import { access, copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/p
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  CommandError, EffectsError, MetaError, applyCommands, borrowImages, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, inspectMesh, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, pluginInfo, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
+  CommandError, EffectsError, MetaError, applyCommands, borrowImages, builtinPlugin, cloneModel, collectionLabels, convertModel, collections, cliName as name, countOf, describeSchema, diffModels, inspectMesh, blankEffects, blankMeta, effectsPath, effectsToRaw, markMaterials, metaPath, fillParams, pluginInfo, pairTables, queryItems, rawToEffects, readEffects, readMeta, readPmx, replaceWith, runTool, select, severities, severityLabels, summarizeDiff, validateModel, writeEffects, writeMeta, writePmx,
 } from "@pmxforge/core";
 import type { Collection, Command, Issue, MeshSelector, Param, PmxModel, QueryTarget, Selector, ToolNote } from "@pmxforge/core";
 import { UserError, toUserError } from "./errors.ts";
@@ -99,6 +99,7 @@ function describeParam(p: Param): string {
     case "choice": case "choices": return `${p.options.map((o) => `"${o.value}"（${o.label}）`).join(" ")}${p.kind === "choices" ? " の配列" : ""}。初めは ${JSON.stringify(p.default)}`;
     case "item": return `${p.from ? "お手本の" : ""}${collectionLabels[p.target]}の番号。-1 はなし`;
     case "items": return `${p.from ? "お手本の" : ""}${collectionLabels[p.target]}の番号の配列。初めは []`;
+    case "pairs": return `[{"index": ${collectionLabels[p.target]}の番号, "from": お手本の番号（写さないなら -1）}]。${p.by === "sway" ? "まとまりの中の、どの剛体の番号でもよい。" : ""}書かなかったものは、名前などから決める`;
     default: return `初めは ${JSON.stringify(p.default)}`;
   }
 }
@@ -279,11 +280,13 @@ async function run(argv: string[]): Promise<number> {
       const reference = opt.reference === undefined ? null : await loadModel(opt.reference);
       return change(file, async (before) => {
         const selection = tool.target && (where || opt.match !== undefined) ? select(before, tool.target, { ...where, ...(opt.match === undefined ? {} : { match: opt.match }) }) : [];
+        // 推定した対応を直せるように、番号付きの表も出す
+        const table = pairTables(tool, before, reference, selection, fillParams(tool, params)).flatMap(({ key, rows }) => rows.filter((r) => r.how !== "same").map((r): ToolNote => ({ level: "info", text: `${key}: ${r.index}「${r.name}」← ${r.from < 0 ? "なし" : `${r.from}「${r.fromName}」`}${r.how === "guess" ? "（推定）" : ""}` })));
         const read = (from: string) => (path: string) => resolveTexture(from, path).then((found) => readFile(found)).catch(() => null);
         const near = [file, ...(opt.out === undefined ? [] : [opt.out])].map((x) => read(resolve(x)));
         const borrowed = borrowImages(opt.reference === undefined ? async () => null : read(resolve(opt.reference)), async (path) => await near.at(-1)!(path) ?? await near[0](path));
         const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference, { place: borrowed.place, colors: async () => null, match: (await import("@pmxforge/runtime")).matchBody }), command = replaceWith(before, draft, materials);
-        return { after: command ? applyCommands(before, [command]) : before, notes, images: borrowed.files };
+        return { after: command ? applyCommands(before, [command]) : before, notes: [...notes, ...table], images: borrowed.files };
       });
     }
     case "convert": {

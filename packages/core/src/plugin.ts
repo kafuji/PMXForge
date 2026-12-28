@@ -9,6 +9,8 @@ import { sidePairs } from "./mirror.ts";
 import type { MirrorTarget } from "./mirror.ts";
 import { origin } from "./model.ts";
 import type { PmxModel } from "./model.ts";
+import { pairRows } from "./pairs.ts";
+import type { Pair } from "./pairs.ts";
 import { queryItems } from "./query.ts";
 import type { QueryOptions } from "./query.ts";
 import { collectionLabels, collections, getCollection } from "./schema.ts";
@@ -39,8 +41,13 @@ export type Param =
   /** 要素を1つ選ぶ。値は番号で、選ばなければ -1。from が "reference" なら、お手本モデルから選ぶ */
   | ParamBase & { readonly kind: "item"; readonly target: Collection; readonly from?: "reference" }
   /** 要素をいくつでも選ぶ。値は番号の配列で、初めは空 */
-  | ParamBase & { readonly kind: "items"; readonly target: Collection; readonly from?: "reference" };
-export type ParamValue = number | boolean | string | readonly string[] | readonly number[];
+  | ParamBase & { readonly kind: "items"; readonly target: Collection; readonly from?: "reference" }
+  /**
+   * 対応表。選んでいる要素のそれぞれに、お手本のどれをあてるか。値は { index, from } の配列で、書かなかった要素は、名前などから決める。
+   * by が "sway" なら、剛体を1つずつでなく、髪の束やスカートのようなまとまりで組にする。unless は、選ばれていれば表を使わない item の設定の名前。
+   */
+  | ParamBase & { readonly kind: "pairs"; readonly target: Collection; readonly by?: "sway"; readonly unless?: string };
+export type ParamValue = number | boolean | string | readonly string[] | readonly number[] | readonly Pair[];
 export type ParamValues = Readonly<Record<string, ParamValue>>;
 
 /** 道具の説明。画面とAIに渡すので、処理（run）を含まない */
@@ -146,9 +153,15 @@ function readParam(given: unknown, where: string): Param {
       break;
     }
     case "item": case "items": param = { ...base, kind, target: collections.includes(given.target as Collection) ? given.target as Collection : fail(`${where}.target は ${collections.join(", ")} のどれかです`), from: given.from === undefined || given.from === "reference" ? given.from : fail(`${where}.from に書けるのは "reference" だけです`) }; break;
-    default: return fail(`${where}.kind は number, boolean, text, choice, choices, item, items のどれかです`);
+    case "pairs": {
+      const { target, by, unless } = given;
+      if (by !== undefined && (by !== "sway" || target !== "rigidBodies")) fail(`${where}.by に書けるのは、target が rigidBodies のときの "sway" だけです`);
+      param = { ...base, kind, target: collections.includes(target as Collection) ? target as Collection : fail(`${where}.target は ${collections.join(", ")} のどれかです`), by: by as "sway" | undefined, unless: optional(unless, `${where}.unless`, limits.short) };
+      break;
+    }
+    default: return fail(`${where}.kind は number, boolean, text, choice, choices, item, items, pairs のどれかです`);
   }
-  if (param.kind !== "item" && param.kind !== "items") checkParam(param, param.default, `${where}.default`);
+  if (param.kind !== "item" && param.kind !== "items" && param.kind !== "pairs") checkParam(param, param.default, `${where}.default`);
   return without(param);
 }
 
@@ -159,6 +172,7 @@ function readTool(given: unknown, where: string): Tool {
   if (target !== undefined && (target === "textures" || !collections.includes(target as Collection))) fail(`${where}.target は ${collections.filter((c) => c !== "textures").join(", ")} のどれかです`);
   if (min !== undefined && (!Number.isInteger(min) || (min as number) < 0)) fail(`${where}.min は0以上の整数にしてください`);
   if (!isObject(params) || Object.keys(params).length > limits.params) return fail(`${where}.params は、${limits.params}個までの項目をオブジェクトで書いてください`);
+  for (const [key, p] of Object.entries(params)) if (isObject(p) && p.kind === "pairs" && (given.reference !== true || target !== p.target)) fail(`${where}.params.${key} の対応表には、道具の reference を true にし、target を同じにしてください`);
   return without<Tool>({
     id: identifier(given.id, `${where}.id`), label: text(given.label, `${where}.label`), help: optional(given.help, `${where}.help`),
     target: target as ToolInfo["target"], min: min as number | undefined, reference: given.reference === true || undefined,
@@ -202,9 +216,11 @@ function checkParam(param: Param, value: unknown, where: string): ParamValue {
     case "choices": return Array.isArray(value) && value.every((v) => param.options.some((o) => o.value === v)) ? value as string[] : fail(`${where} は ${param.options.map((o) => o.value).join(", ")} を並べた配列にしてください`);
     case "item": return Number.isInteger(value) && (value as number) >= -1 ? value as number : fail(`${where} は番号にしてください`);
     case "items": return Array.isArray(value) && value.every((v) => Number.isInteger(v) && v >= 0) ? [...new Set(value as number[])] : fail(`${where} は番号を並べた配列にしてください`);
+    case "pairs": return Array.isArray(value) && value.every((v) => isObject(v) && Number.isInteger(v.index) && (v.index as number) >= 0 && Number.isInteger(v.from) && (v.from as number) >= -1)
+      ? value.map(({ index, from }: Pair) => ({ index, from })) : fail(`${where} は { index: 番号, from: お手本の番号（写さないなら -1） } を並べた配列にしてください`);
   }
 }
-export const defaultParams = (tool: ToolInfo): ParamValues => Object.fromEntries(Object.entries(tool.params ?? {}).map(([key, p]) => [key, p.kind === "item" ? -1 : p.kind === "items" ? [] : p.default]));
+export const defaultParams = (tool: ToolInfo): ParamValues => Object.fromEntries(Object.entries(tool.params ?? {}).map(([key, p]) => [key, p.kind === "item" ? -1 : p.kind === "items" || p.kind === "pairs" ? [] : p.default]));
 
 /** 省いた項目を初めの値で埋め、値の種類と範囲を確かめる */
 export function fillParams(tool: ToolInfo, given: Readonly<Record<string, unknown>> = {}): ParamValues {
@@ -276,10 +292,12 @@ export async function runTool(tool: Tool, copied: PmxModel, selection: readonly 
   if (missing) fail(missing);
   if (tool.reference && !reference) fail(needsReference);
   if (tool.target) for (const i of selection) if (!Number.isInteger(i) || !(i in getCollection(copied, tool.target))) fail(`${collectionLabels[tool.target]} ${i} はありません`);
+  // 対応表は、書かなかった行も埋めて渡す
+  const filled = Object.fromEntries(Object.entries(tool.params ?? {}).flatMap(([key, p]) => (p.kind === "pairs" ? [[key, pairRows(p, copied, reference!, selection, params[key] as readonly Pair[])]] : [])));
   const draft = openDraft(copied), notes: ToolNote[] = [];
   let select: ToolSelection | null = null;
   await tool.run({
-    model: draft.model as unknown as ToolContext["model"], reference: tool.reference ? reference : null, selection: tool.target ? [...selection] : [], params: { ...params },
+    model: draft.model as unknown as ToolContext["model"], reference: tool.reference ? reference : null, selection: tool.target ? [...selection] : [], params: { ...params, ...filled },
     apply: draft.apply, query: draft.query, validate: draft.validate,
     note: (value, level = "info") => { if (notes.length < maxNotes) notes.push({ text: String(value).slice(0, limits.long), level: level === "warning" ? "warning" : "info" }); },
     select: (target, indices) => { select = { target, indices: [...indices] }; }, host,

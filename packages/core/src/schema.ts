@@ -232,6 +232,14 @@ export const itemDefaults: { readonly [C in Exclude<Collection, "textures" | "mo
   },
 };
 
+/** 項目の範囲に収める。ほかのモデルから読んだ値には、範囲の外のものがある */
+export function inRange<C extends Collection>(target: C, path: string, value: unknown): unknown {
+  const field = (itemFields as unknown as Record<string, Record<string, Field>>)[target][path.split(".")[0]];
+  if (!field || !("min" in field || "max" in field)) return value;
+  const { min = -Infinity, max = Infinity } = field as { min?: number; max?: number }, fit = (v: unknown): unknown => (Array.isArray(v) ? v.map(fit) : typeof v === "number" ? Math.min(max, Math.max(min, v)) : v);
+  return fit(value);
+}
+
 export function itemName(target: Collection, item: CollectionItem[Collection]): string {
   return target === "textures" ? (item as string) : (item as { name: string }).name;
 }

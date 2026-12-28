@@ -31,6 +31,8 @@ export type { Added, AddOptions, FaceMask, Move, Removed } from "./transplant.ts
 export type { CsvContent, CsvFields, CsvPlan, CsvTarget } from "./csv.ts";
 export { checkSelection, cloneModel, defaultParams, fillParams, freshSidePairs, missingSelection, needsReference, openDraft, pluginApi, pluginInfo, readPlugin, readPluginInfo, runTool } from "./plugin.ts";
 export type { Param, ParamValue, ParamValues, Plugin, PluginInfo, Tool, ToolContext, ToolHost, ToolInfo, ToolNote, ToolRun, ToolSelection } from "./plugin.ts";
+export { pairChoices, pairRows, pairTables } from "./pairs.ts";
+export type { Pair, PairRow, PairTable } from "./pairs.ts";
 export { Groups, NearFaces, readMesh, readNumbers, writeNumbers } from "./mesh.ts";
 export type { Mesh, Near } from "./mesh.ts";
 export { setWeights, splitWeight, weightsOf } from "./weights.ts";

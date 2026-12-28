@@ -1,5 +1,5 @@
 /** プラグインの読み込みと、道具の実行。標準の道具は画面の中で、利用者が加えたものは囲い（sandbox.ts）の中で動かす。 */
-import { applyCommands, borrowImages, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, needsReference, newProblems, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
+import { applyCommands, borrowImages, builtinPlugin, checkSelection, cloneModel, collectionLabels, defaultParams, diffModels, fillParams, getCollection, missingSelection, needsReference, newProblems, pairTables, readPluginInfo, replaceWith, runTool, select, summarizeDiff } from "@pmxforge/core";
 import type { Command, ParamValues, PmxModel, Selector, ToolHost, ToolInfo, ToolNote, ToolSelection } from "@pmxforge/core";
 import { matchBody } from "@pmxforge/runtime";
 import { decode, hold } from "./borrowed.ts";
@@ -70,7 +70,7 @@ type Usable = NonNullable<ReturnType<typeof findTool>>;
 /** 前に使った設定。モデルごとに違う番号と、書き方の変わった項目は、初めの値にする */
 export function rememberedParams(t: Usable): ParamValues {
   const all = stored<Record<string, Record<string, unknown>>>("tool-params", {}), given = all[`${t.plugin}/${t.tool}`] ?? {}, params = { ...defaultParams(t.info) };
-  for (const key of Object.keys(params)) if (!t.info.params![key].once && t.info.params![key].kind !== "item" && t.info.params![key].kind !== "items" && Object.hasOwn(given, key)) try { params[key] = fillParams(t.info, { [key]: given[key] })[key]; } catch { /* 初めの値を使う */ }
+  for (const key of Object.keys(params)) if (!t.info.params![key].once && !["item", "items", "pairs"].includes(t.info.params![key].kind) && Object.hasOwn(given, key)) try { params[key] = fillParams(t.info, { [key]: given[key] })[key]; } catch { /* 初めの値を使う */ }
   return params;
 }
 export const rememberParams = (t: Usable, params: ParamValues) => store("tool-params", { ...stored<Record<string, unknown>>("tool-params", {}), [`${t.plugin}/${t.tool}`]: params });
@@ -152,10 +152,13 @@ export async function remoteTool(p: { tool: string; params?: Record<string, unkn
   const t = usableTools().find((x) => `${x.plugin}/${x.tool}` === name) ?? usableTools().find((x) => x.tool === name);
   if (!t) throw new Error(`道具「${name}」はありません。list_tools で調べてください`);
   const chosen = p.where && t.info.target ? { target: t.info.target, indices: select(model, t.info.target, p.where) } : toolSelection();
+  // 推定した対応を、AIが確かめて直せるように返す
+  const tables = pairTables(t.info, model, getState().reference?.model ?? null, chosen?.target === t.info.target ? chosen!.indices : [], fillParams(t.info, p.params));
+  const pairs = Object.fromEntries(tables.map(({ key, rows }) => [key, rows.filter((r) => r.how !== "same")]));
   const { command, notes, diff, problems } = await tryTool(t, model, chosen, p.params ?? {}, signal);
   const about = { notes: notes.map((n) => (n.level === "warning" ? `注意: ${n.text}` : n.text)), ...(problems.length > 0 ? { newWarnings: problems } : {}) };
-  if (!command) return { ...about, status: "unchanged" };
-  if (p.dryRun) return { ...about, status: "dryRun", diff };
+  if (!command) return { ...about, ...pairs, status: "unchanged" };
+  if (p.dryRun) return { ...about, ...pairs, status: "dryRun", diff };
   if (getState().source !== source) throw new Error("その間に別のモデルが開かれました");
-  return { ...about, ...propose({ commands: [command], label: t.info.label, reason: [p.reason, ...notes.map((n) => n.text)].filter(Boolean).join("\n"), whole: true }) };
+  return { ...about, ...pairs, ...propose({ commands: [command], label: t.info.label, reason: [p.reason, ...notes.map((n) => n.text)].filter(Boolean).join("\n"), whole: true }) };
 }
