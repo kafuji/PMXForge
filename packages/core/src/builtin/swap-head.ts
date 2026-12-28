@@ -185,8 +185,10 @@ async function matchSkin(model: PmxModel, before: PmxModel, head: readonly numbe
   const names: string[] = [], materials = model.materials.map((x, m) => {
     if (!chosen.has(m)) return x;
     names.push(x.name);
+    // セルフ影を受けるかが違うと、つなぎ目で陰の色が変わる
+    const flags = theirs.some(([k]) => k === m) ? (x.flags & ~0x08) | (skin.flags & 0x08) : x.flags;
     return {
-      ...x, diffuse: [r, g, b, x.diffuse[3]] as const, ambient, specular: skin.specular, specularPower: skin.specularPower, sharedToon: skin.sharedToon, toon: skin.toon,
+      ...x, flags, diffuse: [r, g, b, x.diffuse[3]] as const, ambient, specular: skin.specular, specularPower: skin.specularPower, sharedToon: skin.sharedToon, toon: skin.toon,
       sphereTexture: skin.sphereTexture, sphereMode: skin.sphereMode, edgeColor: skin.edgeColor, edgeSize: skin.edgeSize, surface: skin.surface, surfaceStrength: skin.surfaceStrength,
     };
   });

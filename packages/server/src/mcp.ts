@@ -19,7 +19,7 @@ const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見�
 1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。「ここ」「①」は marks（人間が3Dビューで指した所。材質、位置、近いボーンや剛体が入っている）を、「右側」「手前」は view（人間が見ている向き）を手がかりにする。attachedImages が1以上なら、view_attachments で画像を見る。
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
 3. 変更する。標準ボーンの点検、準標準ボーンの追加、揺れもの（髪やスカートの剛体とジョイント）、モーフの左右分割、表示枠の整理のような決まった作業は、まず list_tools で道具を探し、run_tool で使う。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
-4. get_state に reference があれば、人間が参考用のお手本モデルを横に開いている。「お手本に近づけて」と言われたら、query_items の of: "reference" で値を、compare_reference で腕の角度と骨の長さの差を読み、編集中のモデルだけを変える。同じ種類の値を写すだけなら、道具 standard/copy-materials、copy-bodies、copy-joints を使う。体つきも名前も違うことが多いので、位置は写さず、剛体の大きさは長さの比に合わせて考える。
+4. get_state に reference があれば、人間が参考用のお手本モデルを横に開いている。「お手本に近づけて」と言われたら、query_items の of: "reference" で値を、compare_reference で腕の角度と骨の長さの差を読み、編集中のモデルだけを変える。同じ種類の値を写すだけなら、道具 standard/copy-materials、copy-bodies、copy-joints を使う。体つきも名前も違うことが多いので、位置は写さず、剛体の大きさは長さの比に合わせて考える。お手本の頭や髪や服そのものを移すときは、道具 standard/swap-head（頭部の挿げ替え）と take-parts（部品の取り込み）を使う。形や材質を手で写さない。
 5. 見た目の変更は screenshot（ウェイトなら sheet: "poses"、モーフなら sheet: "faces"）、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
 6. reply_to_user で、何をどう変えたかを短く伝える。
 
@@ -85,6 +85,11 @@ export function createMcpServer({ panel = false } = {}): McpServer {
     },
     annotations: { readOnlyHint: true },
   }, async (args, extra) => text(await callEditor("query", args, extra.signal)));
+
+  if (!panel) server.registerTool("open_reference", {
+    description: "PMXファイルを、お手本モデルとして横に開く。頭部の挿げ替えや、部品の取り込み、値の写しのもとにする。お手本は変わらない。前のお手本は閉じる。",
+    inputSchema: { path: z.string().describe("PMXファイルの絶対パス") },
+  }, async ({ path }, extra) => text(await callEditor("openReference", { path: await checkReadable(resolve(path)) }, extra.signal)));
 
   server.registerTool("compare_reference", {
     description: "編集中のモデルとお手本モデルの、肩・腕・ひじ・手首の角度と、主な骨の長さを比べる。お手本モデルが開かれていなければ失敗する。",

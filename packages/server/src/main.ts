@@ -269,7 +269,7 @@ async function run(argv: string[]): Promise<number> {
       const reference = opt.reference === undefined ? null : await loadModel(opt.reference);
       return change(file, async (before) => {
         const selection = tool.target && (where || opt.match !== undefined) ? select(before, tool.target, { ...where, ...(opt.match === undefined ? {} : { match: opt.match }) }) : [];
-        const read = (from: string) => async (path: string) => readFile(await resolveTexture(from, path)).catch(() => null);
+        const read = (from: string) => (path: string) => resolveTexture(from, path).then((found) => readFile(found)).catch(() => null);
         const near = [file, ...(opt.out === undefined ? [] : [opt.out])].map((x) => read(resolve(x)));
         const borrowed = borrowImages(opt.reference === undefined ? async () => null : read(resolve(opt.reference)), async (path) => await near.at(-1)!(path) ?? await near[0](path));
         const { draft, materials, notes } = await runTool(tool, cloneModel(before), selection, params, reference, { place: borrowed.place, colors: async () => null }), command = replaceWith(before, draft, materials);

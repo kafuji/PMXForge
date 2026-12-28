@@ -1835,7 +1835,7 @@ export function stopAi(): void {
   set({ aiBusy: null, permission: null });
 }
 const toolLabels: Record<string, string> = {
-  get_state: "モデルを確認しています", query_items: "値を調べています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
+  get_state: "モデルを確認しています", query_items: "値を調べています", open_reference: "お手本を開いています", compare_reference: "お手本と比べています", get_schema: "項目を確認しています", propose_edit: "変更を提案しています",
   wait_for_decision: "承認を待っています", screenshot: "見た目を確認しています", run_script: "スクリプトを動かしています", list_tools: "使える道具を調べています", run_tool: "道具を使っています", view_texture: "テクスチャを見ています", view_attachments: "添えた画像を見ています", test_physics: "物理を試しています", validate_model: "検証しています", list_skills: "スキルを探しています", read_skill: "スキルを読んでいます", draft_skill: "スキルの下書きを書いています",
 };
 
@@ -1885,6 +1885,7 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       return state.transform ? { ...reply, state: "wait", message: "PMX Forge で変形しています。終わると反映します" } : reply;
     }
     case "query": return queryItems(p.of === "reference" ? needReference().model : needModel(), p as QueryOptions);
+    case "openReference": await openReference(p.path); return remoteState();
     case "compare": return remoteCompare();
     case "validate": return validateModel(needModel());
     case "select": {
@@ -1919,6 +1920,8 @@ async function handleRemote(method: string, p: any, signal: AbortSignal): Promis
       if (p.lighting === "all") return toBase64((await shootLights({ width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows })).image);
       if ((p.shots || p.sheet || p.focus) && p.of !== undefined && p.of !== "model") throw new Error("shots、sheet、focus が使えるのは、of が model のときだけです");
       if (p.settle && !p.shots && !p.sheet) throw new Error("settle は、shots か sheet と一緒に使ってください");
+      // 取り込んだばかりの画像が、まだ出ていないことがある
+      await stage.viewport.reloadTextures([]);
       const light = p.lighting === undefined ? null : allLights().find((x) => x.name === p.lighting);
       if (light === undefined) throw new Error(`「${p.lighting}」という光はありません。使える光: ${allLights().map((x) => x.name).join("、")}`);
       const options = { width: p.width, height: p.height, view: p.view, shadingModel: p.shadingModel, shadows: p.shadows, lighting: light?.lighting };
