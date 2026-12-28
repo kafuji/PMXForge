@@ -84,6 +84,8 @@ function connect(): void {
 }
 export function duplicateSelected(): void {
   const { model, target, indices } = picked();
+  // 面ごと複製するので、ふくらませるかなどを窓で選ぶ
+  if (target === "materials") { openTool({ plugin: builtinPlugin.id, tool: "duplicate-parts" }); return; }
   const copies = indices.map((i) => ({ ...(getCollection(model, target)[i] as object), name: `${itemName(target, getCollection(model, target)[i])}+` }));
   insert(target, copies, indices.at(-1)! + 1, `${collectionLabels[target]}を複製`);
 }
@@ -138,7 +140,7 @@ export const commands: readonly Command[] = [
   { id: "search", label: "操作を検索", icon: "search", keys: ["f3"], run: () => setSearchOpen(true), hidden: true },
 
   transform("translate", "移動", "move", "g"), transform("rotate", "回転", "rotate", "r"), transform("scale", "拡大縮小", "scale", "s"),
-  { id: "edit.duplicate", label: "複製して動かす", icon: "copy", keys: ["shift+d"], enabled: () => !posesChosen() && chosen("bones", "rigidBodies", "joints", "morphs", "displayFrames")(), run: () => {
+  { id: "edit.duplicate", label: "複製して動かす", icon: "copy", keys: ["shift+d"], enabled: () => !posesChosen() && chosenInList(), run: () => {
     duplicateSelected();
     const { target } = picked();
     // 選択を画面に反映してから、つかむ
@@ -152,10 +154,11 @@ export const commands: readonly Command[] = [
   { id: "edit.addPhysics", label: "揺れものにする（剛体とジョイントを作る）…", icon: "chain", enabled: chosen("bones"), run: () => openTool({ plugin: builtinPlugin.id, tool: "add-sway" }) },
   { id: "edit.connect", label: "ジョイントでつなぐ", icon: "joints", enabled: () => chosen("rigidBodies")() && getState().selection!.indices.length > 1, run: connect },
   { id: "edit.merge", label: "選んだ材質を1つに結合", icon: "merge", keys: ["ctrl+j"], enabled: () => chosen("materials")() && getState().selection!.indices.length > 1, run: () => {
-    const { indices } = picked();
+    const { model, indices } = picked(), first = model.materials[indices[0]], painted = indices.some((i) => model.materials[i].texture !== first.texture);
     edit([{ op: "mergeMaterials", where: { indices } }], `材質${indices.length}個を結合`);
     setSelection("materials", [indices[0]]);
-    toastDone(`材質${indices.length}個を1つに結合しました`);
+    if (painted) toast(`材質${indices.length}個を1つに結合しました。\nテクスチャの違う材質が混ざっていたので、すべて「${first.name}」の画像で表示されます`);
+    else toastDone(`材質${indices.length}個を1つに結合しました`);
   } },
   { id: "edit.rename", label: "名前を変える", keys: ["f2"], enabled: chosenInList, run: () => {
     showEditor("inspector");
@@ -311,6 +314,7 @@ function chooseReference(): void {
 
 /** 道具を開く操作の id。前からある操作は、その id のまま使う */
 export const toolCommand = ({ plugin, tool }: OpenTool): string => (plugin === builtinPlugin.id && tool === "add-sway" ? "edit.addPhysics" : `run.${plugin}/${tool}`);
+const standardIcons: Readonly<Record<string, IconName>> = { "move-parts": "move", "mirror-parts": "mirror", "duplicate-parts": "copy", "merge-same": "merge", "remove-parts": "trash" };
 const toolIcons: Readonly<Record<string, IconName>> = { bones: "bones", morphs: "morphs", rigidBodies: "rigidBodies", joints: "joints", materials: "materials", displayFrames: "displayFrames" };
 
 let all: { from: readonly PluginEntry[]; list: readonly Command[]; byId: ReadonlyMap<string, Command> } | null = null;
@@ -319,7 +323,7 @@ function everything(): NonNullable<typeof all> {
   if (all?.from !== from) {
     const tools = usableTools().filter((t) => !commands.some((c) => c.id === toolCommand(t)));
     const list = [...commands, ...tools.map(({ plugin, tool, info }): Command => ({
-      id: toolCommand({ plugin, tool }), label: `${info.label}…`, icon: info.target ? toolIcons[info.target] : "properties", enabled: has, run: () => openTool({ plugin, tool }),
+      id: toolCommand({ plugin, tool }), label: `${info.label}…`, icon: standardIcons[tool] ?? (info.target ? toolIcons[info.target] : "properties"), enabled: has, run: () => openTool({ plugin, tool }),
     }))];
     all = { from, list, byId: new Map(list.map((c) => [c.id, c])) };
   }

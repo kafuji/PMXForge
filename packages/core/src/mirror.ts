@@ -81,7 +81,7 @@ const references: Record<string, MirrorTarget> = { parent: "bones", bone: "bones
 const structs = ["tailBone", "tailOffset", "inherit", "fixedAxis", "localAxis", "ik"] as const;
 
 /** 番号を反対側のものに直す。左右のある名前なのに相手がいなければ null */
-type Opposite = (target: MirrorTarget, index: number) => number | null;
+export type Opposite = (target: MirrorTarget, index: number) => number | null;
 
 function mirrorStruct(b: PmxBone, key: (typeof structs)[number], opposite: Opposite): unknown {
   const ref = (i: number) => opposite("bones", i) ?? i;
@@ -139,7 +139,7 @@ function mirrorChange(target: MirrorTarget, path: string, before: object | null,
 }
 
 /** 反対側に新しく作る要素。つなぐ相手がいないジョイントは作れないので null */
-function mirrorItem(target: MirrorTarget, item: object, opposite: Opposite): object | null {
+export function mirrorItem(target: MirrorTarget, item: object, opposite: Opposite): object | null {
   const changes = Object.keys(itemFields[target]).flatMap((key) => mirrorChange(target, key, null, item, null, opposite));
   const made = Object.fromEntries(changes.map(({ path, value }) => [path, value]));
   if (target === "joints" && !("bodyA" in made && "bodyB" in made)) return null;
