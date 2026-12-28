@@ -51,6 +51,14 @@ export function bakePose(model: PmxModel, pose: Pose): PmxModel {
   return { ...model, vertices: bakeVertices(model.vertices, skinner), bones: baked, morphs, rigidBodies: placed, joints };
 }
 
+/** 今の姿勢と表情での、頂点の位置。before は、初期姿勢の skinMatrices */
+export function posedPositions({ model, skinMatrices: skin, boneWorldMatrices: world, morphedPositions }: ModelRuntime, before: Float32Array): Float32Array {
+  const still = model.bones.map((_, b) => { for (let k = b * 16; k < b * 16 + 16; k++) if (Math.abs(skin[k] - before[k]) > 1e-6) return false; return true; });
+  const out = morphedPositions.slice(), skinner = new Skinner(model.vertices, still, skin, world);
+  for (let v = 0; v < model.vertices.count; v++) { const weights = skinner.weights(v); if (weights) out.set(skinner.point(v, weights, vectorAt(out, v)), v * 3); }
+  return out;
+}
+
 const column = (m: Float32Array, i: number): Vec3 => [m[i * 16 + 12], m[i * 16 + 13], m[i * 16 + 14]];
 const rotation = (m: Float32Array, i: number): Linear => Array.from({ length: 9 }, (_, k) => m[i * 16 + (k % 3) * 4 + Math.floor(k / 3)]);
 /** 行列は列優先なので、行優先として読むと逆回転になる */
