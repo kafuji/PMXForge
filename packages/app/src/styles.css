@@ -85,7 +85,7 @@ code, kbd { font: calc(11 * var(--u))/1.4 ui-monospace, Consolas, monospace; bac
 .row .index { width: calc(28 * var(--u)); text-align: right; color: var(--dim); font-size: calc(10.5 * var(--u)); font-variant-numeric: tabular-nums; flex: none; }
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.hidden-item .name, .row.hidden-item .dot { opacity: .6; }
-.row input[type="range"] { width: 76px; height: 14px; flex: none; } .weight { display: flex; align-items: center; gap: 5px; flex: none; } .weight .number { width: calc(38 * var(--u)); height: calc(17 * var(--u)); }
+.row input[type="range"] { width: 76px; height: 14px; flex: none; } .weight { display: flex; align-items: center; gap: 5px; flex: none; } .weight .number { width: calc(52 * var(--u)); height: calc(17 * var(--u)); }
 .eye { background: none; border: 0; padding: 2px 4px; color: var(--dim); opacity: .4; } .row:hover .eye, .hidden-item .eye, .eye:focus-visible { opacity: 1; }
 .dot { width: 11px; height: 11px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
 .dot.bone { border: 2px solid; padding: 1.5px; background: currentColor content-box; } .dot.bone.faint { opacity: .5; }
@@ -133,7 +133,7 @@ main { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidde
 @container area (max-width: calc(280rem / 12)) { .field { grid-template-columns: 1fr; gap: 1px; padding: 1px 0 3px; } .field .label { justify-content: flex-start; } }
 .number { display: flex; align-items: center; height: calc(22 * var(--u)); min-width: 0; background: var(--number); border: 1px solid transparent; border-radius: 4px; cursor: cell; overflow: hidden; }
 .number:hover { background: var(--hover); } .number.picked { background: var(--accent-soft); border-color: var(--accent); } .number.editing { background: var(--field); cursor: text; } .number.bad { border-color: var(--bad); }
-.number input { flex: 1; width: 100%; border: 0; background: none; padding: 0 1px 0 5px; height: 100%; font-variant-numeric: tabular-nums; cursor: inherit; pointer-events: none; outline: 0; } .number.editing input { pointer-events: auto; }
+.number input { flex: 1; width: 100%; border: 0; background: none; padding: 0 1px 0 5px; height: 100%; font-variant-numeric: tabular-nums; text-overflow: ellipsis; cursor: inherit; pointer-events: none; outline: 0; } .number.editing input { pointer-events: auto; }
 .number .axis { padding-left: 5px; font-size: calc(10 * var(--u)); } .axis + input { padding-left: 3px; } .axis-x, .axis-r { color: #ffa9ad !important; } .axis-y, .axis-g { color: #98d867 !important; } .axis-z, .axis-b { color: #93c4ff !important; } [data-theme="light"] :is(.axis-x, .axis-r) { color: #c22b35 !important; } [data-theme="light"] :is(.axis-y, .axis-g) { color: #3f7d0c !important; } [data-theme="light"] :is(.axis-z, .axis-b) { color: #1d5fb5 !important; }
 
 .text { width: 100%; }
