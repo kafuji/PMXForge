@@ -7,13 +7,13 @@ import type { FaceMask } from "../transplant.ts";
 import { weightsOf } from "../weights.ts";
 import { boneMap, standardName } from "./skeleton.ts";
 
-function facesOf(model: PmxModel, materials: readonly number[]): FaceMask {
+export function facesOf(model: PmxModel, materials: readonly number[]): FaceMask {
   const faces = new Uint8Array(model.indices.length / 3), ranges = faceRanges(model);
   for (const m of materials) if (ranges[m]) faces.fill(1, ranges[m][0] / 3, ranges[m][1] / 3);
   return faces;
 }
 /** 部品をいちばん強く支えている、両方のモデルにある標準ボーン */
-function anchorOf(model: PmxModel, part: PmxModel, faces: FaceMask): { name: string; here: Vec3; there: Vec3 } | null {
+export function anchorOf(model: PmxModel, part: PmxModel, faces: FaceMask): { name: string; here: Vec3; there: Vec3 } | null {
   const known = boneMap(model), used = usedVertices(part, faces), power = new Map<string, number>(), nearest = part.bones.map((_, i) => {
     for (let p = i, n = 0; p >= 0 && p < part.bones.length && n <= part.bones.length; p = part.bones[p].parent, n++) { const name = standardName(part.bones[p].name); if (name !== null && known.has(name)) return name; }
     return null;
