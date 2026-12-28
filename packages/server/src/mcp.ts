@@ -29,7 +29,7 @@ const instructions = `PMXモデル（MMD用の3Dモデル）を、人間が見�
 進め方:
 1. get_state で開いているモデル・選択・未決の提案を確認する。開いていなければ open_model。「これ」「選んでいる材質」は selection を指す。「ここ」「①」は marks（人間が3Dビューで指した所。材質、位置、近いボーンや剛体が入っている）を、「右側」「手前」は view（人間が見ている向き）を手がかりにする。attachedImages が1以上なら、view_attachments で画像を見る。
 2. query_items で対象の番号と現在の値を調べ、必要なら get_schema で項目名と範囲を確認する。
-3. 変更する。標準ボーンの点検、準標準ボーンの追加、揺れもの（髪やスカートの剛体とジョイント）、モーフの左右分割、表示枠の整理のような決まった作業は、まず list_tools で道具を探し、run_tool で使う。決まった形の編集は propose_edit、それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
+3. 変更する。標準ボーンの点検、準標準ボーンの追加、揺れもの（髪やスカートの剛体とジョイント）、モーフの左右分割、表示枠の整理のような決まった作業は、まず list_tools で道具を探し、run_tool で使う。決まった形の編集は propose_edit、頂点・面・法線・UV・ウェイトの直しは、inspect_mesh で調べ、propose_edit の editMesh（書き方は get_schema の target: "mesh"）で行う。それで足りないことは何でも run_script で書く（頂点・面・UV・ウェイト・モーフの中身を含むモデル全体を、JavaScriptで読み書きできる。集計や調査だけにも使える）。「できない」と答える前に、run_script で道具を作れないか考える。目的ごとに1つのまとまりにし、人間が読んで分かる label と reason を付ける。細切れの提案を何度も送らない。
 4. get_state に reference があれば、人間が参考用のお手本モデルを横に開いている。「お手本に近づけて」と言われたら、query_items の of: "reference" で値を、compare_reference で腕の角度と骨の長さの差を読み、編集中のモデルだけを変える。腕の角度や骨の長さをそろえるなら bake_pose の match、同じ種類の値を写すだけなら道具 standard/copy-materials、copy-bodies、copy-joints を使う。体つきも名前も違うことが多いので、位置は写さず、剛体の大きさは長さの比に合わせて考える。
 5. 見た目の変更は screenshot（ウェイトなら sheet: "poses"、モーフなら sheet: "faces"）と test_poses、剛体・ジョイントの変更は test_physics で確かめ、結果が悪ければ undo_last_ai_edit で戻してやり直す。
 6. reply_to_user で、何をどう変えたかを短く伝える。
@@ -49,6 +49,9 @@ const selector = z.object({
 }).describe("書いた条件をすべて満たす要素。全件は { all: true }");
 const target = z.enum(collections);
 const waitSeconds = (fallback: number) => z.number().min(0).max(590).default(fallback);
+
+/** 頂点の選び方。細かい形は core の geometry/select.ts が確かめる */
+const meshSelector = z.looseObject({}).describe("頂点の選び方。書き方は get_schema の target: \"mesh\" の where。例: { materials: { names: [\"服\"] } }、{ marks: [1] }、{ found: \"againstFace\" }、{ vertices: \"120-180\", grow: 2 }");
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (value: unknown): { content: Content[] } => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] });
@@ -103,8 +106,8 @@ export function createMcpServer({ panel = false } = {}): McpServer {
   }, async (extra) => text(await callEditor("compare", {}, extra.signal)));
 
   server.registerTool("get_schema", {
-    description: "編集できる項目の名前・意味・範囲・フラグと、編集コマンドの書き方を返す。target を省くと全体の案内、\"commands\" はコマンドの書き方だけ、\"script\" は run_script で扱うモデル全体のデータの並び。",
-    inputSchema: { target: z.enum([...collections, "info", "commands", "script"]).optional() },
+    description: "編集できる項目の名前・意味・範囲・フラグと、編集コマンドの書き方を返す。target を省くと全体の案内、\"commands\" はコマンドの書き方だけ、\"mesh\" は頂点・面・法線・UV・ウェイトの編集（editMesh）と、その範囲の選び方、\"script\" は run_script で扱うモデル全体のデータの並び。",
+    inputSchema: { target: z.enum([...collections, "info", "commands", "script", "mesh"]).optional() },
     annotations: { readOnlyHint: true },
   }, async (args) => text(describeSchema(args.target)));
 
@@ -213,6 +216,29 @@ export function createMcpServer({ panel = false } = {}): McpServer {
     return { content: [{ type: "text", text: JSON.stringify(about) }, { type: "image", data: base64, mimeType }] };
   });
 
+  server.registerTool("inspect_mesh", {
+    description: `頂点・辺・面・法線・UV・ウェイトを調べる。選んだ範囲の大きさ、材質、主なボーン、UVの範囲と、見つかった問題を、場所（中心の座標、材質、番号）付きで返す。warning は見た目が壊れやすいもの、info はわざとそうしたことも多いもの。問題の numbers か found（問題の名前）を where に使うと、そのまま直せる。直す前と後で比べる。`,
+    inputSchema: {
+      where: meshSelector.optional().describe("調べる範囲。省くとモデル全体。書き方は get_schema の target: \"mesh\""),
+      checks: z.array(z.string()).optional().describe("調べること。normals、shape、uv、weights か、問題の名前。省くとすべて。空の配列なら、範囲の大きさなどだけ"),
+      places: z.number().int().min(1).max(50).optional().describe("1種類の問題につき返す場所の数。大きい順。省くと、checks があれば 4、なければ少しだけ返す"),
+      numbers: z.boolean().optional().describe("true なら、選んだ頂点の番号も返す"),
+    },
+    annotations: { readOnlyHint: true },
+  }, async (args, extra) => text(await callEditor("inspectMesh", args, extra.signal)));
+
+  server.registerTool("view_uv", {
+    description: "テクスチャの上に、選んだ面のUVの線を重ねた画像を返す。UVのずれ、はみ出し、重なり、左右の使い回しを見るのに使う。",
+    inputSchema: {
+      where: meshSelector, zoom: z.boolean().optional().describe("true なら、選んだ面のある所だけを大きく写す"),
+      texture: z.number().int().min(0).optional().describe("下に敷くテクスチャの番号。省くと、選んだ面の材質のもの"), size: z.number().int().min(64).max(2048).default(1024).describe("長い辺の画素数"),
+    },
+    annotations: { readOnlyHint: true },
+  }, async (args, extra) => {
+    const { base64, mimeType, ...about } = await callEditor("uvMap", args, extra.signal);
+    return { content: [{ type: "text", text: JSON.stringify(about) }, { type: "image", data: base64, mimeType }] };
+  });
+
   server.registerTool("view_attachments", {
     description: "人間が依頼に添えた、画面の画像を返す。番号の札は、marks の①②と同じ所を指す。",
     annotations: { readOnlyHint: true },
@@ -257,6 +283,11 @@ export function createMcpServer({ panel = false } = {}): McpServer {
       sheet: z.enum(["poses", "faces"]).optional().describe("まとめて並べた1枚。poses は定番のポーズ、faces はすべての表情（頭のアップ）。まずこれで全体を見て、気になる所を shots と focus で大きく撮る"),
       shots: z.array(shot).min(1).max(36).optional().describe("撮りたい姿。1つならその1枚、2つ以上なら、同じ大きさで並べて名前を付けた1枚を返す。ポーズを省くと人間が見ている姿勢、morphs を省くと人間が見ている表情"),
       focus: z.array(z.string()).optional().describe("大きく写すボーンの名前。そのボーンが動かす部分（揺れものは除く）が収まる。例: 頭、左手首、左腕、左ひざ"),
+      mesh: meshSelector.optional().describe("大きく写す頂点。塗って示し、周りも少し入れて撮る。view を省くと、その面の正面に近い向き。書き方は get_schema の target: \"mesh\" の where"),
+      paint: z.boolean().optional().describe("mesh の範囲を塗るか。直した後の見た目を見るときは false"),
+      alone: z.boolean().optional().describe("true なら、mesh の範囲を使う材質だけを写す。服の下の肌など、隠れた所を見る"),
+      shading: z.enum(["texture", "solid", "normals", "zebra", "facing", "xray", "wireframe"]).optional().describe("確認用の見え方。normals は法線の向きの色、solid は灰色の粘土、zebra は映り込みの縞（法線の途切れやでこぼこが分かる）、facing は面の表と裏、texture は陰影のない絵だけ。省くと、ふつうの材質"),
+      wireframe: z.boolean().optional().describe("true なら、面の辺を重ねる"),
       settle: z.number().min(0).max(5).optional().describe("撮る前に、髪や服の物理を動かして落ち着かせる秒数。省くと、揺れものは体と一緒に曲がるだけ。スカートや髪と体の重なりを見るときは 1.5 くらい"),
       of: z.enum(["model", "reference", "both"]).optional().describe("reference はお手本モデル、both は左に編集中のモデル、右にお手本モデルを並べた1枚。省くと編集中のモデル"),
       view: z.enum(["front", "back", "left", "right", "top", "bottom", "three-quarter"]).optional(),

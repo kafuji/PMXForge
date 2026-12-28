@@ -299,9 +299,9 @@ export class ModelView {
     material.needsUpdate = true;
   }
   /** 画面での見え方に関わらず、本来の材質で描く */
-  withMaterials(model: ShadingModel | undefined, draw: () => void): void {
+  withMaterials(model: ShadingModel | undefined, draw: () => void, shading: Shading = "material"): void {
     const before = this.shading, shown = this.revivr ? "revivr" : "mmd";
-    this.setShading("material");
+    this.setShading(shading);
     this.setShadingModel(model ?? shown);
     try { draw(); } finally { this.setShading(before); this.setShadingModel(shown); }
   }
@@ -312,6 +312,19 @@ export class ModelView {
     this.shared.highlightGain.value = 0;
     draw();
     this.shared.highlightGain.value = gain;
+  }
+
+  /** 辺、塗った頂点、写す材質を一時的に変えて描く */
+  aside({ wireframe, paint, only }: { readonly wireframe?: boolean; readonly paint?: readonly number[]; readonly only?: ReadonlySet<number> }, draw: () => void): void {
+    const { wireOverlay, marked } = this, hidden = new Set(this.hidden);
+    if (wireframe) this.wireOverlay = true;
+    if (only) this.setHidden(new Set(this.model?.materials.flatMap((_, i) => (only.has(i) ? [] : [i])))); else this.applyVisibility();
+    if (paint) { this.marked = paint; this.buildMarks(); }
+    try { draw(); } finally {
+      this.wireOverlay = wireOverlay;
+      this.setHidden(hidden);
+      if (paint) { this.marked = marked; this.buildMarks(); }
+    }
   }
 
   setMarked(vertices: readonly number[]): void {
@@ -416,6 +429,14 @@ export class ModelView {
     if (box.isEmpty() && !wanted && !bones && model.materials.length && this.hidden.size) {
       return this.bounds(model.materials.map((_, i) => i), box);
     }
+    return box;
+  }
+
+  /** 頂点が収まる範囲（今の姿勢） */
+  boundsOfVertices(vertices: Iterable<number>, box: THREE.Box3): THREE.Box3 {
+    const point = new THREE.Vector3(), count = this.model?.vertices.count ?? 0;
+    box.makeEmpty();
+    for (const v of vertices) if (v < count && this.skinned(v, point)) box.expandByPoint(point);
     return box;
   }
 

@@ -21,6 +21,7 @@ export { calculate, numberText, tidyDegrees, tidyFloat } from "./format.ts";
 export * from "./query.ts";
 export * from "./reference.ts";
 export { faceRanges, followItems } from "./references.ts";
+export * from "./geometry/index.ts";
 export * from "./mirror.ts";
 export { anglesToQuaternion, csvGroups, decodeCsv, parseCsv, pickCsv, planCsv, quaternionToAngles, quaternionToTidyAngles, writeCsv } from "./csv.ts";
 export type { CsvContent, CsvFields, CsvPlan, CsvTarget } from "./csv.ts";
