@@ -10,6 +10,7 @@ import {
 import type { EditTarget } from "../editor.ts";
 import { command, duplicateSelected, removeSelected, runCommand, withKey } from "../commands.ts";
 import { editTargets } from "../layout.ts";
+import { chosenOf } from "../selection.ts";
 import { AreaHeader, Tabs } from "./areas.tsx";
 import { fold, groupStyles, IconButton, modeStyles, Popover, SearchBox, toHex, useRows, VirtualList } from "./controls.tsx";
 import { newItem } from "../tools.ts";
@@ -22,7 +23,8 @@ import { morphTypeName } from "./structs.tsx";
 
 /** 一覧のパネル。上のタブで対象を切り替える。 */
 export function ListArea({ id, target }: { id: string; target: EditTarget }) {
-  const model = useEditor((s) => s.model), tabs = <Tabs label="編集する対象" items={editTargets} now={target} onPick={(tab) => setTab(tab, id)} />;
+  const model = useEditor((s) => s.model), selection = useEditor((s) => s.selection);
+  const tabs = <Tabs label="編集する対象" items={editTargets} now={target} chosen={(tab) => chosenOf(selection, tab).length} onPick={(tab) => setTab(tab, id)} />;
   // 対象ごとに作り直し、検索の文字と、範囲選択の始まりを引き継がない
   if (model) return <ListPanel key={target} model={model} target={target} tabs={tabs} />;
   return <><AreaHeader>{tabs}</AreaHeader><div className="area-body"><p className="note pad">モデルを開くと、ここに一覧が出ます。</p></div></>;

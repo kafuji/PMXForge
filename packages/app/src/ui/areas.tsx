@@ -37,8 +37,8 @@ export function AreaHeader({ children }: { children?: ReactNode }) {
   );
 }
 
-/** 見出しに並ぶタブ。幅が足りなければ印を省き、それでも入らなければ折り返して、いつもすべての名前が見えるようにする */
-export function Tabs<T extends Tab>(p: { label: string; items: readonly T[]; now: T; onPick: (tab: T) => void }) {
+/** 見出しに並ぶタブ。幅が足りなければ印を省き、それでも入らなければ折り返して、いつもすべての名前が見えるようにする。chosen は選んでいる数で、1つでもあるタブに印を付ける */
+export function Tabs<T extends Tab>(p: { label: string; items: readonly T[]; now: T; chosen?: (tab: T) => number; onPick: (tab: T) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current!, isWrapped = () => (el.lastElementChild as HTMLElement).offsetTop > (el.firstElementChild as HTMLElement).offsetTop;
@@ -51,9 +51,10 @@ export function Tabs<T extends Tab>(p: { label: string; items: readonly T[]; now
     observer.observe(el.closest(".area")!);
     return () => observer.disconnect();
   }, []);
-  return <div ref={box} className="tabs" role="tablist" aria-label={p.label}>{p.items.map((key) => (
-    <button key={key} type="button" role="tab" className={p.now === key ? "active" : ""} aria-selected={p.now === key} title={withKey(`tab.${key}`, tabNames[key])} onClick={() => p.onPick(key)}><Icon name={key} size={13} />{tabNames[key]}</button>
-  ))}</div>;
+  return <div ref={box} className="tabs" role="tablist" aria-label={p.label}>{p.items.map((key) => {
+    const count = p.chosen?.(key) ?? 0;
+    return <button key={key} type="button" role="tab" className={`${p.now === key ? "active" : ""} ${count > 0 ? "chosen" : ""}`} aria-selected={p.now === key} title={`${withKey(`tab.${key}`, tabNames[key])}${count > 0 ? `\n${count}個を選択中` : ""}`} onClick={() => p.onPick(key)}><Icon name={key} size={13} />{tabNames[key]}</button>;
+  })}</div>;
 }
 
 const Body = memo(function Body({ id, tab }: { id: string; tab: Tab | null }) {
