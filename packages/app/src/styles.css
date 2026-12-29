@@ -4,7 +4,7 @@
   --u: 1px; --row: 20px;
   --bg: #161616; --bar: #181818; --panel: #303030; --list: #2a2a2a; --card: #3d3d3d; --inner: #323232; --raised: #545454; --field: #1d1d1d; --number: #4e4e4e; --menu: #1d1d1d;
   --line: #474747; --hover: #656565; --row-hover: #ffffff0f; --stripe: #ffffff06;
-  --text: #e6e6e6; --dim: #b6b6b6; --dim-raised: #c9c9c9; --accent: #7aaeff; --focus: #c3dbff; --mirror: #ff78c4; --accent-soft: #2e4674; --active: #4772b3; --on-accent: #fff;
+  --text: #e6e6e6; --dim: #b6b6b6; --dim-raised: #c9c9c9; --accent: #7aaeff; --chosen: #7aaeff; --focus: #c3dbff; --mirror: #ff78c4; --accent-soft: #2e4674; --active: #4772b3; --on-accent: #fff;
   --track: #0000002e; --thumb: #7c7c7c; --thumb-hover: #a3a3a3; --thumb-active: #c4c4c4;
   --warn: #f0b35a; --bad: #f58d86; --good: #74cf96; --ai: #b79cf2; --shadow: 0 6px 22px #000a;
   color-scheme: dark; font: calc(12 * var(--u))/1.45 "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
@@ -12,7 +12,7 @@
 :root[data-theme="light"] {
   --bg: #8e8e8e; --bar: #b8b8b8; --panel: #d2d2d2; --list: #cacaca; --card: #dedede; --inner: #d0d0d0; --raised: #f2f2f2; --field: #fdfdfd; --number: #f6f6f6; --menu: #ececec;
   --line: #b2b2b2; --hover: #fff; --row-hover: #00000010; --stripe: #00000007;
-  --text: #1a1a1a; --dim: #474747; --dim-raised: #555; --accent: #2353a0; --focus: #00205c; --mirror: #a41a70; --accent-soft: #a9c4ee; --active: #4772b3;
+  --text: #1a1a1a; --dim: #474747; --dim-raised: #555; --accent: #2353a0; --chosen: #143f86; --focus: #00205c; --mirror: #a41a70; --accent-soft: #a9c4ee; --active: #4772b3;
   --track: #00000014; --thumb: #747474; --thumb-hover: #5e5e5e; --thumb-active: #404040;
   --warn: #7a4b00; --bad: #a82a23; --good: #166236; --ai: #6240b4; --shadow: 0 6px 22px #0005; color-scheme: light;
 }
@@ -62,6 +62,8 @@ code, kbd { font: calc(11 * var(--u))/1.4 ui-monospace, Consolas, monospace; bac
 .area-list .tabs { max-width: calc(345 * var(--u)); } .area-info .tabs { max-width: calc(260 * var(--u)); }
 .tabs { flex: 1; min-width: 0; align-self: flex-end; display: flex; flex-wrap: wrap; row-gap: 2px; margin-left: -3px; }
 .tabs button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 2px; height: calc(24 * var(--u)); font-size: calc(11.5 * var(--u)); padding: 0 2px; border: 0; border-radius: 4px 4px 0 0; background: none; color: var(--dim); } .tabs.plain .icon { display: none; } .tabs.wrapped button { flex-grow: 0; padding: 0 calc(4 * var(--u)); } .tabs button:hover { background: var(--row-hover); color: var(--text); } .tabs button.active, .tabs button.active:hover { background: var(--panel); color: var(--text); box-shadow: inset 0 2px var(--active); }
+/* 選んでいるものがあるタブ。点や数字は、更新の知らせに見えるので付けない */
+.tabs button.chosen, .tabs button.chosen:hover, .tabs button.active.chosen:hover { color: var(--chosen); }
 .joined { display: flex; gap: 1px; } .joined .icon-button { border-radius: 0; } .joined .icon-button:not(.active, :hover) { background: var(--raised); } .joined .icon-button:first-child { border-radius: 4px 0 0 4px; } .joined .icon-button:last-child { border-radius: 0 4px 4px 0; }
 .area-body { flex: 1; min-height: 0; display: flex; }
 .border { position: absolute; z-index: 2; touch-action: none; } .border::after { content: ""; position: absolute; } .border.row { cursor: ew-resize; } .border.row::after { inset: 0 -3px; } .border.column { cursor: ns-resize; } .border.column::after { inset: -3px 0; } .border:hover { background: var(--active); }
