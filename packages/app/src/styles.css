@@ -62,8 +62,8 @@ code, kbd { font: calc(11 * var(--u))/1.4 ui-monospace, Consolas, monospace; bac
 .area-list .tabs { max-width: calc(345 * var(--u)); } .area-info .tabs { max-width: calc(260 * var(--u)); }
 .tabs { flex: 1; min-width: 0; align-self: flex-end; display: flex; flex-wrap: wrap; row-gap: 2px; margin-left: -3px; }
 .tabs button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 2px; height: calc(24 * var(--u)); font-size: calc(11.5 * var(--u)); padding: 0 2px; border: 0; border-radius: 4px 4px 0 0; background: none; color: var(--dim); } .tabs.plain .icon { display: none; } .tabs.wrapped button { flex-grow: 0; padding: 0 calc(4 * var(--u)); } .tabs button:hover { background: var(--row-hover); color: var(--text); } .tabs button.active, .tabs button.active:hover { background: var(--panel); color: var(--text); box-shadow: inset 0 2px var(--active); }
-/* 選んでいるものがあるタブ。点は幅を取らない所に置き、選ぶたびにタブが動かないようにする */
-.tabs button.chosen, .tabs button.chosen:hover, .tabs button.active.chosen:hover { position: relative; color: var(--chosen); } .tabs button.chosen::after { content: ""; position: absolute; top: calc(2.5 * var(--u)); right: 0; width: calc(4 * var(--u)); height: calc(4 * var(--u)); border-radius: 50%; background: currentColor; }
+/* 選んでいるものがあるタブ。点や数字は、更新の知らせに見えるので付けない */
+.tabs button.chosen, .tabs button.chosen:hover, .tabs button.active.chosen:hover { color: var(--chosen); }
 .joined { display: flex; gap: 1px; } .joined .icon-button { border-radius: 0; } .joined .icon-button:not(.active, :hover) { background: var(--raised); } .joined .icon-button:first-child { border-radius: 4px 0 0 4px; } .joined .icon-button:last-child { border-radius: 0 4px 4px 0; }
 .area-body { flex: 1; min-height: 0; display: flex; }
 .border { position: absolute; z-index: 2; touch-action: none; } .border::after { content: ""; position: absolute; } .border.row { cursor: ew-resize; } .border.row::after { inset: 0 -3px; } .border.column { cursor: ns-resize; } .border.column::after { inset: -3px 0; } .border:hover { background: var(--active); }
